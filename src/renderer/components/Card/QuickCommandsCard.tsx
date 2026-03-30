@@ -1,0 +1,511 @@
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { type NodeProps } from '@xyflow/react'
+import { useOrbiterStore } from '../../stores/orbiter-store'
+import { useResizable } from '../../hooks/useResizable'
+import { CardHandles } from './CardHandles'
+import { ResizeGrip } from './ResizeGrip'
+
+// ─── File-based persistence in <project>/.orbiter/commands/ ───
+
+interface QuickCommand {
+  name: string    // filename (without .sh)
+  command: string // file contents
+}
+
+function commandsDir(projectPath: string): string {
+  return `${projectPath}/.orbiter/commands`
+}
+
+async function loadProjectCommands(projectPath: string): Promise<QuickCommand[]> {
+  const dir = commandsDir(projectPath)
+  const result = await window.api.listDirectory(dir, 1)
+  if (!result || result.length === 0) return []
+
+  const commands: QuickCommand[] = []
+  for (const entry of result) {
+    if (entry.isDirectory) continue
+    const read = await window.api.readFile(entry.path)
+    if (read.success && read.content != null) {
+      const name = entry.name.replace(/\.sh$/, '')
+      commands.push({ name, command: read.content.trim() })
+    }
+  }
+  return commands.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+async function saveCommand(projectPath: string, name: string, command: string): Promise<boolean> {
+  const safeName = name.replace(/[^a-zA-Z0-9_.-]/g, '_')
+  const filePath = `${commandsDir(projectPath)}/${safeName}.sh`
+  const result = await window.api.writeFile(filePath, command + '\n')
+  return result.success
+}
+
+async function deleteCommand(projectPath: string, name: string): Promise<boolean> {
+  const safeName = name.replace(/[^a-zA-Z0-9_.-]/g, '_')
+  const filePath = `${commandsDir(projectPath)}/${safeName}.sh`
+  const result = await window.api.deleteEntry(filePath, false)
+  return result.success
+}
+
+async function renameCommand(projectPath: string, oldName: string, newName: string, command: string): Promise<boolean> {
+  const ok = await saveCommand(projectPath, newName, command)
+  if (!ok) return false
+  await deleteCommand(projectPath, oldName)
+  return true
+}
+
+// ─── Icons ───
+
+function CopyIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className={className} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="5.5" y="5.5" width="7" height="7" rx="1" />
+      <path d="M3.5 10.5V3.5a1 1 0 0 1 1-1H11" />
+    </svg>
+  )
+}
+
+function PlayIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="currentColor" className={className}>
+      <path d="M5 3.5v9l7-4.5-7-4.5z" />
+    </svg>
+  )
+}
+
+function TrashIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className={className} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 5h10M5.5 5V3.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V5M6.5 7.5v3M9.5 7.5v3" />
+      <path d="M4.5 5l.5 7.5a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1L11.5 5" />
+    </svg>
+  )
+}
+
+function PencilIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className={className} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M11.5 2.5a1.414 1.414 0 0 1 2 2L5 13H3v-2L11.5 2.5z" />
+    </svg>
+  )
+}
+
+function ChevronIcon({ collapsed, className }: { collapsed: boolean; className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className={className} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      {collapsed
+        ? <path d="M6 4l4 4-4 4" />
+        : <path d="M4 6l4 4 4-4" />
+      }
+    </svg>
+  )
+}
+
+// ─── QuickCommandsCard ───
+
+export function QuickCommandsCard({ id }: NodeProps) {
+  const qcState = useOrbiterStore((s) => s.quickCommands[id])
+  const project = useOrbiterStore((s) => qcState ? s.projects[qcState.parentProjectId || ''] : undefined)
+  const onResizeEnd = useCallback((s: { width: number; height: number }) => useOrbiterStore.getState().updateNodeSize(id, s), [id])
+  const { size, onResizeStart } = useResizable({ defaultWidth: 300, defaultHeight: 320, minWidth: 220, minHeight: 100, initialSize: qcState?.size, onResizeEnd })
+  const [commands, setCommands] = useState<QuickCommand[]>([])
+  const [loading, setLoading] = useState(true)
+  const [collapsed, setCollapsed] = useState(false)
+  const [editingLabel, setEditingLabel] = useState(false)
+  const [labelValue, setLabelValue] = useState('')
+  const labelInputRef = useRef<HTMLInputElement>(null)
+  const [termPickerCmd, setTermPickerCmd] = useState<string | null>(null)
+  const [termPickerPos, setTermPickerPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  const termPickerRef = useRef<HTMLDivElement>(null)
+  const [input, setInput] = useState('')
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [renamingName, setRenamingName] = useState<string | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+  const renameInputRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  const projectPath = project?.path
+
+  const reload = useCallback(() => {
+    if (!projectPath) return
+    loadProjectCommands(projectPath).then(setCommands)
+  }, [projectPath])
+
+  useEffect(() => {
+    if (editingLabel) { labelInputRef.current?.focus(); labelInputRef.current?.select() }
+  }, [editingLabel])
+
+  // Close terminal picker on outside click
+  useEffect(() => {
+    if (!termPickerCmd) return
+    const handler = (e: MouseEvent) => {
+      if (termPickerRef.current && !termPickerRef.current.contains(e.target as Node)) {
+        setTermPickerCmd(null)
+      }
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [termPickerCmd])
+
+  const commitLabelRename = () => {
+    const trimmed = labelValue.trim()
+    setEditingLabel(false)
+    if (trimmed && trimmed !== (qcState?.label || 'Commands')) {
+      useOrbiterStore.getState().renameNode(id, trimmed)
+    }
+  }
+
+  // Load commands + watch for external changes (e.g. "+ Cmd" button in CardBody)
+  useEffect(() => {
+    if (!projectPath) {
+      setLoading(false)
+      return
+    }
+    setLoading(true)
+    loadProjectCommands(projectPath).then((cmds) => {
+      setCommands(cmds)
+      setLoading(false)
+    })
+
+    // Listen for commands saved externally (e.g. "+ Cmd" button in CardBody)
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent).detail
+      if (detail?.projectPath === projectPath) reload()
+    }
+    window.addEventListener('orbiter:quick-command-saved', handler)
+    return () => window.removeEventListener('orbiter:quick-command-saved', handler)
+  }, [projectPath, reload])
+
+  if (!qcState) return null
+
+  const addCommand = async () => {
+    const trimmed = input.trim()
+    if (!trimmed || !projectPath) return
+
+    // Derive name from command (first word or truncated)
+    const name = trimmed.split(/\s+/)[0].replace(/[^a-zA-Z0-9_.-]/g, '_') || `cmd_${Date.now()}`
+
+    // Check for duplicate name
+    let finalName = name
+    const existingNames = new Set(commands.map((c) => c.name))
+    if (existingNames.has(finalName)) {
+      let i = 2
+      while (existingNames.has(`${name}_${i}`)) i++
+      finalName = `${name}_${i}`
+    }
+
+    const ok = await saveCommand(projectPath, finalName, trimmed)
+    if (ok) {
+      setCommands((prev) => [...prev, { name: finalName, command: trimmed }].sort((a, b) => a.name.localeCompare(b.name)))
+      setInput('')
+      inputRef.current?.focus()
+    }
+  }
+
+  const removeCommand = async (cmd: QuickCommand) => {
+    if (!projectPath) return
+    const ok = await deleteCommand(projectPath, cmd.name)
+    if (ok) {
+      setCommands((prev) => prev.filter((c) => c.name !== cmd.name))
+    }
+  }
+
+  const copyCommand = (cmd: QuickCommand) => {
+    navigator.clipboard.writeText(cmd.command)
+    setCopiedId(cmd.name)
+    setTimeout(() => setCopiedId((prev) => prev === cmd.name ? null : prev), 1500)
+  }
+
+  // Get terminals belonging to this project
+  const projectTerminals = useMemo(() => {
+    const state = useOrbiterStore.getState()
+    const projId = qcState?.parentProjectId
+    if (!projId) return []
+    return Object.values(state.terminals).filter(
+      (t) => t.parentProjectId === projId && t.status === 'running' && t.shell !== 'claude'
+    )
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qcState?.parentProjectId, termPickerCmd]) // re-derive when picker opens
+
+  const runInTerminal = (cmd: QuickCommand, ptyId: string) => {
+    setTermPickerCmd(null)
+    window.api.writeTerminal(ptyId, cmd.command + '\n')
+  }
+
+  const runInNewTerminal = (cmd: QuickCommand) => {
+    setTermPickerCmd(null)
+    const state = useOrbiterStore.getState()
+    const projId = qcState.parentProjectId
+    const proj = projId ? state.projects[projId] : null
+    if (!proj) return
+
+    state.openTerminal(proj.path, proj.id).then(() => {
+      const terminals = useOrbiterStore.getState().terminals
+      const newest = Object.values(terminals).sort((a, b) => b.createdAt - a.createdAt)[0]
+      if (newest?.ptyId) {
+        setTimeout(() => {
+          window.api.writeTerminal(newest.ptyId, cmd.command + '\n')
+        }, 300)
+      }
+    })
+  }
+
+  const cardRootRef = useRef<HTMLDivElement>(null)
+
+  const handlePlayClick = (cmd: QuickCommand, e: React.MouseEvent) => {
+    // If there are existing terminals, show picker; otherwise run in new terminal directly
+    const state = useOrbiterStore.getState()
+    const projId = qcState.parentProjectId
+    if (!projId) return
+    const existing = Object.values(state.terminals).filter(
+      (t) => t.parentProjectId === projId && t.status === 'running' && t.shell !== 'claude'
+    )
+    if (existing.length === 0) {
+      runInNewTerminal(cmd)
+    } else {
+      const btnRect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+      const cardRect = cardRootRef.current?.getBoundingClientRect()
+      if (cardRect) {
+        setTermPickerPos({
+          x: btnRect.right - cardRect.left,
+          y: btnRect.bottom - cardRect.top + 4,
+        })
+      }
+      setTermPickerCmd(termPickerCmd === cmd.name ? null : cmd.name)
+    }
+  }
+
+  const startRename = (cmd: QuickCommand) => {
+    setRenamingName(cmd.name)
+    setRenameValue(cmd.name)
+    setTimeout(() => renameInputRef.current?.select(), 0)
+  }
+
+  const commitRename = async (cmd: QuickCommand) => {
+    const newName = renameValue.trim()
+    setRenamingName(null)
+    if (!newName || newName === cmd.name || !projectPath) return
+    const ok = await renameCommand(projectPath, cmd.name, newName, cmd.command)
+    if (ok) {
+      setCommands((prev) =>
+        prev.map((c) => c.name === cmd.name ? { ...c, name: newName.replace(/[^a-zA-Z0-9_.-]/g, '_') } : c)
+          .sort((a, b) => a.name.localeCompare(b.name))
+      )
+    }
+  }
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      addCommand()
+    }
+  }
+
+  const projectName = project?.name || 'No project'
+
+  return (
+    <div
+      ref={cardRootRef}
+      className="relative rounded-xl border border-white/10 bg-surface-card shadow-2xl shadow-black/30 flex flex-col"
+      style={{ width: size.width, height: collapsed ? 'auto' : size.height }}
+    >
+      <CardHandles />
+
+      {/* Header */}
+      <div className="drag-handle__quickcmds flex items-center justify-between border-b border-white/10 px-3 py-2 cursor-grab active:cursor-grabbing">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-sm font-mono text-accent/70 flex-shrink-0">&gt;_</span>
+          {editingLabel ? (
+            <input
+              ref={labelInputRef}
+              type="text"
+              value={labelValue}
+              onChange={(e) => setLabelValue(e.target.value)}
+              onBlur={commitLabelRename}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { e.preventDefault(); commitLabelRename() }
+                if (e.key === 'Escape') { e.preventDefault(); setEditingLabel(false) }
+              }}
+              className="nodrag bg-white/10 border border-accent/40 rounded px-1 py-0 text-xs font-semibold text-white/90 outline-none max-w-[120px]"
+            />
+          ) : (
+            <span
+              className="text-xs font-semibold text-white/90 flex-shrink-0"
+              onDoubleClick={() => { setLabelValue(qcState.label || 'Commands'); setEditingLabel(true) }}
+              title="Double-click to rename"
+            >
+              {qcState.label || 'Commands'}
+            </span>
+          )}
+          <span className="text-[10px] text-white/30 truncate min-w-0">{projectName}</span>
+          <span className="text-[10px] text-white/20 flex-shrink-0">{commands.length}</span>
+        </div>
+        <div className="flex items-center gap-1 nodrag flex-shrink-0">
+          <button
+            onClick={() => useOrbiterStore.getState().zoomToNode(id)}
+            className="rounded p-0.5 text-white/30 hover:text-white/60 hover:bg-white/10 transition"
+            title="Zoom to fit"
+          >
+            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="8" cy="8" r="6" />
+              <circle cx="8" cy="8" r="2.5" />
+              <path d="M8 2v1.5M8 12.5V14M2 8h1.5M12.5 8H14" />
+            </svg>
+          </button>
+          <button
+            onClick={() => setCollapsed(!collapsed)}
+            className="rounded p-0.5 text-white/30 hover:text-white/60 hover:bg-white/10 transition"
+            title={collapsed ? 'Expand' : 'Collapse'}
+          >
+            <ChevronIcon collapsed={collapsed} className="w-3.5 h-3.5" />
+          </button>
+          <button
+            onClick={() => useOrbiterStore.getState().dismissQuickCommands(id)}
+            className="rounded px-1.5 py-0.5 text-[10px] text-white/30 hover:text-white/60 hover:bg-white/10 transition"
+          >
+            &#10005;
+          </button>
+        </div>
+      </div>
+
+      {/* Body */}
+      {!collapsed && (
+        <div className="nodrag nowheel flex flex-col flex-1 min-h-0 overflow-hidden">
+          {/* Input */}
+          <div className="flex items-center gap-1.5 px-2 py-2 border-b border-white/5">
+            <input
+              ref={inputRef}
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="Paste command..."
+              className="flex-1 bg-white/5 border border-white/10 rounded-md px-2 py-1 text-xs text-white/80 placeholder:text-white/20 outline-none focus:border-accent/40 font-mono transition"
+            />
+            <button
+              onClick={addCommand}
+              disabled={!input.trim() || !projectPath}
+              className="px-2 py-1 rounded-md text-[10px] font-medium bg-accent/20 text-accent hover:bg-accent/30 disabled:opacity-30 disabled:cursor-default transition"
+            >
+              Save
+            </button>
+          </div>
+
+          {/* Command list */}
+          <div className="flex-1 overflow-y-auto px-1 py-1">
+            {loading && (
+              <div className="text-center text-[11px] text-white/20 py-6">Loading...</div>
+            )}
+            {!loading && commands.length === 0 && (
+              <div className="text-center text-[11px] text-white/20 py-6">
+                No commands yet
+              </div>
+            )}
+            {!loading && commands.map((cmd) => (
+              <div
+                key={cmd.name}
+                className="group flex items-start gap-1 px-2 py-1.5 rounded-md hover:bg-white/5 transition"
+              >
+                <div className="flex-1 min-w-0">
+                  {renamingName === cmd.name ? (
+                    <input
+                      ref={renameInputRef}
+                      type="text"
+                      value={renameValue}
+                      onChange={(e) => setRenameValue(e.target.value)}
+                      onBlur={() => commitRename(cmd)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') { e.preventDefault(); commitRename(cmd) }
+                        if (e.key === 'Escape') { e.preventDefault(); setRenamingName(null) }
+                      }}
+                      className="w-full bg-white/10 border border-accent/40 rounded px-1 py-0 text-[10px] text-white/80 font-mono outline-none"
+                    />
+                  ) : (
+                    <div
+                      className="text-[10px] text-white/30 font-mono cursor-pointer hover:text-white/60 transition"
+                      title="Click to rename"
+                      onClick={() => startRename(cmd)}
+                    >
+                      {cmd.name}
+                    </div>
+                  )}
+                  <div className="text-[11px] text-white/60 font-mono truncate" title={cmd.command}>
+                    {cmd.command}
+                  </div>
+                </div>
+                <div className="flex items-center gap-0.5 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity mt-0.5">
+                  <button
+                    onClick={() => startRename(cmd)}
+                    title="Rename"
+                    className="p-1 rounded text-white/30 hover:text-white/70 hover:bg-white/10 transition"
+                  >
+                    <PencilIcon className="w-3 h-3" />
+                  </button>
+                  <button
+                    onClick={() => copyCommand(cmd)}
+                    title="Copy"
+                    className="p-1 rounded text-white/30 hover:text-white/70 hover:bg-white/10 transition"
+                  >
+                    {copiedId === cmd.name
+                      ? <span className="text-[10px] text-green-400">&#10003;</span>
+                      : <CopyIcon className="w-3 h-3" />
+                    }
+                  </button>
+                  <button
+                    onClick={(e) => handlePlayClick(cmd, e)}
+                    title="Run in terminal"
+                    className="p-1 rounded text-accent/50 hover:text-accent hover:bg-accent/10 transition"
+                  >
+                    <PlayIcon className="w-3 h-3" />
+                  </button>
+                  <button
+                    onClick={() => removeCommand(cmd)}
+                    title="Delete"
+                    className="p-1 rounded text-white/20 hover:text-red-400 hover:bg-red-400/10 transition"
+                  >
+                    <TrashIcon className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!collapsed && <ResizeGrip onMouseDown={onResizeStart} />}
+
+      {termPickerCmd && (
+        <div
+          ref={termPickerRef}
+          className="nodrag absolute z-50 min-w-[160px] rounded-lg border border-white/10 bg-surface-card shadow-xl shadow-black/40 py-1"
+          style={{ left: termPickerPos.x, top: termPickerPos.y, transform: 'translateX(-100%)' }}
+        >
+          {projectTerminals.map((t) => {
+            const cmd = commands.find((c) => c.name === termPickerCmd)
+            return (
+              <button
+                key={t.id}
+                onClick={() => cmd && runInTerminal(cmd, t.ptyId)}
+                className="w-full text-left px-3 py-1.5 text-[11px] text-white/70 hover:text-white hover:bg-white/5 transition flex items-center gap-2"
+              >
+                <span className="text-[9px] text-green-400/60 font-mono">&gt;_</span>
+                <span className="truncate">{t.label}</span>
+              </button>
+            )
+          })}
+          <div className="border-t border-white/5 my-0.5" />
+          <button
+            onClick={() => {
+              const cmd = commands.find((c) => c.name === termPickerCmd)
+              if (cmd) runInNewTerminal(cmd)
+            }}
+            className="w-full text-left px-3 py-1.5 text-[11px] text-accent/80 hover:text-accent hover:bg-accent/5 transition flex items-center gap-2"
+          >
+            <span className="text-[9px]">+</span>
+            New Terminal
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}

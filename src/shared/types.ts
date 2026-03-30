@@ -1,0 +1,432 @@
+// ─── CLI Event Types (from claude --output-format stream-json) ───
+
+export interface CLISystemInitEvent {
+  type: 'system'
+  subtype: 'init'
+  cwd: string
+  session_id: string
+  tools: string[]
+  model: string
+  permissionMode: string
+  claude_code_version: string
+}
+
+export interface CLITaskStartedEvent {
+  type: 'system'
+  subtype: 'task_started'
+  task_id: string
+  tool_use_id: string
+  description: string
+  task_type: string
+  prompt: string
+  session_id: string
+}
+
+export interface CLITaskProgressEvent {
+  type: 'system'
+  subtype: 'task_progress'
+  task_id: string
+  tool_use_id: string
+  description: string
+  usage: { total_tokens: number; tool_uses: number; duration_ms: number }
+  last_tool_name: string
+}
+
+export interface CLITaskNotificationEvent {
+  type: 'system'
+  subtype: 'task_notification'
+  task_id: string
+  tool_use_id: string
+  status: 'completed' | 'error'
+  summary: string
+  usage: { total_tokens: number; tool_uses: number; duration_ms: number }
+}
+
+export type CLISystemEvent =
+  | CLISystemInitEvent
+  | CLITaskStartedEvent
+  | CLITaskProgressEvent
+  | CLITaskNotificationEvent
+
+export interface TextBlock {
+  type: 'text'
+  text: string
+}
+
+export interface ThinkingBlock {
+  type: 'thinking'
+  thinking: string
+}
+
+export interface ToolUseBlock {
+  type: 'tool_use'
+  id: string
+  name: string
+  input: Record<string, unknown>
+}
+
+export interface ToolResultBlock {
+  type: 'tool_result'
+  tool_use_id: string
+  content: string | Array<{ type: string; text: string }>
+  is_error?: boolean
+}
+
+export type ContentBlock = TextBlock | ThinkingBlock | ToolUseBlock | ToolResultBlock
+
+export interface TokenUsage {
+  input_tokens: number
+  output_tokens: number
+  cache_creation_input_tokens?: number
+  cache_read_input_tokens?: number
+}
+
+export interface CLIAssistantEvent {
+  type: 'assistant'
+  message: {
+    id: string
+    model: string
+    role: 'assistant'
+    content: ContentBlock[]
+    stop_reason: string | null
+    usage: TokenUsage
+  }
+  parent_tool_use_id: string | null
+  session_id: string
+}
+
+export interface CLIUserEvent {
+  type: 'user'
+  message: {
+    role: 'user'
+    content: ContentBlock[]
+  }
+  parent_tool_use_id: string | null
+  session_id: string
+}
+
+export interface CLIStreamEvent {
+  type: 'stream_event'
+  event: {
+    type:
+      | 'message_start'
+      | 'content_block_start'
+      | 'content_block_delta'
+      | 'content_block_stop'
+      | 'message_delta'
+      | 'message_stop'
+    delta?: { type: string; text?: string }
+    index?: number
+    content_block?: { type: string; id?: string; name?: string }
+  }
+  parent_tool_use_id: string | null
+  session_id: string
+}
+
+export interface CLIResultEvent {
+  type: 'result'
+  subtype: 'success' | 'error'
+  is_error: boolean
+  duration_ms: number
+  num_turns: number
+  result: string
+  total_cost_usd: number
+  session_id: string
+  usage: Record<string, unknown>
+}
+
+export interface CLIRateLimitEvent {
+  type: 'rate_limit_event'
+  [key: string]: unknown
+}
+
+export type CLIEvent =
+  | CLISystemEvent
+  | CLIAssistantEvent
+  | CLIUserEvent
+  | CLIStreamEvent
+  | CLIResultEvent
+  | CLIRateLimitEvent
+
+// ─── Card State ───
+
+export type CardStatus = 'spawning' | 'running' | 'idle' | 'completed' | 'error' | 'stopped'
+
+export interface CardState {
+  id: string
+  processId: string
+  sessionId: string | null
+  parentCardId: string | null
+  parentToolUseId: string | null
+  taskId: string | null
+  status: CardStatus
+  model: string
+  cwd: string
+  label: string
+  messages: ConversationMessage[]
+  streamingText: string
+  currentToolUse: ActiveToolUse | null
+  costUsd: number
+  tokenUsage: {
+    input: number
+    output: number
+    cacheRead: number
+    cacheWrite: number
+  }
+  startedAt: number
+  completedAt: number | null
+  childCardIds: string[]
+  contextFiles: string[]
+  planMode: boolean
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+}
+
+export interface ConversationMessage {
+  id: string
+  role: 'assistant' | 'user' | 'system'
+  content: MessageContent[]
+  timestamp: number
+}
+
+export type MessageContent =
+  | { type: 'text'; text: string }
+  | { type: 'thinking'; thinking: string }
+  | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
+  | { type: 'tool_result'; toolUseId: string; content: string; isError?: boolean }
+
+export interface ActiveToolUse {
+  id: string
+  name: string
+  input: Record<string, unknown>
+  startedAt: number
+}
+
+// ─── IPC ───
+
+export interface SpawnConfig {
+  cwd: string
+  model?: string
+  prompt?: string
+  systemPrompt?: string
+  permissionMode?: 'default' | 'acceptEdits' | 'bypassPermissions'
+  parentCardId?: string
+  resumeSessionId?: string
+  extraArgs?: string[]
+}
+
+// ─── Terminal ───
+
+export interface TerminalSpawnConfig {
+  cwd: string
+  shell?: string          // default: $SHELL or /bin/bash. 'claude' for Claude Terminal mode
+  model?: string          // for claude shell: model to use (e.g. 'claude-sonnet-4-6')
+  parentProjectId?: string
+  label?: string          // 'Terminal' or 'Claude Terminal'
+}
+
+export type TerminalStatus = 'running' | 'stopped'
+
+export interface TerminalState {
+  id: string
+  ptyId: string           // maps to PTY in main process, '' if restored
+  cwd: string
+  shell: string           // 'bash', 'zsh', 'claude', etc.
+  model?: string          // for claude shell: which model was selected
+  label: string           // 'Terminal' or 'Claude Terminal'
+  parentProjectId: string | null
+  status: TerminalStatus
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+  scrollback?: string     // captured output for session restore replay
+  createdAt: number
+}
+
+// ─── Editor ───
+
+export interface EditorTab {
+  filePath: string
+  fileName: string
+  isDirty: boolean
+  language: string
+  isImage?: boolean
+}
+
+export interface EditorState {
+  id: string
+  parentProjectId: string
+  tabs: EditorTab[]
+  activeTabIndex: number
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+}
+
+export interface SerializedEditor {
+  id: string
+  parentProjectId: string
+  tabs: Array<{ filePath: string; fileName: string }>
+  activeTabIndex: number
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+}
+
+export interface SubAgentInfo {
+  taskId: string
+  toolUseId: string
+  description: string
+  prompt: string
+  parentProcessId: string
+}
+
+// IPC API exposed to renderer via contextBridge
+export interface OrbiterAPI {
+  spawnClaude: (config: SpawnConfig) => void
+  sendMessage: (processId: string, message: string, extraArgs?: string[]) => void
+  stopClaude: (processId: string) => void
+  selectDirectory: () => Promise<string | null>
+  listDirectory: (dirPath: string, depth?: number) => Promise<FileTreeEntry[]>
+  watchDirectory: (dirPath: string) => void
+  unwatchDirectory: (dirPath: string) => void
+  createFile: (filePath: string) => Promise<{ success: boolean; error?: string }>
+  createFolder: (folderPath: string) => Promise<{ success: boolean; error?: string }>
+  deleteEntry: (entryPath: string, trash?: boolean) => Promise<{ success: boolean; error?: string }>
+  renameEntry: (oldPath: string, newPath: string) => Promise<{ success: boolean; error?: string }>
+  readFile: (filePath: string) => Promise<{ success: boolean; content?: string; error?: string }>
+  writeFile: (filePath: string, content: string) => Promise<{ success: boolean; error?: string }>
+  onFsChange: (callback: (event: FsChangeEvent) => void) => () => void
+  onClaudeEvent: (callback: (processId: string, event: CLIEvent) => void) => () => void
+  onTurnComplete: (callback: (processId: string, code: number | null) => void) => () => void
+  onSubAgentSpawned: (callback: (info: SubAgentInfo) => void) => () => void
+  onSubAgentCompleted: (callback: (info: SubAgentCompletedInfo) => void) => () => void
+  onSpawned: (callback: (processId: string, config: SpawnConfig) => void) => () => void
+  saveSession: (data: SessionData) => Promise<{ success: boolean; path?: string; error?: string }>
+  loadSession: () => Promise<{ success: boolean; data?: SessionData; error?: string }>
+  listSessions: () => Promise<{ name: string; savedAt: number; path: string }[]>
+  loadSessionByName: (name: string) => Promise<{ success: boolean; data?: SessionData; error?: string }>
+  deleteSession: (name: string) => Promise<{ success: boolean; error?: string }>
+  // Terminal
+  spawnTerminal: (config: TerminalSpawnConfig) => Promise<string>
+  writeTerminal: (ptyId: string, data: string) => void
+  resizeTerminal: (ptyId: string, cols: number, rows: number) => void
+  killTerminal: (ptyId: string) => void
+  getTerminalScrollback: (ptyId: string) => Promise<string>
+  onTerminalData: (callback: (ptyId: string, data: string) => void) => () => void
+  onTerminalExit: (callback: (ptyId: string, exitCode: number) => void) => () => void
+  // Editor
+  gitDiffFile: (filePath: string) => Promise<{ success: boolean; diff?: string; error?: string }>
+  readFileBase64: (filePath: string) => Promise<{ success: boolean; data?: string; error?: string }>
+}
+
+export interface SubAgentCompletedInfo {
+  taskId: string
+  toolUseId: string
+  status: 'completed' | 'error'
+  summary: string
+}
+
+// ─── File Tree ───
+
+export interface FileTreeEntry {
+  name: string
+  path: string
+  isDirectory: boolean
+  children?: FileTreeEntry[]
+}
+
+export interface FsChangeEvent {
+  type: 'add' | 'unlink' | 'addDir' | 'unlinkDir' | 'change'
+  path: string
+  rootPath: string
+}
+
+// ─── Focus Mode ───
+
+export interface FocusModeTab {
+  id: string
+  type: 'editor' | 'terminal' | 'claude'
+  label: string
+  filePath?: string   // for editor tabs
+  cardId?: string     // for terminal/claude tabs — references terminal/card ID in store
+}
+
+// ─── Session Persistence ───
+
+export interface SerializedQuickCommands {
+  id: string
+  parentProjectId: string | null
+  label?: string
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+}
+
+export interface SessionData {
+  version: 1
+  name: string
+  savedAt: number
+  cards: SerializedCard[]
+  projects: SerializedProject[]
+  terminals: SerializedTerminal[]
+  quickCommands?: SerializedQuickCommands[]
+  editors?: SerializedEditor[]
+  connections: SerializedConnection[]
+}
+
+export interface SerializedCard {
+  id: string
+  sessionId: string | null
+  parentCardId: string | null
+  parentToolUseId: string | null
+  taskId: string | null
+  status: CardStatus
+  model: string
+  cwd: string
+  label: string
+  messages: ConversationMessage[]
+  costUsd: number
+  tokenUsage: {
+    input: number
+    output: number
+    cacheRead: number
+    cacheWrite: number
+  }
+  startedAt: number
+  completedAt: number | null
+  childCardIds: string[]
+  contextFiles: string[]
+  planMode?: boolean
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+  permissionMode?: 'default' | 'acceptEdits' | 'bypassPermissions'
+}
+
+export interface SerializedProject {
+  id: string
+  name: string
+  path: string
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+}
+
+export interface SerializedTerminal {
+  id: string
+  cwd: string
+  shell: string
+  model?: string
+  label: string
+  parentProjectId: string | null
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+  scrollback?: string
+}
+
+export interface SerializedConnection {
+  source: string
+  target: string
+  toolUseId: string
+}
+
+declare global {
+  interface Window {
+    api: OrbiterAPI
+  }
+}

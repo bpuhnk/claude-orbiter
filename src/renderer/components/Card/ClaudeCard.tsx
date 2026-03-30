@@ -1,0 +1,75 @@
+import { useState, useCallback, useEffect, useRef } from 'react'
+import { type NodeProps } from '@xyflow/react'
+import { useOrbiterStore } from '../../stores/orbiter-store'
+import { useResizable } from '../../hooks/useResizable'
+import { CardHeader } from './CardHeader'
+import { CardBody } from './CardBody'
+import { CardInput } from './CardInput'
+import { CardHandles } from './CardHandles'
+import { ResizeGrip } from './ResizeGrip'
+
+const terminalStatuses = new Set(['completed', 'error', 'stopped'])
+
+export function ClaudeCard({ id }: NodeProps) {
+  const card = useOrbiterStore((s) => s.cards[id])
+  const inFocusMode = useOrbiterStore((s) =>
+    s.focusModeProjectId !== null && s.focusModeBottomTabs.some((t) => t.cardId === id)
+  )
+  const [expanded, setExpanded] = useState(false)
+  const onResizeEnd = useCallback((s: { width: number; height: number }) => useOrbiterStore.getState().updateNodeSize(id, s), [id])
+  const { size, onResizeStart } = useResizable({ defaultWidth: 380, defaultHeight: 380, initialSize: card?.size, onResizeEnd })
+  const wasDead = useRef(false)
+
+  // Keep card expanded when it transitions from alive → dead (e.g. user clicks Stop)
+  useEffect(() => {
+    if (!card) return
+    const isDead = terminalStatuses.has(card.status)
+    if (isDead && !wasDead.current) {
+      setExpanded(true)
+    }
+    wasDead.current = isDead
+  }, [card?.status])
+
+  if (!card) return null
+
+  const isDead = terminalStatuses.has(card.status)
+  const isSubAgent = card.parentCardId !== null
+  const isCollapsed = isDead ? !expanded : expanded
+
+  return (
+    <div
+      className={`relative rounded-xl border bg-surface-card shadow-2xl shadow-black/30 transition-opacity duration-300 ${
+        isDead && !expanded ? 'opacity-50 border-white/5' : 'opacity-100 border-white/10'
+      }`}
+      style={{ width: size.width, height: isCollapsed ? 'auto' : size.height }}
+    >
+      <CardHandles />
+
+      <div className="drag-handle__claude">
+        <CardHeader
+          card={card}
+          collapsed={isCollapsed}
+          onToggleCollapse={() => setExpanded(!expanded)}
+          onDismiss={() => useOrbiterStore.getState().dismissCard(id)}
+          onRename={(label) => useOrbiterStore.getState().renameNode(id, label)}
+          onZoomToFit={() => useOrbiterStore.getState().zoomToNode(id)}
+          alwaysDismissable
+        />
+      </div>
+      <div className="nodrag nowheel flex flex-col overflow-hidden" style={{ height: isCollapsed ? 0 : `calc(100% - 41px)`, display: isCollapsed ? 'none' : undefined }}>
+        {inFocusMode ? (
+          <div className="flex items-center justify-center h-full text-white/20 text-xs">
+            Viewing in Focus Mode
+          </div>
+        ) : (
+          <>
+            <CardBody card={card} />
+            {!isSubAgent && (card.status === 'spawning' || card.status === 'running' || card.status === 'idle' || card.status === 'error') && <CardInput card={card} />}
+          </>
+        )}
+      </div>
+
+      {!isCollapsed && <ResizeGrip onMouseDown={onResizeStart} />}
+    </div>
+  )
+}

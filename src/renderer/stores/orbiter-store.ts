@@ -1,0 +1,1743 @@
+import { create } from 'zustand'
+import type {
+  CardState,
+  CLIEvent,
+  CLIAssistantEvent,
+  CLIStreamEvent,
+  CLIResultEvent,
+  SubAgentInfo,
+  SubAgentCompletedInfo,
+  ConversationMessage,
+  MessageContent,
+  SpawnConfig,
+  SessionData,
+  SerializedCard,
+  SerializedProject,
+  SerializedConnection,
+  SerializedTerminal,
+  SerializedQuickCommands,
+  SerializedEditor,
+  EditorState,
+  TerminalState,
+  TerminalSpawnConfig,
+  FocusModeTab
+} from '../../shared/types'
+import { incRef, decRef } from '../hooks/useMonacoEditor'
+
+interface Connection {
+  source: string
+  target: string
+  toolUseId: string
+}
+
+interface ProjectState {
+  id: string
+  name: string
+  path: string
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+}
+
+interface QuickCommandsState {
+  id: string
+  parentProjectId: string | null
+  label?: string
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+}
+
+interface PendingResume {
+  cardId: string
+  sessionId: string | null
+}
+
+interface OrbiterStore {
+  cards: Record<string, CardState>
+  projects: Record<string, ProjectState>
+  terminals: Record<string, TerminalState>
+  quickCommands: Record<string, QuickCommandsState>
+  editors: Record<string, EditorState>
+  connections: Connection[]
+  selectedCardId: string | null
+  focusNodeId: string | null
+  zoomToNodeId: string | null
+  activeEditorId: string | null
+  // Focus mode
+  focusModeProjectId: string | null
+  focusModeTabs: FocusModeTab[]
+  focusModeActiveTabId: string | null
+  focusModeBottomTabs: FocusModeTab[]
+  focusModeActiveBottomTabId: string | null
+  focusModeBottomPanelHeight: number
+  focusModeBottomCollapsed: boolean
+  _focusModeProtectedPaths: string[]
+  sessionName: string
+  _pendingResume: PendingResume | null
+
+  // Actions
+  selectCard: (cardId: string | null) => void
+  focusNode: (nodeId: string) => void
+  zoomToNode: (nodeId: string) => void
+  setActiveEditor: (editorId: string) => void
+  enterFocusMode: (projectId: string) => void
+  exitFocusMode: () => void
+  focusModeOpenFile: (filePath: string) => void
+  closeFocusModeTab: (tabId: string) => void
+  setFocusModeActiveTab: (tabId: string) => void
+  closeFocusModeBottomTab: (tabId: string) => void
+  setFocusModeActiveBottomTab: (tabId: string) => void
+  setFocusModeBottomPanelHeight: (height: number) => void
+  toggleFocusModeBottomPanel: () => void
+  openProject: (dirPath: string, model: string, permissionMode?: 'default' | 'acceptEdits' | 'bypassPermissions') => void
+  openTerminal: (cwd: string, parentProjectId: string, shell?: string, model?: string) => Promise<void>
+  openQuickCommands: (parentProjectId?: string) => void
+  dismissQuickCommands: (id: string) => void
+  openFileInEditor: (projectId: string, filePath: string) => void
+  openFileInNewEditor: (projectId: string, filePath: string) => void
+  closeEditorTab: (editorId: string, tabIndex: number) => void
+  setActiveTab: (editorId: string, tabIndex: number) => void
+  markEditorDirty: (editorId: string, filePath: string, dirty: boolean) => void
+  dismissEditor: (editorId: string) => void
+  handleTerminalExit: (ptyId: string) => void
+  dismissTerminal: (terminalId: string) => void
+  handleSpawned: (processId: string, config: SpawnConfig) => void
+  handleEvent: (processId: string, event: CLIEvent) => void
+  handleTurnComplete: (processId: string, code: number | null) => void
+  handleSubAgentSpawned: (info: SubAgentInfo) => void
+  handleSubAgentCompleted: (info: SubAgentCompletedInfo) => void
+  dismissProject: (projectId: string) => void
+  dismissCard: (cardId: string) => void
+  togglePlanMode: (cardId: string) => void
+  addContextFile: (cardId: string, filePath: string) => void
+  removeContextFile: (cardId: string, filePath: string) => void
+  addUserMessage: (cardId: string, text: string) => void
+  sendCardMessage: (cardId: string, message: string) => void
+  updateNodePosition: (nodeId: string, position: { x: number; y: number }) => void
+  updateNodeSize: (nodeId: string, size: { width: number; height: number }) => void
+  renameNode: (nodeId: string, label: string) => void
+  saveSession: () => Promise<void>
+  restoreSession: (name?: string) => Promise<boolean>
+}
+
+let cardCounter = 0
+
+// Buffer for sub-agent events that arrive before the child card is created
+const pendingSubAgentEvents = new Map<string, { processId: string; event: CLIEvent }[]>()
+
+function findCardByProcessId(cards: Record<string, CardState>, processId: string): CardState | undefined {
+  // Return the root card (not a sub-agent virtual card) for this process
+  return Object.values(cards).find((c) => c.processId === processId && c.parentCardId === null)
+}
+
+function findCardByToolUseId(cards: Record<string, CardState>, toolUseId: string): CardState | undefined {
+  return Object.values(cards).find((c) => c.parentToolUseId === toolUseId)
+}
+
+const langMap: Record<string, string> = {
+  ts: 'typescript', tsx: 'typescriptreact', js: 'javascript', jsx: 'javascriptreact',
+  json: 'json', html: 'html', css: 'css', scss: 'scss', less: 'less',
+  md: 'markdown', py: 'python', rs: 'rust', go: 'go',
+  sh: 'shell', bash: 'shell', zsh: 'shell',
+  yml: 'yaml', yaml: 'yaml', toml: 'ini', xml: 'xml', sql: 'sql',
+  c: 'c', cpp: 'cpp', h: 'c', hpp: 'cpp', java: 'java', kt: 'kotlin',
+  swift: 'swift', rb: 'ruby', php: 'php', r: 'r', lua: 'lua',
+  svg: 'xml', graphql: 'graphql',
+}
+const imageExts = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico', 'avif'])
+
+function detectFileInfo(filePath: string) {
+  const fileName = filePath.split('/').pop() || filePath
+  const ext = fileName.split('.').pop()?.toLowerCase() || ''
+  const isImage = imageExts.has(ext)
+  const basename = filePath.split('/').pop()?.toLowerCase() || ''
+  let language = langMap[ext] || 'plaintext'
+  if (basename === 'dockerfile') language = 'dockerfile'
+  if (basename === 'makefile') language = 'makefile'
+  return { fileName, language, isImage }
+}
+
+export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
+  cards: {},
+  projects: {},
+  terminals: {},
+  quickCommands: {},
+  editors: {},
+  connections: [],
+  selectedCardId: null,
+  focusNodeId: null,
+  zoomToNodeId: null,
+  activeEditorId: null,
+  focusModeProjectId: null,
+  focusModeTabs: [],
+  focusModeActiveTabId: null,
+  focusModeBottomTabs: [],
+  focusModeActiveBottomTabId: null,
+  focusModeBottomPanelHeight: 200,
+  focusModeBottomCollapsed: false,
+  _focusModeProtectedPaths: [],
+  sessionName: 'default',
+  _pendingResume: null,
+
+  selectCard: (cardId) => set({ selectedCardId: cardId }),
+  focusNode: (nodeId) => set({ focusNodeId: nodeId }),
+  zoomToNode: (nodeId) => set({ zoomToNodeId: nodeId }),
+  setActiveEditor: (editorId) => set({ activeEditorId: editorId }),
+
+  enterFocusMode: (projectId) => {
+    const state = get()
+    const project = state.projects[projectId]
+    if (!project) return
+
+    let fmTabCounter = 0
+    const editorTabs: FocusModeTab[] = []
+    const bottomTabs: FocusModeTab[] = []
+    const protectedPaths: string[] = []
+
+    // Find all children of this project
+    const childConns = state.connections.filter((c) => c.source === projectId)
+    for (const conn of childConns) {
+      const editor = state.editors[conn.target]
+      if (editor) {
+        for (const tab of editor.tabs) {
+          if (tab.isImage) continue
+          editorTabs.push({
+            id: `fm-tab-${++fmTabCounter}`,
+            type: 'editor',
+            label: tab.fileName,
+            filePath: tab.filePath,
+          })
+          incRef(tab.filePath)
+          protectedPaths.push(tab.filePath)
+        }
+        continue
+      }
+
+      const terminal = state.terminals[conn.target]
+      if (terminal) {
+        bottomTabs.push({
+          id: `fm-tab-${++fmTabCounter}`,
+          type: 'terminal',
+          label: terminal.label,
+          cardId: conn.target,
+        })
+        continue
+      }
+
+      const card = state.cards[conn.target]
+      if (card) {
+        bottomTabs.push({
+          id: `fm-tab-${++fmTabCounter}`,
+          type: 'claude',
+          label: card.label,
+          cardId: conn.target,
+        })
+        continue
+      }
+      // QuickCommands → skip
+    }
+
+    set({
+      focusModeProjectId: projectId,
+      focusModeTabs: editorTabs,
+      focusModeActiveTabId: editorTabs[0]?.id || null,
+      focusModeBottomTabs: bottomTabs,
+      focusModeActiveBottomTabId: bottomTabs[0]?.id || null,
+      focusModeBottomCollapsed: bottomTabs.length === 0,
+      _focusModeProtectedPaths: protectedPaths,
+    })
+  },
+
+  exitFocusMode: () => {
+    const state = get()
+    // Release protected Monaco model refs
+    for (const fp of state._focusModeProtectedPaths) {
+      decRef(fp)
+    }
+    // Also release refs for any tabs added via focusModeOpenFile that weren't in the original set
+    for (const tab of state.focusModeTabs) {
+      if (tab.filePath && !state._focusModeProtectedPaths.includes(tab.filePath)) {
+        decRef(tab.filePath)
+      }
+    }
+    set({
+      focusModeProjectId: null,
+      focusModeTabs: [],
+      focusModeActiveTabId: null,
+      focusModeBottomTabs: [],
+      focusModeActiveBottomTabId: null,
+      focusModeBottomCollapsed: false,
+      _focusModeProtectedPaths: [],
+    })
+  },
+
+  focusModeOpenFile: (filePath) => {
+    const state = get()
+    // Check if tab already exists
+    const existing = state.focusModeTabs.find((t) => t.filePath === filePath)
+    if (existing) {
+      set({ focusModeActiveTabId: existing.id })
+      return
+    }
+    const fileName = filePath.split('/').pop() || filePath
+    const id = `fm-tab-${Date.now()}`
+    incRef(filePath)
+    set((s) => ({
+      focusModeTabs: [...s.focusModeTabs, { id, type: 'editor', label: fileName, filePath }],
+      focusModeActiveTabId: id,
+    }))
+  },
+
+  closeFocusModeTab: (tabId) => {
+    set((state) => {
+      const tab = state.focusModeTabs.find((t) => t.id === tabId)
+      if (tab?.filePath) decRef(tab.filePath)
+      const newTabs = state.focusModeTabs.filter((t) => t.id !== tabId)
+      let newActive = state.focusModeActiveTabId
+      if (newActive === tabId) {
+        const idx = state.focusModeTabs.findIndex((t) => t.id === tabId)
+        newActive = newTabs[Math.min(idx, newTabs.length - 1)]?.id || null
+      }
+      return { focusModeTabs: newTabs, focusModeActiveTabId: newActive }
+    })
+  },
+
+  setFocusModeActiveTab: (tabId) => set({ focusModeActiveTabId: tabId }),
+
+  closeFocusModeBottomTab: (tabId) => {
+    set((state) => {
+      const newTabs = state.focusModeBottomTabs.filter((t) => t.id !== tabId)
+      let newActive = state.focusModeActiveBottomTabId
+      if (newActive === tabId) {
+        const idx = state.focusModeBottomTabs.findIndex((t) => t.id === tabId)
+        newActive = newTabs[Math.min(idx, newTabs.length - 1)]?.id || null
+      }
+      return {
+        focusModeBottomTabs: newTabs,
+        focusModeActiveBottomTabId: newActive,
+        focusModeBottomCollapsed: newTabs.length === 0 ? true : state.focusModeBottomCollapsed,
+      }
+    })
+  },
+
+  setFocusModeActiveBottomTab: (tabId) => set({ focusModeActiveBottomTabId: tabId }),
+
+  setFocusModeBottomPanelHeight: (height) => set({ focusModeBottomPanelHeight: height }),
+
+  toggleFocusModeBottomPanel: () => set((s) => ({ focusModeBottomCollapsed: !s.focusModeBottomCollapsed })),
+
+  openProject: (dirPath, model, permissionMode) => {
+    const projectId = `project-${++cardCounter}`
+    const dirName = dirPath.split('/').filter(Boolean).pop() || dirPath
+
+    const project: ProjectState = {
+      id: projectId,
+      name: dirName,
+      path: dirPath,
+      position: { x: 100 + (cardCounter - 1) * 420, y: 100 }
+    }
+
+    set((state) => ({
+      projects: { ...state.projects, [projectId]: project }
+    }))
+
+    // Spawn a Claude instance scoped to this directory
+    window.api.spawnClaude({
+      cwd: dirPath,
+      model,
+      permissionMode,
+      parentCardId: projectId
+    })
+  },
+
+  openTerminal: async (cwd, parentProjectId, shell, model) => {
+    const state = get()
+    const id = `terminal-${++cardCounter}`
+    const isClaudeTerminal = shell === 'claude'
+    const label = isClaudeTerminal ? 'Claude Terminal' : 'Terminal'
+
+    // Position to the right of the parent project card
+    const parent = state.projects[parentProjectId]
+    const position = parent
+      ? { x: (parent.position?.x || 100) + 380, y: (parent.position?.y || 100) }
+      : { x: 100 + (cardCounter - 1) * 420, y: 100 }
+
+    let ptyId: string
+    try {
+      ptyId = await window.api.spawnTerminal({
+        cwd,
+        shell,
+        model,
+        parentProjectId,
+        label,
+      })
+    } catch (err) {
+      console.error('[Orbiter] Failed to spawn terminal:', err)
+      return
+    }
+
+    const terminal: TerminalState = {
+      id,
+      ptyId,
+      cwd,
+      shell: shell || 'bash',
+      model,
+      label,
+      parentProjectId,
+      status: 'running',
+      position,
+      createdAt: Date.now(),
+    }
+
+    set((state) => ({
+      terminals: { ...state.terminals, [id]: terminal },
+      connections: [
+        ...state.connections,
+        { source: parentProjectId, target: id, toolUseId: `terminal-${id}` }
+      ],
+    }))
+  },
+
+  openQuickCommands: (parentProjectId) => {
+    const state = get()
+    const project = parentProjectId ? state.projects[parentProjectId] : Object.values(state.projects)[0]
+    if (!project) return
+
+    // Only allow one quick commands card per project
+    const existing = Object.values(state.quickCommands).find((qc) => qc.parentProjectId === project.id)
+    if (existing) return
+
+    const id = `quickcmds-${++cardCounter}`
+    const position = { x: (project.position?.x || 100) - 340, y: (project.position?.y || 100) }
+
+    set((state) => ({
+      quickCommands: {
+        ...state.quickCommands,
+        [id]: { id, parentProjectId: project.id, position },
+      },
+      connections: [
+        ...state.connections,
+        { source: project.id, target: id, toolUseId: `quickcmds-${id}` }
+      ],
+    }))
+  },
+
+  dismissQuickCommands: (id) => {
+    set((state) => {
+      const { [id]: _, ...rest } = state.quickCommands
+      return {
+        quickCommands: rest,
+        connections: state.connections.filter((c) => c.source !== id && c.target !== id),
+      }
+    })
+  },
+
+  openFileInEditor: (projectId, filePath) => {
+    const state = get()
+    const project = state.projects[projectId]
+    if (!project) return
+
+    const { fileName, language, isImage } = detectFileInfo(filePath)
+
+    // Prefer the active editor if it belongs to this project, otherwise fall back to any editor for this project
+    const activeEditor = state.activeEditorId ? state.editors[state.activeEditorId] : null
+    const existing = (activeEditor && activeEditor.parentProjectId === projectId)
+      ? activeEditor
+      : Object.values(state.editors).find((e) => e.parentProjectId === projectId)
+
+    if (existing) {
+      // Check if file is already an open tab
+      const tabIdx = existing.tabs.findIndex((t) => t.filePath === filePath)
+      if (tabIdx >= 0) {
+        set((state) => ({
+          activeEditorId: existing.id,
+          editors: {
+            ...state.editors,
+            [existing.id]: { ...state.editors[existing.id], activeTabIndex: tabIdx }
+          }
+        }))
+      } else {
+        // Add new tab
+        set((state) => {
+          const editor = state.editors[existing.id]
+          const newTabs = [...editor.tabs, { filePath, fileName, isDirty: false, language, isImage }]
+          return {
+            activeEditorId: existing.id,
+            editors: {
+              ...state.editors,
+              [existing.id]: { ...editor, tabs: newTabs, activeTabIndex: newTabs.length - 1 }
+            }
+          }
+        })
+      }
+      return
+    }
+
+    // Create new editor card
+    const id = `editor-${++cardCounter}`
+    const position = {
+      x: (project.position?.x || 100) + 380,
+      y: (project.position?.y || 100) + 200
+    }
+
+    const editor: EditorState = {
+      id,
+      parentProjectId: projectId,
+      tabs: [{ filePath, fileName, isDirty: false, language, isImage }],
+      activeTabIndex: 0,
+      position,
+    }
+
+    set((state) => ({
+      activeEditorId: id,
+      editors: { ...state.editors, [id]: editor },
+      connections: [
+        ...state.connections,
+        { source: projectId, target: id, toolUseId: `editor-${id}` }
+      ],
+    }))
+  },
+
+  openFileInNewEditor: (projectId, filePath) => {
+    const state = get()
+    const project = state.projects[projectId]
+    if (!project) return
+
+    const { fileName, language, isImage } = detectFileInfo(filePath)
+
+    // Always create a new editor card
+    const id = `editor-${++cardCounter}`
+    const existingCount = Object.values(state.editors).filter((e) => e.parentProjectId === projectId).length
+    const position = {
+      x: (project.position?.x || 100) + 380,
+      y: (project.position?.y || 100) + 200 + existingCount * 60
+    }
+
+    const editor: EditorState = {
+      id,
+      parentProjectId: projectId,
+      tabs: [{ filePath, fileName, isDirty: false, language, isImage }],
+      activeTabIndex: 0,
+      position,
+    }
+
+    set((state) => ({
+      activeEditorId: id,
+      editors: { ...state.editors, [id]: editor },
+      connections: [
+        ...state.connections,
+        { source: projectId, target: id, toolUseId: `editor-${id}` }
+      ],
+    }))
+  },
+
+  closeEditorTab: (editorId, tabIndex) => {
+    set((state) => {
+      const editor = state.editors[editorId]
+      if (!editor) return state
+
+      const newTabs = editor.tabs.filter((_, i) => i !== tabIndex)
+
+      // If no tabs left, dismiss the editor
+      if (newTabs.length === 0) {
+        const { [editorId]: _, ...rest } = state.editors
+        return {
+          activeEditorId: state.activeEditorId === editorId ? null : state.activeEditorId,
+          editors: rest,
+          connections: state.connections.filter((c) => c.source !== editorId && c.target !== editorId),
+        }
+      }
+
+      // Adjust active tab index
+      let newActiveIndex = editor.activeTabIndex
+      if (tabIndex < newActiveIndex) {
+        newActiveIndex--
+      } else if (tabIndex === newActiveIndex) {
+        newActiveIndex = Math.min(newActiveIndex, newTabs.length - 1)
+      }
+
+      return {
+        editors: {
+          ...state.editors,
+          [editorId]: { ...editor, tabs: newTabs, activeTabIndex: newActiveIndex }
+        }
+      }
+    })
+  },
+
+  setActiveTab: (editorId, tabIndex) => {
+    set((state) => {
+      const editor = state.editors[editorId]
+      if (!editor) return state
+      return {
+        activeEditorId: editorId,
+        editors: { ...state.editors, [editorId]: { ...editor, activeTabIndex: tabIndex } }
+      }
+    })
+  },
+
+  markEditorDirty: (editorId, filePath, dirty) => {
+    set((state) => {
+      const editor = state.editors[editorId]
+      if (!editor) return state
+      const newTabs = editor.tabs.map((t) =>
+        t.filePath === filePath ? { ...t, isDirty: dirty } : t
+      )
+      return {
+        editors: { ...state.editors, [editorId]: { ...editor, tabs: newTabs } }
+      }
+    })
+  },
+
+  dismissEditor: (editorId) => {
+    set((state) => {
+      const { [editorId]: _, ...rest } = state.editors
+      // Clean up focus mode editor tabs that reference files from this editor
+      const editor = state.editors[editorId]
+      const editorFilePaths = editor ? new Set(editor.tabs.map((t) => t.filePath)) : new Set<string>()
+      const newFocusTabs = state.focusModeTabs.filter((t) => !t.filePath || !editorFilePaths.has(t.filePath))
+      let newFocusActive = state.focusModeActiveTabId
+      if (newFocusActive && !newFocusTabs.find((t) => t.id === newFocusActive)) {
+        newFocusActive = newFocusTabs[0]?.id || null
+      }
+      return {
+        activeEditorId: state.activeEditorId === editorId ? null : state.activeEditorId,
+        editors: rest,
+        connections: state.connections.filter((c) => c.source !== editorId && c.target !== editorId),
+        focusModeTabs: newFocusTabs,
+        focusModeActiveTabId: newFocusActive,
+      }
+    })
+  },
+
+  handleTerminalExit: (ptyId) => {
+    set((state) => {
+      const terminal = Object.values(state.terminals).find((t) => t.ptyId === ptyId)
+      if (!terminal) return state
+      return {
+        terminals: {
+          ...state.terminals,
+          [terminal.id]: { ...terminal, status: 'stopped' as const }
+        }
+      }
+    })
+  },
+
+  dismissTerminal: (terminalId) => {
+    set((state) => {
+      const terminal = state.terminals[terminalId]
+      if (!terminal) return state
+
+      // Kill PTY if still running
+      if (terminal.status === 'running' && terminal.ptyId) {
+        window.api.killTerminal(terminal.ptyId)
+      }
+
+      const newTerminals = { ...state.terminals }
+      delete newTerminals[terminalId]
+
+      // Clean up focus mode bottom tabs
+      const newBottomTabs = state.focusModeBottomTabs.filter((t) => t.cardId !== terminalId)
+      let newBottomActive = state.focusModeActiveBottomTabId
+      if (newBottomActive && !newBottomTabs.find((t) => t.id === newBottomActive)) {
+        newBottomActive = newBottomTabs[0]?.id || null
+      }
+
+      return {
+        terminals: newTerminals,
+        connections: state.connections.filter(
+          (c) => c.source !== terminalId && c.target !== terminalId
+        ),
+        focusModeBottomTabs: newBottomTabs,
+        focusModeActiveBottomTabId: newBottomActive,
+      }
+    })
+  },
+
+  handleSpawned: (processId, config) => {
+    const state = get()
+
+    // Check if this is a resume — reconnect to existing card
+    if (state._pendingResume) {
+      const { cardId } = state._pendingResume
+      set((state) => ({
+        cards: {
+          ...state.cards,
+          [cardId]: {
+            ...state.cards[cardId],
+            processId,
+            status: 'running',
+          }
+        },
+        _pendingResume: null,
+      }))
+      return
+    }
+
+    const id = `card-${++cardCounter}`
+
+    // Check if this is a project-linked spawn
+    const parentProject = config.parentCardId ? state.projects[config.parentCardId] : null
+    const position = parentProject
+      ? { x: (parentProject.position?.x || 100), y: (parentProject.position?.y || 100) + 450 }
+      : { x: 100 + (cardCounter - 1) * 420, y: 100 }
+
+    const dirName = config.cwd.split('/').filter(Boolean).pop() || 'Claude'
+    const label = parentProject ? dirName : `Claude ${cardCounter}`
+
+    const card: CardState = {
+      id,
+      processId,
+      sessionId: null,
+      parentCardId: parentProject ? null : (config.parentCardId || null),
+      parentToolUseId: null,
+      taskId: null,
+      status: 'idle',
+      model: config.model || 'default',
+      cwd: config.cwd,
+      label,
+      messages: [],
+      streamingText: '',
+      currentToolUse: null,
+      costUsd: 0,
+      tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      startedAt: Date.now(),
+      completedAt: null,
+      childCardIds: [],
+      contextFiles: [],
+      planMode: false,
+      position
+    }
+
+    const newConnections = parentProject
+      ? [...state.connections, { source: config.parentCardId!, target: id, toolUseId: `project-${id}` }]
+      : state.connections
+
+    set((state) => ({
+      cards: { ...state.cards, [id]: card },
+      connections: newConnections,
+      selectedCardId: id
+    }))
+  },
+
+  handleEvent: (processId, event) => {
+    // Debug: log all events to diagnose sub-agent routing
+    if (event.type === 'system' && 'subtype' in event) {
+      console.log(`[Store] system event: subtype=${(event as { subtype: string }).subtype}`, JSON.stringify(event).substring(0, 300))
+    }
+    if (event.type === 'assistant') {
+      const ae = event as CLIAssistantEvent
+      const agentBlocks = ae.message.content.filter((b) => b.type === 'tool_use' && b.name === 'Agent')
+      if (agentBlocks.length > 0) {
+        console.log(`[Store] assistant event has ${agentBlocks.length} Agent tool_use(s), parent_tool_use_id=${ae.parent_tool_use_id}`)
+      }
+    }
+    if ('parent_tool_use_id' in event && (event as { parent_tool_use_id: string | null }).parent_tool_use_id !== null) {
+      console.log(`[Store] event with parent_tool_use_id=${(event as { parent_tool_use_id: string }).parent_tool_use_id}, type=${event.type}`)
+    }
+
+    // Handle task_notification directly - mark child card as completed
+    if (event.type === 'system' && 'subtype' in event) {
+      const sysEvent = event as { subtype: string; tool_use_id?: string; status?: string; task_id?: string }
+      if (sysEvent.subtype === 'task_notification' && sysEvent.tool_use_id) {
+        set((state) => {
+          const childCard = findCardByToolUseId(state.cards, sysEvent.tool_use_id!)
+          if (!childCard) return state
+          console.log(`[Store] task_notification completing card ${childCard.id} status=${sysEvent.status}`)
+          return {
+            cards: {
+              ...state.cards,
+              [childCard.id]: {
+                ...state.cards[childCard.id],
+                status: sysEvent.status === 'completed' ? 'completed' : 'error',
+                completedAt: Date.now(),
+                currentToolUse: null,
+                streamingText: ''
+              }
+            }
+          }
+        })
+      }
+    }
+
+    const state = get()
+
+    // For sub-agent events, find the child card
+    const parentToolUseId = 'parent_tool_use_id' in event ? (event as { parent_tool_use_id?: string | null }).parent_tool_use_id : null
+    if (parentToolUseId) {
+      const childCard = findCardByToolUseId(state.cards, parentToolUseId)
+      if (childCard) {
+        // Don't route events to completed/error cards
+        if (childCard.status === 'completed' || childCard.status === 'error') {
+          return
+        }
+        processEventForCard(childCard.id, event, set)
+        return
+      }
+      // Child card doesn't exist yet — buffer the event for replay when it's created
+      const buf = pendingSubAgentEvents.get(parentToolUseId) || []
+      buf.push({ processId, event })
+      pendingSubAgentEvents.set(parentToolUseId, buf)
+      return
+    }
+
+    // Find the root card for this process
+    const card = findCardByProcessId(state.cards, processId)
+    if (!card) return
+
+    processEventForCard(card.id, event, set)
+  },
+
+  handleTurnComplete: (processId, code) => {
+    set((state) => {
+      const card = findCardByProcessId(state.cards, processId)
+      if (!card) return state
+
+      return {
+        cards: {
+          ...state.cards,
+          [card.id]: {
+            ...card,
+            status: code === 0 ? 'idle' : 'error',
+            currentToolUse: null,
+            streamingText: ''
+          }
+        }
+      }
+    })
+  },
+
+  handleSubAgentSpawned: (info) => {
+    const state = get()
+    const parentCard = findCardByProcessId(state.cards, info.parentProcessId)
+    if (!parentCard) return
+
+    const id = `card-${++cardCounter}`
+    const childCard: CardState = {
+      id,
+      processId: info.parentProcessId, // Same process, virtual card
+      sessionId: null,
+      parentCardId: parentCard.id,
+      parentToolUseId: info.toolUseId,
+      taskId: info.taskId,
+      status: 'running',
+      model: parentCard.model,
+      cwd: parentCard.cwd,
+      label: info.description || `Sub-agent ${cardCounter}`,
+      messages: [],
+      streamingText: '',
+      currentToolUse: null,
+      costUsd: 0,
+      tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      startedAt: Date.now(),
+      completedAt: null,
+      childCardIds: [],
+      contextFiles: [],
+      planMode: false,
+      position: {
+        x: (parentCard.position?.x || 100) + (parentCard.childCardIds.length * 420),
+        y: (parentCard.position?.y || 100) + 500
+      }
+    }
+
+    set((state) => ({
+      cards: {
+        ...state.cards,
+        [id]: childCard,
+        [parentCard.id]: {
+          ...state.cards[parentCard.id],
+          childCardIds: [...state.cards[parentCard.id].childCardIds, id]
+        }
+      },
+      connections: [
+        ...state.connections,
+        { source: parentCard.id, target: id, toolUseId: info.toolUseId }
+      ]
+    }))
+
+    // Replay any buffered events that arrived before this card existed
+    const buffered = pendingSubAgentEvents.get(info.toolUseId)
+    if (buffered) {
+      pendingSubAgentEvents.delete(info.toolUseId)
+      for (const { event } of buffered) {
+        processEventForCard(id, event, set)
+      }
+    }
+  },
+
+  dismissProject: (projectId) => {
+    const state = get()
+    const project = state.projects[projectId]
+    if (!project) return
+
+    // Exit focus mode if this project is focused
+    if (state.focusModeProjectId === projectId) {
+      get().exitFocusMode()
+    }
+
+    // Collect all child IDs from connections where source is the project
+    const removedIds = new Set<string>([projectId])
+    const collectChildren = (parentId: string) => {
+      for (const conn of state.connections) {
+        if (conn.source === parentId && !removedIds.has(conn.target)) {
+          removedIds.add(conn.target)
+          collectChildren(conn.target) // recurse for sub-agent cards
+        }
+      }
+    }
+    collectChildren(projectId)
+
+    // Also collect sub-agent cards via parentCardId
+    for (const card of Object.values(state.cards)) {
+      if (card.parentCardId && removedIds.has(card.parentCardId)) {
+        removedIds.add(card.id)
+      }
+    }
+
+    // Kill running Claude processes
+    for (const id of removedIds) {
+      const card = state.cards[id]
+      if (card && card.processId && (card.status === 'running' || card.status === 'spawning')) {
+        window.api.stopClaude(card.processId)
+      }
+    }
+
+    // Kill running terminal PTYs
+    for (const id of removedIds) {
+      const terminal = state.terminals[id]
+      if (terminal && terminal.status === 'running' && terminal.ptyId) {
+        window.api.killTerminal(terminal.ptyId)
+      }
+    }
+
+    // Unwatch project directory
+    window.api.unwatchDirectory(project.path)
+
+    // Clean up pending sub-agent event buffer
+    for (const card of Object.values(state.cards)) {
+      if (removedIds.has(card.id) && card.parentToolUseId) {
+        pendingSubAgentEvents.delete(card.parentToolUseId)
+      }
+    }
+
+    set((state) => {
+      const newCards = { ...state.cards }
+      const newTerminals = { ...state.terminals }
+      const newEditors = { ...state.editors }
+      const newQuickCommands = { ...state.quickCommands }
+      const { [projectId]: _, ...newProjects } = state.projects
+
+      for (const id of removedIds) {
+        delete newCards[id]
+        delete newTerminals[id]
+        delete newEditors[id]
+        delete newQuickCommands[id]
+      }
+
+      const newConnections = state.connections.filter(
+        (c) => !removedIds.has(c.source) && !removedIds.has(c.target)
+      )
+
+      // Clean up focus mode tabs
+      const removedEditorPaths = new Set<string>()
+      for (const id of removedIds) {
+        const editor = state.editors[id]
+        if (editor) {
+          for (const tab of editor.tabs) {
+            removedEditorPaths.add(tab.filePath)
+          }
+        }
+      }
+      const newFocusTabs = state.focusModeTabs.filter(
+        (t) => !t.filePath || !removedEditorPaths.has(t.filePath)
+      )
+      let newFocusActive = state.focusModeActiveTabId
+      if (newFocusActive && !newFocusTabs.find((t) => t.id === newFocusActive)) {
+        newFocusActive = newFocusTabs[0]?.id || null
+      }
+
+      const newBottomTabs = state.focusModeBottomTabs.filter(
+        (t) => !removedIds.has(t.cardId)
+      )
+      let newBottomActive = state.focusModeActiveBottomTabId
+      if (newBottomActive && !newBottomTabs.find((t) => t.id === newBottomActive)) {
+        newBottomActive = newBottomTabs[0]?.id || null
+      }
+
+      return {
+        projects: newProjects,
+        cards: newCards,
+        terminals: newTerminals,
+        editors: newEditors,
+        quickCommands: newQuickCommands,
+        connections: newConnections,
+        selectedCardId: removedIds.has(state.selectedCardId || '') ? null : state.selectedCardId,
+        activeEditorId: removedIds.has(state.activeEditorId || '') ? null : state.activeEditorId,
+        focusModeTabs: newFocusTabs,
+        focusModeActiveTabId: newFocusActive,
+        focusModeBottomTabs: newBottomTabs,
+        focusModeActiveBottomTabId: newBottomActive,
+      }
+    })
+  },
+
+  dismissCard: (cardId) => {
+    // Stop running process before removing
+    const card = get().cards[cardId]
+    if (card?.processId && (card.status === 'running' || card.status === 'spawning')) {
+      window.api.stopClaude(card.processId)
+    }
+
+    set((state) => {
+      const card = state.cards[cardId]
+      if (!card) return state
+
+      // Remove card from parent's childCardIds
+      const newCards = { ...state.cards }
+      if (card.parentCardId && newCards[card.parentCardId]) {
+        newCards[card.parentCardId] = {
+          ...newCards[card.parentCardId],
+          childCardIds: newCards[card.parentCardId].childCardIds.filter((id) => id !== cardId)
+        }
+      }
+      delete newCards[cardId]
+
+      // Remove connections involving this card
+      const newConnections = state.connections.filter(
+        (c) => c.source !== cardId && c.target !== cardId
+      )
+
+      // Clean up focus mode bottom tabs
+      const newBottomTabs = state.focusModeBottomTabs.filter((t) => t.cardId !== cardId)
+      let newBottomActive = state.focusModeActiveBottomTabId
+      if (newBottomActive && !newBottomTabs.find((t) => t.id === newBottomActive)) {
+        newBottomActive = newBottomTabs[0]?.id || null
+      }
+
+      return {
+        cards: newCards,
+        connections: newConnections,
+        selectedCardId: state.selectedCardId === cardId ? null : state.selectedCardId,
+        focusModeBottomTabs: newBottomTabs,
+        focusModeActiveBottomTabId: newBottomActive,
+      }
+    })
+  },
+
+  togglePlanMode: (cardId) => {
+    set((state) => {
+      const card = state.cards[cardId]
+      if (!card) return state
+      return { cards: { ...state.cards, [cardId]: { ...card, planMode: !card.planMode } } }
+    })
+  },
+
+  addContextFile: (cardId, filePath) => {
+    set((state) => {
+      const card = state.cards[cardId]
+      if (!card || card.contextFiles.includes(filePath)) return state
+      return {
+        cards: {
+          ...state.cards,
+          [cardId]: { ...card, contextFiles: [...card.contextFiles, filePath] }
+        }
+      }
+    })
+  },
+
+  removeContextFile: (cardId, filePath) => {
+    set((state) => {
+      const card = state.cards[cardId]
+      if (!card) return state
+      return {
+        cards: {
+          ...state.cards,
+          [cardId]: { ...card, contextFiles: card.contextFiles.filter((f) => f !== filePath) }
+        }
+      }
+    })
+  },
+
+  addUserMessage: (cardId, text) => {
+    set((state) => {
+      const card = state.cards[cardId]
+      if (!card) return state
+      const msg: ConversationMessage = {
+        id: `user-${Date.now()}`,
+        role: 'user',
+        content: [{ type: 'text', text }],
+        timestamp: Date.now()
+      }
+      return {
+        cards: {
+          ...state.cards,
+          [cardId]: { ...card, messages: [...card.messages, msg] }
+        }
+      }
+    })
+  },
+
+  sendCardMessage: (cardId, message) => {
+    const state = get()
+    const card = state.cards[cardId]
+    if (!card) return
+
+    if (card.processId) {
+      // Active process — send directly
+      const extraArgs = card.planMode ? ['--permission-mode', 'plan'] : undefined
+      window.api.sendMessage(card.processId, message, extraArgs)
+    } else {
+      // Restored card with no process — re-spawn with session resume
+      // Find the project connection to get permissionMode context
+      const conn = state.connections.find((c) => c.target === cardId)
+      const project = conn ? state.projects[conn.source] : null
+
+      const config: SpawnConfig = {
+        cwd: card.cwd,
+        model: card.model !== 'default' ? card.model : undefined,
+        prompt: message,
+        parentCardId: project?.id,
+        resumeSessionId: card.sessionId || undefined,
+        extraArgs: card.planMode ? ['--permission-mode', 'plan'] : undefined,
+      }
+
+      // Store the sessionId so the process can resume
+      // The process manager will handle --resume via the sessionId on the card
+      window.api.spawnClaude(config)
+
+      // Link the new processId back to this card when spawned.
+      set((state) => ({
+        cards: {
+          ...state.cards,
+          [cardId]: { ...state.cards[cardId], status: 'spawning' }
+        },
+        _pendingResume: { cardId, sessionId: card.sessionId }
+      }))
+    }
+  },
+
+  updateNodePosition: (nodeId, position) => {
+    set((state) => {
+      if (state.cards[nodeId]) {
+        return { cards: { ...state.cards, [nodeId]: { ...state.cards[nodeId], position } } }
+      }
+      if (state.projects[nodeId]) {
+        return { projects: { ...state.projects, [nodeId]: { ...state.projects[nodeId], position } } }
+      }
+      if (state.terminals[nodeId]) {
+        return { terminals: { ...state.terminals, [nodeId]: { ...state.terminals[nodeId], position } } }
+      }
+      if (state.quickCommands[nodeId]) {
+        return { quickCommands: { ...state.quickCommands, [nodeId]: { ...state.quickCommands[nodeId], position } } }
+      }
+      if (state.editors[nodeId]) {
+        return { editors: { ...state.editors, [nodeId]: { ...state.editors[nodeId], position } } }
+      }
+      return state
+    })
+  },
+
+  updateNodeSize: (nodeId, size) => {
+    set((state) => {
+      if (state.cards[nodeId]) {
+        return { cards: { ...state.cards, [nodeId]: { ...state.cards[nodeId], size } } }
+      }
+      if (state.projects[nodeId]) {
+        return { projects: { ...state.projects, [nodeId]: { ...state.projects[nodeId], size } } }
+      }
+      if (state.terminals[nodeId]) {
+        return { terminals: { ...state.terminals, [nodeId]: { ...state.terminals[nodeId], size } } }
+      }
+      if (state.quickCommands[nodeId]) {
+        return { quickCommands: { ...state.quickCommands, [nodeId]: { ...state.quickCommands[nodeId], size } } }
+      }
+      if (state.editors[nodeId]) {
+        return { editors: { ...state.editors, [nodeId]: { ...state.editors[nodeId], size } } }
+      }
+      return state
+    })
+  },
+
+  renameNode: (nodeId, label) => {
+    set((state) => {
+      if (state.cards[nodeId]) {
+        return { cards: { ...state.cards, [nodeId]: { ...state.cards[nodeId], label } } }
+      }
+      if (state.terminals[nodeId]) {
+        return { terminals: { ...state.terminals, [nodeId]: { ...state.terminals[nodeId], label } } }
+      }
+      if (state.quickCommands[nodeId]) {
+        return { quickCommands: { ...state.quickCommands, [nodeId]: { ...state.quickCommands[nodeId], label } } }
+      }
+      return state
+    })
+  },
+
+  saveSession: async () => {
+    const state = get()
+    const serializedCards: SerializedCard[] = Object.values(state.cards).map((card) => ({
+      id: card.id,
+      sessionId: card.sessionId,
+      parentCardId: card.parentCardId,
+      parentToolUseId: card.parentToolUseId,
+      taskId: card.taskId,
+      status: card.status,
+      model: card.model,
+      cwd: card.cwd,
+      label: card.label,
+      messages: card.messages,
+      costUsd: card.costUsd,
+      tokenUsage: card.tokenUsage,
+      startedAt: card.startedAt,
+      completedAt: card.completedAt,
+      childCardIds: card.childCardIds,
+      contextFiles: card.contextFiles,
+      planMode: card.planMode,
+      position: card.position,
+      size: card.size,
+    }))
+
+    const serializedProjects: SerializedProject[] = Object.values(state.projects).map((p) => ({
+      id: p.id,
+      name: p.name,
+      path: p.path,
+      position: p.position,
+      size: p.size,
+    }))
+
+    const serializedTerminals: SerializedTerminal[] = await Promise.all(
+      Object.values(state.terminals).map(async (t) => {
+        // Fetch live scrollback from main process if PTY is active
+        let scrollback = t.scrollback || ''
+        if (t.ptyId && t.status === 'running') {
+          try {
+            scrollback = await window.api.getTerminalScrollback(t.ptyId)
+          } catch { /* use existing */ }
+        }
+        return {
+          id: t.id,
+          cwd: t.cwd,
+          shell: t.shell,
+          model: t.model,
+          label: t.label,
+          parentProjectId: t.parentProjectId,
+          position: t.position,
+          size: t.size,
+          scrollback,
+        }
+      })
+    )
+
+    const serializedConnections: SerializedConnection[] = state.connections.map((c) => ({
+      source: c.source,
+      target: c.target,
+      toolUseId: c.toolUseId,
+    }))
+
+    const serializedQuickCommands: SerializedQuickCommands[] = Object.values(state.quickCommands).map((qc) => ({
+      id: qc.id,
+      parentProjectId: qc.parentProjectId,
+      label: qc.label,
+      position: qc.position,
+      size: qc.size,
+    }))
+
+    const serializedEditors: SerializedEditor[] = Object.values(state.editors).map((e) => ({
+      id: e.id,
+      parentProjectId: e.parentProjectId,
+      tabs: e.tabs.map((t) => ({ filePath: t.filePath, fileName: t.fileName })),
+      activeTabIndex: e.activeTabIndex,
+      position: e.position,
+      size: e.size,
+    }))
+
+    const data: SessionData = {
+      version: 1,
+      name: state.sessionName,
+      savedAt: Date.now(),
+      cards: serializedCards,
+      projects: serializedProjects,
+      terminals: serializedTerminals,
+      quickCommands: serializedQuickCommands,
+      editors: serializedEditors,
+      connections: serializedConnections,
+    }
+
+    await window.api.saveSession(data)
+  },
+
+  restoreSession: async (name?: string) => {
+    const result = name
+      ? await window.api.loadSessionByName(name)
+      : await window.api.loadSession()
+
+    if (!result.success || !result.data) return false
+
+    const data = result.data
+
+    // Rebuild cards from serialized data
+    const cards: Record<string, CardState> = {}
+    let maxCounter = 0
+
+    for (const sc of data.cards) {
+      const num = parseInt(sc.id.replace('card-', ''), 10)
+      if (num > maxCounter) maxCounter = num
+
+      // Sub-agent cards can't resume — mark them completed on restore
+      const isSubAgent = sc.parentCardId !== null
+      let restoredStatus = sc.status
+      if (sc.status === 'running' || sc.status === 'spawning') {
+        restoredStatus = isSubAgent ? 'completed' : 'idle'
+      }
+
+      cards[sc.id] = {
+        ...sc,
+        processId: '', // No active process — will be set on first message
+        streamingText: '',
+        currentToolUse: null,
+        planMode: sc.planMode ?? false,
+        status: restoredStatus,
+      }
+    }
+
+    // Rebuild projects
+    const projects: Record<string, ProjectState> = {}
+    for (const sp of data.projects) {
+      const num = parseInt(sp.id.replace('project-', ''), 10)
+      if (num > maxCounter) maxCounter = num
+
+      projects[sp.id] = {
+        id: sp.id,
+        name: sp.name,
+        path: sp.path,
+        position: sp.position,
+        size: sp.size,
+      }
+    }
+
+    // Rebuild terminals — spawn new PTYs to restart them
+    const terminals: Record<string, TerminalState> = {}
+    const terminalSpawnPromises: { id: string; config: TerminalSpawnConfig; st: SerializedTerminal }[] = []
+
+    for (const st of data.terminals || []) {
+      const num = parseInt(st.id.replace('terminal-', ''), 10)
+      if (num > maxCounter) maxCounter = num
+
+      // Start with scrollback + pending spawn
+      terminals[st.id] = {
+        id: st.id,
+        ptyId: '',
+        cwd: st.cwd,
+        shell: st.shell,
+        model: st.model,
+        label: st.label,
+        parentProjectId: st.parentProjectId,
+        status: 'running',
+        position: st.position,
+        size: st.size,
+        scrollback: st.scrollback,
+        createdAt: Date.now(),
+      }
+
+      terminalSpawnPromises.push({
+        id: st.id,
+        config: {
+          cwd: st.cwd,
+          shell: st.shell === 'claude' ? 'claude' : undefined,
+          model: st.model,
+          parentProjectId: st.parentProjectId || undefined,
+          label: st.label,
+        },
+        st,
+      })
+    }
+
+    // Rebuild quick commands
+    const quickCommands: Record<string, QuickCommandsState> = {}
+    for (const sqc of data.quickCommands || []) {
+      const num = parseInt(sqc.id.replace('quickcmds-', ''), 10)
+      if (num > maxCounter) maxCounter = num
+
+      quickCommands[sqc.id] = {
+        id: sqc.id,
+        parentProjectId: sqc.parentProjectId,
+        label: sqc.label,
+        position: sqc.position,
+        size: sqc.size,
+      }
+    }
+
+    // Rebuild editors
+    const editors: Record<string, EditorState> = {}
+    for (const se of data.editors || []) {
+      const num = parseInt(se.id.replace('editor-', ''), 10)
+      if (num > maxCounter) maxCounter = num
+
+      editors[se.id] = {
+        id: se.id,
+        parentProjectId: se.parentProjectId,
+        tabs: se.tabs.map((t) => {
+          const ext = t.fileName.split('.').pop()?.toLowerCase() || ''
+          const imageExts = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico', 'avif'])
+          return {
+            filePath: t.filePath,
+            fileName: t.fileName,
+            isDirty: false,
+            language: 'plaintext', // Will be re-detected by the hook on mount
+            isImage: imageExts.has(ext),
+          }
+        }),
+        activeTabIndex: se.activeTabIndex,
+        position: se.position,
+        size: se.size,
+      }
+    }
+
+    // Update counter so new cards/projects/terminals don't collide
+    cardCounter = maxCounter
+
+    set({
+      cards,
+      projects,
+      terminals,
+      quickCommands,
+      editors,
+      connections: data.connections,
+      selectedCardId: null,
+      sessionName: data.name || 'default',
+    })
+
+    // Spawn new PTYs for restored terminals (async, non-blocking)
+    for (const { id, config } of terminalSpawnPromises) {
+      window.api.spawnTerminal(config).then((ptyId) => {
+        set((state) => {
+          const t = state.terminals[id]
+          if (!t) return state
+          return {
+            terminals: { ...state.terminals, [id]: { ...t, ptyId, status: 'running' } }
+          }
+        })
+      }).catch((err) => {
+        console.error(`[Session] Failed to restart terminal ${id}:`, err)
+        set((state) => {
+          const t = state.terminals[id]
+          if (!t) return state
+          return {
+            terminals: { ...state.terminals, [id]: { ...t, status: 'stopped' } }
+          }
+        })
+      })
+    }
+
+    return true
+  },
+
+  handleSubAgentCompleted: (info) => {
+    console.log('[Store] handleSubAgentCompleted:', info.toolUseId, info.status)
+    set((state) => {
+      const childCard = findCardByToolUseId(state.cards, info.toolUseId)
+      console.log('[Store] Found child card:', childCard?.id, 'parentToolUseId:', childCard?.parentToolUseId)
+      if (!childCard) return state
+
+      return {
+        cards: {
+          ...state.cards,
+          [childCard.id]: {
+            ...childCard,
+            status: info.status === 'completed' ? 'completed' : 'error',
+            completedAt: Date.now(),
+            currentToolUse: null,
+            streamingText: ''
+          }
+        }
+      }
+    })
+  }
+}))
+
+function processEventForCard(
+  cardId: string,
+  event: CLIEvent,
+  set: (fn: (state: OrbiterStore) => Partial<OrbiterStore>) => void
+): void {
+  switch (event.type) {
+    case 'system': {
+      if ('subtype' in event && event.subtype === 'init') {
+        set((state) => ({
+          cards: {
+            ...state.cards,
+            [cardId]: {
+              ...state.cards[cardId],
+              status: 'running',
+              sessionId: event.session_id,
+              model: event.model
+            }
+          }
+        }))
+      }
+      break
+    }
+
+    case 'assistant': {
+      const assistantEvent = event as CLIAssistantEvent
+      const contents: MessageContent[] = []
+
+      for (const block of assistantEvent.message.content) {
+        if (block.type === 'text') {
+          contents.push({ type: 'text', text: block.text })
+        } else if (block.type === 'thinking') {
+          contents.push({ type: 'thinking', thinking: block.thinking })
+        } else if (block.type === 'tool_use') {
+          contents.push({
+            type: 'tool_use',
+            id: block.id,
+            name: block.name,
+            input: block.input
+          })
+        }
+      }
+
+      if (contents.length === 0) break
+
+      const msg: ConversationMessage = {
+        id: assistantEvent.message.id,
+        role: 'assistant',
+        content: contents,
+        timestamp: Date.now()
+      }
+
+      // Track current tool use
+      const toolUseBlock = assistantEvent.message.content.find((b) => b.type === 'tool_use')
+      const currentToolUse = toolUseBlock?.type === 'tool_use'
+        ? { id: toolUseBlock.id, name: toolUseBlock.name, input: toolUseBlock.input, startedAt: Date.now() }
+        : null
+
+      // Update token usage
+      const usage = assistantEvent.message.usage
+
+      set((state) => {
+        const card = state.cards[cardId]
+        if (!card) return state
+
+        // Merge content blocks when updating a message with the same ID
+        // Partial messages may not include all prior blocks, so we merge to avoid losing text
+        const existingIdx = card.messages.findIndex((m) => m.id === msg.id)
+        let mergedMsg = msg
+        if (existingIdx >= 0) {
+          const existing = card.messages[existingIdx]
+          const newBlockIds = new Set(msg.content.filter((c) => 'id' in c).map((c) => (c as { id: string }).id))
+          const newHasText = msg.content.some((c) => c.type === 'text')
+          const newHasThinking = msg.content.some((c) => c.type === 'thinking')
+          // Keep old blocks that aren't in the new message
+          const preserved = existing.content.filter((c) => {
+            if (c.type === 'text' && newHasText) return false       // new text replaces old
+            if (c.type === 'thinking' && newHasThinking) return false
+            if (c.type === 'tool_use' && newBlockIds.has((c as { id: string }).id)) return false
+            return true
+          })
+          mergedMsg = { ...msg, content: [...preserved, ...msg.content] }
+        }
+
+        // If streamingText was showing but the assistant event has no text block, preserve it
+        if (card.streamingText && !mergedMsg.content.some((c) => c.type === 'text')) {
+          mergedMsg = { ...mergedMsg, content: [{ type: 'text' as const, text: card.streamingText }, ...mergedMsg.content] }
+        }
+
+        const messages = existingIdx >= 0
+          ? card.messages.map((m, i) => i === existingIdx ? mergedMsg : m)
+          : [...card.messages, mergedMsg]
+        return {
+          cards: {
+            ...state.cards,
+            [cardId]: {
+              ...card,
+              messages,
+              streamingText: '',
+              currentToolUse: currentToolUse || card.currentToolUse,
+              tokenUsage: {
+                input: card.tokenUsage.input + (usage?.input_tokens || 0),
+                output: card.tokenUsage.output + (usage?.output_tokens || 0),
+                cacheRead: card.tokenUsage.cacheRead + (usage?.cache_read_input_tokens || 0),
+                cacheWrite: card.tokenUsage.cacheWrite + (usage?.cache_creation_input_tokens || 0)
+              }
+            }
+          }
+        }
+      })
+      break
+    }
+
+    case 'stream_event': {
+      const streamEvent = event as CLIStreamEvent
+      if (
+        streamEvent.event.type === 'content_block_delta' &&
+        streamEvent.event.delta?.type === 'text_delta' &&
+        streamEvent.event.delta.text
+      ) {
+        set((state) => {
+          const card = state.cards[cardId]
+          if (!card) return state
+          return {
+            cards: {
+              ...state.cards,
+              [cardId]: {
+                ...card,
+                streamingText: card.streamingText + streamEvent.event.delta!.text!
+              }
+            }
+          }
+        })
+      }
+      break
+    }
+
+    case 'user': {
+      // Tool results - save result and clear current tool use
+      const userEvent = event as { message: { content: Array<{ type: string; tool_use_id?: string; content?: string | Array<{ type: string; text: string }>; is_error?: boolean }> } }
+      set((state) => {
+        const card = state.cards[cardId]
+        if (!card) return state
+
+        const newMessages = [...card.messages]
+        for (const block of userEvent.message.content) {
+          if (block.type === 'tool_result' && block.tool_use_id) {
+            let resultText = ''
+            if (typeof block.content === 'string') {
+              resultText = block.content
+            } else if (Array.isArray(block.content)) {
+              resultText = block.content.map((c) => c.text || '').join('\n')
+            }
+            if (resultText) {
+              newMessages.push({
+                id: `result-${block.tool_use_id}`,
+                role: 'user',
+                content: [{
+                  type: 'tool_result',
+                  toolUseId: block.tool_use_id,
+                  content: resultText.substring(0, 2000),
+                  isError: block.is_error
+                }],
+                timestamp: Date.now()
+              })
+            }
+          }
+        }
+
+        return {
+          cards: {
+            ...state.cards,
+            [cardId]: { ...card, messages: newMessages, currentToolUse: null }
+          }
+        }
+      })
+      break
+    }
+
+    case 'result': {
+      const resultEvent = event as CLIResultEvent
+      set((state) => {
+        const card = state.cards[cardId]
+        if (!card) return state
+        return {
+          cards: {
+            ...state.cards,
+            [cardId]: {
+              ...card,
+              status: resultEvent.is_error ? 'error' : 'idle',
+              costUsd: resultEvent.total_cost_usd || card.costUsd,
+              currentToolUse: null,
+              streamingText: ''
+            }
+          }
+        }
+      })
+      break
+    }
+  }
+}
+
+// Initialize IPC listeners - exported as a function called once from App
+let ipcInitialized = false
+export function initializeIpcListeners(): void {
+  if (ipcInitialized || typeof window === 'undefined' || !window.api) return
+  ipcInitialized = true
+
+  const store = useOrbiterStore
+
+  window.api.onSpawned((processId, config) => {
+    store.getState().handleSpawned(processId, config)
+  })
+
+  window.api.onClaudeEvent((processId, event) => {
+    store.getState().handleEvent(processId, event)
+  })
+
+  window.api.onTurnComplete((processId, code) => {
+    store.getState().handleTurnComplete(processId, code)
+  })
+
+  window.api.onSubAgentSpawned((info) => {
+    store.getState().handleSubAgentSpawned(info)
+  })
+
+  window.api.onSubAgentCompleted((info) => {
+    console.log('[IPC Renderer] Received sub-agent-completed:', info)
+    store.getState().handleSubAgentCompleted(info)
+  })
+
+  window.api.onTerminalExit((ptyId) => {
+    store.getState().handleTerminalExit(ptyId)
+  })
+
+  // Auto-save: debounced on state changes (skip transient streaming updates)
+  let saveTimer: ReturnType<typeof setTimeout> | null = null
+  let lastSavedJson = ''
+
+  store.subscribe((state, prevState) => {
+    // Skip auto-save for streaming-only changes (too frequent)
+    const isStreamingOnly =
+      state.cards !== prevState.cards &&
+      state.projects === prevState.projects &&
+      state.terminals === prevState.terminals &&
+      state.quickCommands === prevState.quickCommands &&
+      state.editors === prevState.editors &&
+      state.connections === prevState.connections &&
+      Object.keys(state.cards).length === Object.keys(prevState.cards).length &&
+      Object.keys(state.cards).every((id) => {
+        const curr = state.cards[id]
+        const prev = prevState.cards[id]
+        if (!prev) return false
+        // Only streamingText or currentToolUse changed
+        return curr.messages === prev.messages &&
+          curr.status === prev.status &&
+          curr.position === prev.position &&
+          curr.costUsd === prev.costUsd
+      })
+
+    if (isStreamingOnly) return
+
+    // Debounce: save 2s after last meaningful change
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => {
+      // Quick check to avoid redundant writes
+      const snapshot = JSON.stringify({
+        cards: Object.keys(state.cards).length,
+        projects: Object.keys(state.projects).length,
+        terminals: Object.keys(state.terminals).length,
+        quickCommands: Object.keys(state.quickCommands).length,
+        editors: Object.keys(state.editors).length,
+        connections: state.connections.length,
+      })
+      if (snapshot !== lastSavedJson) {
+        lastSavedJson = snapshot
+        store.getState().saveSession()
+      }
+    }, 2000)
+  })
+
+  // Restore previous session on startup
+  store.getState().restoreSession().then((restored) => {
+    if (restored) {
+      console.log('[Session] Restored previous session')
+    }
+  })
+}
