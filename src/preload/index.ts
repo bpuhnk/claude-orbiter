@@ -18,8 +18,8 @@ const api: OrbiterAPI = {
     return ipcRenderer.invoke('dialog:select-directory')
   },
 
-  listDirectory: (dirPath: string, depth?: number) => {
-    return ipcRenderer.invoke('fs:list-directory', dirPath, depth)
+  listDirectory: (dirPath: string, depth?: number, showHidden?: boolean) => {
+    return ipcRenderer.invoke('fs:list-directory', dirPath, depth, showHidden)
   },
 
   watchDirectory: (dirPath: string) => {
@@ -166,6 +166,15 @@ const api: OrbiterAPI = {
 
   readFileBase64: (filePath: string) => {
     return ipcRenderer.invoke('fs:read-file-base64', filePath)
+  },
+
+  // File Server
+  startFileServer: (rootDir: string) => {
+    return ipcRenderer.invoke('file-server:start', rootDir)
+  },
+
+  stopFileServer: (serverId: string) => {
+    return ipcRenderer.invoke('file-server:stop', serverId)
   }
 }
 

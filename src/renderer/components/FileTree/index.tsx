@@ -62,11 +62,12 @@ export function addToRoot(tree: FileTreeEntry[], rootPath: string, newEntry: Fil
   return addToTree(tree, parentDir, newEntry)
 }
 
-export function applyFsChange(tree: FileTreeEntry[], event: FsChangeEvent): FileTreeEntry[] {
+export function applyFsChange(tree: FileTreeEntry[], event: FsChangeEvent, showHidden = false): FileTreeEntry[] {
   const parentDir = dirname(event.path)
   const name = event.path.split('/').pop() || ''
 
-  if (name.startsWith('.') || name === 'node_modules' || name === '__pycache__') return tree
+  if (name === 'node_modules' || name === '__pycache__') return tree
+  if (!showHidden && name.startsWith('.')) return tree
 
   if (event.type === 'add' || event.type === 'addDir') {
     return addToTree(tree, parentDir, {
@@ -101,7 +102,8 @@ export function ContextMenu({
   onRename,
   onDelete,
   onAddToContext,
-  onOpenInNewWindow
+  onOpenInNewWindow,
+  onServe
 }: {
   menu: ContextMenuState
   onClose: () => void
@@ -111,6 +113,7 @@ export function ContextMenu({
   onDelete: (entry: FileTreeEntry) => void
   onAddToContext?: (entry: FileTreeEntry) => void
   onOpenInNewWindow?: (entry: FileTreeEntry) => void
+  onServe?: (entry: FileTreeEntry) => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
 
@@ -156,6 +159,14 @@ export function ContextMenu({
               className="w-full px-3 py-1.5 text-left text-white/70 hover:bg-white/10 transition"
             >
               Open in new window
+            </button>
+          )}
+          {onServe && !menu.entry.isDirectory && /\.html?$/i.test(menu.entry.name) && (
+            <button
+              onClick={() => { onServe(menu.entry!); onClose() }}
+              className="w-full px-3 py-1.5 text-left text-blue-400/90 hover:bg-blue-400/10 transition"
+            >
+              Open with Server
             </button>
           )}
           <div className="my-1 border-t border-white/5" />

@@ -1,6 +1,19 @@
 import { useState, useRef, useEffect, useCallback, type KeyboardEvent } from 'react'
-import type { CardState, FileTreeEntry } from '../../../shared/types'
+import type { CardState, FileTreeEntry, PermissionMode } from '../../../shared/types'
 import { useOrbiterStore } from '../../stores/orbiter-store'
+
+// ─── Permission & Tools Constants ───
+
+const PERMISSION_MODE_OPTIONS: { value: PermissionMode; label: string; short: string }[] = [
+  { value: 'default', label: 'Default (asks approval)', short: 'Default' },
+  { value: 'acceptEdits', label: 'Accept Edits (auto-approve writes)', short: 'Accept Edits' },
+  { value: 'bypassPermissions', label: 'Bypass (no approval needed)', short: 'Bypass' },
+]
+
+const COMMON_TOOLS = [
+  'Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep', 'Agent',
+  'WebFetch', 'WebSearch', 'NotebookEdit'
+]
 
 // ─── Slash Commands ───
 
@@ -40,10 +53,16 @@ interface AutocompleteItem {
 
 export function CardInput({ card }: { card: CardState }) {
   const [input, setInput] = useState('')
+  const [showToolbar, setShowToolbar] = useState(false)
+  const [toolInput, setToolInput] = useState('')
+  const [showToolPresets, setShowToolPresets] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const toolInputRef = useRef<HTMLInputElement>(null)
   const removeContextFile = useOrbiterStore((s) => s.removeContextFile)
   const addUserMessage = useOrbiterStore((s) => s.addUserMessage)
   const sendCardMessage = useOrbiterStore((s) => s.sendCardMessage)
+  const setCardPermissionMode = useOrbiterStore((s) => s.setCardPermissionMode)
+  const setCardAllowedTools = useOrbiterStore((s) => s.setCardAllowedTools)
 
   const [autocompleteMode, setAutocompleteMode] = useState<AutocompleteMode>('none')
   const [autocompleteItems, setAutocompleteItems] = useState<AutocompleteItem[]>([])
@@ -253,6 +272,34 @@ export function CardInput({ card }: { card: CardState }) {
     }
   }, [input])
 
+  const addTool = (tool: string) => {
+    const trimmed = tool.trim()
+    if (trimmed && !card.allowedTools.includes(trimmed)) {
+      setCardAllowedTools(card.id, [...card.allowedTools, trimmed])
+    }
+    setToolInput('')
+  }
+
+  const removeTool = (tool: string) => {
+    setCardAllowedTools(card.id, card.allowedTools.filter((t) => t !== tool))
+  }
+
+  const handleToolInputKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' || e.key === 'Tab' || e.key === ',') {
+      e.preventDefault()
+      if (toolInput.trim()) addTool(toolInput)
+    }
+    if (e.key === 'Backspace' && !toolInput && card.allowedTools.length > 0) {
+      removeTool(card.allowedTools[card.allowedTools.length - 1])
+    }
+    if (e.key === 'Escape') {
+      setShowToolPresets(false)
+    }
+  }
+
+  const permLabel = PERMISSION_MODE_OPTIONS.find((o) => o.value === card.permissionMode)?.short || 'Default'
+  const hasToolsOrNonDefault = card.permissionMode !== 'default' || card.allowedTools.length > 0
+
   return (
     <div className="border-t border-white/10 p-2">
       {card.contextFiles.length > 0 && (
@@ -267,6 +314,87 @@ export function CardInput({ card }: { card: CardState }) {
           ))}
         </div>
       )}
+
+      {/* Permissions & Tools Toolbar */}
+      {showToolbar && (
+        <div className="mb-2 rounded-md border border-white/10 bg-white/[0.03] p-2 space-y-2">
+          {/* Permission Mode */}
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] text-white/40 w-16 flex-shrink-0">Permissions</span>
+            <div className="flex gap-1">
+              {PERMISSION_MODE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  onClick={() => setCardPermissionMode(card.id, opt.value)}
+                  className={`rounded px-2 py-0.5 text-[10px] transition ${
+                    card.permissionMode === opt.value
+                      ? 'bg-accent/20 text-accent border border-accent/30'
+                      : 'text-white/40 hover:text-white/60 hover:bg-white/5 border border-transparent'
+                  }`}
+                  title={opt.label}
+                >
+                  {opt.short}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Allowed Tools */}
+          <div className="flex items-start gap-2">
+            <span className="text-[10px] text-white/40 w-16 flex-shrink-0 mt-1">Tools</span>
+            <div className="flex-1 min-w-0">
+              <div className="flex flex-wrap gap-1 items-center">
+                {card.allowedTools.map((tool) => (
+                  <span
+                    key={tool}
+                    className="inline-flex items-center gap-0.5 rounded bg-emerald-400/15 border border-emerald-400/20 px-1.5 py-0.5 text-[10px] text-emerald-400/90"
+                  >
+                    {tool}
+                    <button
+                      onClick={() => removeTool(tool)}
+                      className="text-emerald-400/50 hover:text-emerald-400 transition text-[9px] leading-none ml-0.5"
+                    >
+                      &#10005;
+                    </button>
+                  </span>
+                ))}
+                <div className="relative">
+                  <input
+                    ref={toolInputRef}
+                    type="text"
+                    value={toolInput}
+                    onChange={(e) => setToolInput(e.target.value)}
+                    onKeyDown={handleToolInputKeyDown}
+                    onFocus={() => setShowToolPresets(true)}
+                    onBlur={() => setTimeout(() => setShowToolPresets(false), 150)}
+                    placeholder={card.allowedTools.length === 0 ? 'Add tools (e.g. Write, Edit, Bash)...' : 'Add...'}
+                    className="bg-transparent border-none outline-none text-[10px] text-white/70 placeholder-white/25 w-[140px] py-0.5"
+                  />
+                  {showToolPresets && (
+                    <div className="absolute bottom-full left-0 mb-1 rounded-md border border-white/10 bg-surface-elevated shadow-lg py-1 z-50 max-h-[160px] overflow-y-auto w-[140px]">
+                      {COMMON_TOOLS.filter(
+                        (t) => !card.allowedTools.includes(t) && t.toLowerCase().includes(toolInput.toLowerCase())
+                      ).map((tool) => (
+                        <button
+                          key={tool}
+                          onMouseDown={(e) => { e.preventDefault(); addTool(tool) }}
+                          className="block w-full text-left px-2 py-1 text-[10px] text-white/60 hover:bg-white/5 hover:text-white/80 transition"
+                        >
+                          {tool}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+              {card.allowedTools.length === 0 && (
+                <p className="text-[9px] text-white/25 mt-0.5">Pre-approve specific tools. Leave empty to use permission mode defaults.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="relative">
         {autocompleteMode !== 'none' && (
           <AutocompleteDropdown
@@ -285,6 +413,21 @@ export function CardInput({ card }: { card: CardState }) {
             rows={1}
             className="flex-1 rounded-md border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-white placeholder-white/30 outline-none focus:border-accent/50 resize-none leading-relaxed"
           />
+          {/* Permissions/Tools toggle */}
+          <button
+            onClick={() => setShowToolbar(!showToolbar)}
+            className={`rounded-md px-2 py-1.5 transition flex-shrink-0 ${
+              showToolbar || hasToolsOrNonDefault
+                ? 'bg-emerald-400/20 text-emerald-400'
+                : 'text-white/30 hover:text-white/60 hover:bg-white/5'
+            }`}
+            title={`Permissions: ${permLabel}${card.allowedTools.length > 0 ? ` | Tools: ${card.allowedTools.join(', ')}` : ''}`}
+          >
+            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M8 1v2M8 13v2M1 8h2M13 8h2" />
+              <circle cx="8" cy="8" r="3" />
+            </svg>
+          </button>
           <button
             onClick={() => useOrbiterStore.getState().togglePlanMode(card.id)}
             className={`rounded-md px-2 py-1.5 transition flex-shrink-0 ${

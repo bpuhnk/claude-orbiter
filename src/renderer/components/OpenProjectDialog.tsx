@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useOrbiterStore } from '../stores/orbiter-store'
+import type { PermissionMode } from '../../shared/types'
 
 const MODELS = [
   { value: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' },
@@ -20,7 +21,7 @@ interface Props {
 export function OpenProjectDialog({ onClose }: Props) {
   const [dirPath, setDirPath] = useState<string | null>(null)
   const [model, setModel] = useState(MODELS[0].value)
-  const [permissionMode, setPermissionMode] = useState<'default' | 'acceptEdits' | 'bypassPermissions'>('bypassPermissions')
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>('bypassPermissions')
   const openProject = useOrbiterStore((s) => s.openProject)
 
   const handleSelectDir = async () => {

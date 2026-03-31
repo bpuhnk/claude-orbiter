@@ -301,7 +301,7 @@ export function FocusModeOverlay() {
   const hasEditorTabs = tabs.length > 0
 
   return (
-    <div className="absolute inset-0 z-40 flex flex-col bg-surface-card">
+    <div data-tour="focus-overlay" className="absolute inset-0 z-40 flex flex-col bg-surface-card">
       {/* Main editor area */}
       <div className="flex-1 flex flex-col min-h-0">
         <EditorTabBar />
@@ -320,7 +320,7 @@ export function FocusModeOverlay() {
       {!bottomCollapsed && <ResizeDivider />}
 
       {/* Bottom panel */}
-      <div className="flex flex-col flex-shrink-0" style={{ height: bottomCollapsed ? 32 : bottomPanelHeight }}>
+      <div data-tour="focus-bottom" className="flex flex-col flex-shrink-0" style={{ height: bottomCollapsed ? 32 : bottomPanelHeight }}>
         <BottomTabBar />
         {!bottomCollapsed && (
           <div className="flex-1 min-h-0 overflow-hidden">

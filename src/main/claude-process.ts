@@ -171,6 +171,13 @@ export class ClaudeProcess extends EventEmitter {
     }
     // 'default' → no flag needed
 
+    // Allowed tools (granular tool pre-approval)
+    if (this.config.allowedTools && this.config.allowedTools.length > 0) {
+      for (const tool of this.config.allowedTools) {
+        args.push('--allowedTools', tool)
+      }
+    }
+
     if (this.config.extraArgs) {
       args.push(...this.config.extraArgs)
     }

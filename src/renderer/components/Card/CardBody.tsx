@@ -116,15 +116,42 @@ function useProjectPath(cardId: string): string | null {
   }, [cardId]))
 }
 
+function ThinkingIndicator() {
+  const [elapsed, setElapsed] = useState(0)
+
+  useEffect(() => {
+    const start = Date.now()
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000)
+    return () => clearInterval(timer)
+  }, [])
+
+  const fmt = elapsed < 60
+    ? `${elapsed}s`
+    : `${Math.floor(elapsed / 60)}m ${elapsed % 60}s`
+
+  return (
+    <div className="mt-2 flex items-center gap-2 text-[11px] text-white/40">
+      <span className="flex gap-[3px]">
+        <span className="inline-block w-1 h-1 rounded-full bg-accent/60 animate-bounce" style={{ animationDelay: '0ms' }} />
+        <span className="inline-block w-1 h-1 rounded-full bg-accent/60 animate-bounce" style={{ animationDelay: '150ms' }} />
+        <span className="inline-block w-1 h-1 rounded-full bg-accent/60 animate-bounce" style={{ animationDelay: '300ms' }} />
+      </span>
+      <span>Thinking... {fmt}</span>
+    </div>
+  )
+}
+
 export function CardBody({ card }: { card: CardState }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const projectPath = useProjectPath(card.id)
+
+  const isThinking = card.status === 'running' && !card.streamingText && !card.currentToolUse
 
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight
     }
-  }, [card.messages, card.streamingText, card.currentToolUse])
+  }, [card.messages, card.streamingText, card.currentToolUse, isThinking])
 
   const markdownComponents = useMemo(() => ({
     pre: ({ children }: { children?: ReactNode }) => (
@@ -176,6 +203,8 @@ export function CardBody({ card }: { card: CardState }) {
       {card.currentToolUse && (
         <CurrentToolUseDisplay tool={card.currentToolUse} />
       )}
+
+      {isThinking && <ThinkingIndicator />}
     </div>
   )
 }
@@ -200,12 +229,30 @@ function getToolSummary(name: string, input: Record<string, unknown>): string {
       return (input.query as string) || ''
     case 'WebFetch':
       return (input.url as string) || ''
+    case 'RateLimit':
+      return (input.message as string) || 'Rate limited — waiting...'
     default:
       return ''
   }
 }
 
+function useElapsed(startedAt: number) {
+  const [elapsed, setElapsed] = useState(Math.floor((Date.now() - startedAt) / 1000))
+
+  useEffect(() => {
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - startedAt) / 1000)), 1000)
+    return () => clearInterval(timer)
+  }, [startedAt])
+
+  if (elapsed < 5) return null
+  return elapsed < 60
+    ? `${elapsed}s`
+    : `${Math.floor(elapsed / 60)}m ${elapsed % 60}s`
+}
+
 function CurrentToolUseDisplay({ tool }: { tool: { id: string; name: string; input: Record<string, unknown>; startedAt: number } }) {
+  const elapsed = useElapsed(tool.startedAt)
+
   // Interactive tools are handled in the message history — show a subtle waiting label
   if (tool.name === 'AskUserQuestion' || tool.name === 'ExitPlanMode') {
     return (
@@ -213,6 +260,7 @@ function CurrentToolUseDisplay({ tool }: { tool: { id: string; name: string; inp
         <div className="flex items-center gap-1.5">
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
           <span className="text-accent text-[11px] font-semibold">Waiting for your answer...</span>
+          {elapsed && <span className="text-[10px] text-white/20 ml-auto">{elapsed}</span>}
         </div>
       </div>
     )
@@ -225,6 +273,7 @@ function CurrentToolUseDisplay({ tool }: { tool: { id: string; name: string; inp
       <div className="flex items-center gap-1.5">
         <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
         <span className="text-accent text-[11px] font-semibold">{tool.name}</span>
+        {elapsed && <span className="text-[10px] text-white/20 ml-auto">{elapsed}</span>}
       </div>
       {summary && (
         <pre className="mt-1 text-[10px] text-white/60 whitespace-pre-wrap break-all font-mono leading-tight max-h-[60px] overflow-hidden">

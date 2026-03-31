@@ -3,6 +3,8 @@ import { Canvas } from './components/Layout/Canvas'
 import { Sidebar } from './components/Layout/Sidebar'
 import { StatusBar } from './components/Layout/StatusBar'
 import { FocusModeOverlay } from './components/Layout/FocusModeOverlay'
+import { WelcomeModal } from './components/Tutorial/WelcomeModal'
+import { TutorialOverlay } from './components/Tutorial/TutorialOverlay'
 import { initializeIpcListeners, useOrbiterStore } from './stores/orbiter-store'
 
 export default function App() {
@@ -27,6 +29,8 @@ export default function App() {
         </div>
       </div>
       <StatusBar />
+      <WelcomeModal />
+      <TutorialOverlay />
     </div>
   )
 }

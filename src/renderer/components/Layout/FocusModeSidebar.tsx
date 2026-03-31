@@ -11,6 +11,7 @@ import {
   type ContextMenuState,
 } from '../FileTree'
 import type { FileTreeEntry } from '../../../shared/types'
+import { TUTORIAL_FILE_TREE } from '../Tutorial/tutorialMockData'
 
 export function FocusModeSidebar({ projectId }: { projectId: string }) {
   const project = useOrbiterStore((s) => s.projects[projectId])
@@ -21,9 +22,16 @@ export function FocusModeSidebar({ projectId }: { projectId: string }) {
   const [creating, setCreating] = useState<{ parentPath: string; type: 'file' | 'folder' } | null>(null)
   const [renaming, setRenaming] = useState<FileTreeEntry | null>(null)
 
+  const isTutorial = project?.isTutorial ?? false
+
   // Load and watch directory
   useEffect(() => {
     if (!project) return
+    if (isTutorial) {
+      setTree(TUTORIAL_FILE_TREE)
+      setLoading(false)
+      return
+    }
     setLoading(true)
     window.api.listDirectory(project.path, 10).then((entries) => {
       setTree(entries)
@@ -58,7 +66,7 @@ export function FocusModeSidebar({ projectId }: { projectId: string }) {
       window.api.unwatchDirectory(project.path)
       unsub()
     }
-  }, [project?.path])
+  }, [project?.path, isTutorial])
 
   const handleContextMenu = useCallback((e: React.MouseEvent, entry: FileTreeEntry | null, parentPath: string) => {
     e.preventDefault()
@@ -78,7 +86,7 @@ export function FocusModeSidebar({ projectId }: { projectId: string }) {
   }, [])
 
   const handleCreateSubmit = useCallback(async (name: string) => {
-    if (!creating) return
+    if (!creating || isTutorial) return
     const fullPath = `${creating.parentPath}/${name}`
     const result = creating.type === 'file'
       ? await window.api.createFile(fullPath)
@@ -87,9 +95,10 @@ export function FocusModeSidebar({ projectId }: { projectId: string }) {
       console.error('Create failed:', result.error)
     }
     setCreating(null)
-  }, [creating])
+  }, [creating, isTutorial])
 
   const handleRename = useCallback(async (entry: FileTreeEntry, newName: string) => {
+    if (isTutorial) return
     const parentDir = dirname(entry.path)
     const newPath = `${parentDir}/${newName}`
     const result = await window.api.renameEntry(entry.path, newPath)
@@ -99,14 +108,15 @@ export function FocusModeSidebar({ projectId }: { projectId: string }) {
       console.error('Rename failed:', result.error)
     }
     setRenaming(null)
-  }, [])
+  }, [isTutorial])
 
   const handleDelete = useCallback(async (entry: FileTreeEntry) => {
+    if (isTutorial) return
     const result = await window.api.deleteEntry(entry.path, true)
     if (!result.success) {
       console.error('Delete failed:', result.error)
     }
-  }, [])
+  }, [isTutorial])
 
   const handleFileClick = useCallback((filePath: string) => {
     useOrbiterStore.getState().focusModeOpenFile(filePath)
@@ -115,7 +125,7 @@ export function FocusModeSidebar({ projectId }: { projectId: string }) {
   if (!project) return null
 
   return (
-    <aside ref={sidebarRef} className="relative flex w-60 flex-col border-r border-white/10 bg-surface-card">
+    <aside ref={sidebarRef} data-tour="focus-sidebar" className="relative flex w-60 flex-col border-r border-white/10 bg-surface-card">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-white/10 p-3">
         <div className="flex items-center gap-2 min-w-0">

@@ -152,6 +152,8 @@ export type CLIEvent =
 
 export type CardStatus = 'spawning' | 'running' | 'idle' | 'completed' | 'error' | 'stopped'
 
+export type PermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions'
+
 export interface CardState {
   id: string
   processId: string
@@ -178,8 +180,11 @@ export interface CardState {
   childCardIds: string[]
   contextFiles: string[]
   planMode: boolean
+  permissionMode: PermissionMode
+  allowedTools: string[]
   position?: { x: number; y: number }
   size?: { width: number; height: number }
+  isTutorial?: boolean
 }
 
 export interface ConversationMessage {
@@ -209,7 +214,8 @@ export interface SpawnConfig {
   model?: string
   prompt?: string
   systemPrompt?: string
-  permissionMode?: 'default' | 'acceptEdits' | 'bypassPermissions'
+  permissionMode?: PermissionMode
+  allowedTools?: string[]
   parentCardId?: string
   resumeSessionId?: string
   extraArgs?: string[]
@@ -240,6 +246,7 @@ export interface TerminalState {
   size?: { width: number; height: number }
   scrollback?: string     // captured output for session restore replay
   createdAt: number
+  isTutorial?: boolean
 }
 
 // ─── Editor ───
@@ -259,6 +266,7 @@ export interface EditorState {
   activeTabIndex: number
   position?: { x: number; y: number }
   size?: { width: number; height: number }
+  isTutorial?: boolean
 }
 
 export interface SerializedEditor {
@@ -266,6 +274,31 @@ export interface SerializedEditor {
   parentProjectId: string
   tabs: Array<{ filePath: string; fileName: string }>
   activeTabIndex: number
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+}
+
+// ─── Browser ───
+
+export interface BrowserState {
+  id: string
+  url: string
+  label: string
+  parentProjectId: string | null
+  linkedTerminalId: string | null
+  fileServerId?: string
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+  isTutorial?: boolean
+}
+
+export interface SerializedBrowser {
+  id: string
+  url: string
+  label: string
+  parentProjectId: string | null
+  linkedTerminalId: string | null
+  fileServerId?: string
   position?: { x: number; y: number }
   size?: { width: number; height: number }
 }
@@ -284,7 +317,7 @@ export interface OrbiterAPI {
   sendMessage: (processId: string, message: string, extraArgs?: string[]) => void
   stopClaude: (processId: string) => void
   selectDirectory: () => Promise<string | null>
-  listDirectory: (dirPath: string, depth?: number) => Promise<FileTreeEntry[]>
+  listDirectory: (dirPath: string, depth?: number, showHidden?: boolean) => Promise<FileTreeEntry[]>
   watchDirectory: (dirPath: string) => void
   unwatchDirectory: (dirPath: string) => void
   createFile: (filePath: string) => Promise<{ success: boolean; error?: string }>
@@ -315,6 +348,9 @@ export interface OrbiterAPI {
   // Editor
   gitDiffFile: (filePath: string) => Promise<{ success: boolean; diff?: string; error?: string }>
   readFileBase64: (filePath: string) => Promise<{ success: boolean; data?: string; error?: string }>
+  // File Server
+  startFileServer: (rootDir: string) => Promise<{ port: number; serverId: string }>
+  stopFileServer: (serverId: string) => Promise<void>
 }
 
 export interface SubAgentCompletedInfo {
@@ -368,6 +404,7 @@ export interface SessionData {
   terminals: SerializedTerminal[]
   quickCommands?: SerializedQuickCommands[]
   editors?: SerializedEditor[]
+  browsers?: SerializedBrowser[]
   connections: SerializedConnection[]
 }
 
@@ -396,7 +433,8 @@ export interface SerializedCard {
   planMode?: boolean
   position?: { x: number; y: number }
   size?: { width: number; height: number }
-  permissionMode?: 'default' | 'acceptEdits' | 'bypassPermissions'
+  permissionMode?: PermissionMode
+  allowedTools?: string[]
 }
 
 export interface SerializedProject {

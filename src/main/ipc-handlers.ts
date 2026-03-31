@@ -8,16 +8,18 @@ const execFileAsync = promisify(execFile)
 import { watch, type FSWatcher } from 'chokidar'
 import { ClaudeProcessManager } from './claude-process-manager'
 import { TerminalManager } from './terminal-manager'
+import { FileServerManager } from './file-server'
 import { saveSession, loadSession, listSessions, deleteSession } from './session-manager'
 import type { SpawnConfig, FileTreeEntry, SessionData, TerminalSpawnConfig } from '../shared/types'
 
 let manager: ClaudeProcessManager | null = null
 let terminalManager: TerminalManager | null = null
+let fileServerManager: FileServerManager | null = null
 const watchers = new Map<string, FSWatcher>()
 
 const IGNORED = [/node_modules/, /\.git/, /__pycache__/, /(^|[/\\])\../]
 
-async function buildFileTree(dirPath: string, depth: number, maxDepth: number): Promise<FileTreeEntry[]> {
+async function buildFileTree(dirPath: string, depth: number, maxDepth: number, showHidden = false): Promise<FileTreeEntry[]> {
   if (depth >= maxDepth) return []
 
   let entries
@@ -27,8 +29,13 @@ async function buildFileTree(dirPath: string, depth: number, maxDepth: number): 
     return []
   }
 
-  // Filter hidden files and common noise
-  const filtered = entries.filter((e) => !e.name.startsWith('.') && e.name !== 'node_modules' && e.name !== '__pycache__' && e.name !== '.git')
+  // Filter noise; optionally include dotfiles
+  const filtered = entries.filter((e) => {
+    if (e.name === 'node_modules' || e.name === '__pycache__') return false
+    if (e.name === '.git') return false
+    if (!showHidden && e.name.startsWith('.')) return false
+    return true
+  })
 
   // Sort: directories first, then alphabetical
   filtered.sort((a, b) => {
@@ -45,7 +52,7 @@ async function buildFileTree(dirPath: string, depth: number, maxDepth: number): 
       isDirectory: entry.isDirectory()
     }
     if (entry.isDirectory() && depth < maxDepth - 1) {
-      node.children = await buildFileTree(fullPath, depth + 1, maxDepth)
+      node.children = await buildFileTree(fullPath, depth + 1, maxDepth, showHidden)
     }
     result.push(node)
   }
@@ -55,6 +62,7 @@ async function buildFileTree(dirPath: string, depth: number, maxDepth: number): 
 export function registerIpcHandlers(window: BrowserWindow): void {
   manager = new ClaudeProcessManager(window)
   terminalManager = new TerminalManager(window)
+  fileServerManager = new FileServerManager()
 
   ipcMain.on('claude:spawn', (_event, config: SpawnConfig) => {
     const processId = manager!.createProcess(config)
@@ -80,8 +88,8 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     return result.filePaths[0]
   })
 
-  ipcMain.handle('fs:list-directory', async (_event, dirPath: string, depth?: number) => {
-    return buildFileTree(dirPath, 0, depth ?? 3)
+  ipcMain.handle('fs:list-directory', async (_event, dirPath: string, depth?: number, showHidden?: boolean) => {
+    return buildFileTree(dirPath, 0, depth ?? 3, showHidden ?? false)
   })
 
   // ─── File Watching ───
@@ -248,9 +256,22 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     return deleteSession(name)
   })
 
+  // ─── File Server ───
+
+  ipcMain.handle('file-server:start', async (_event, rootDir: string) => {
+    return fileServerManager!.startServer(rootDir)
+  })
+
+  ipcMain.handle('file-server:stop', async (_event, serverId: string) => {
+    fileServerManager!.stopServer(serverId)
+  })
+
+  // ─── Cleanup ───
+
   app.on('before-quit', () => {
     manager?.stopAll()
     terminalManager?.killAll()
+    fileServerManager?.stopAll()
     for (const w of watchers.values()) w.close()
     watchers.clear()
   })
@@ -260,6 +281,8 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     manager = null
     terminalManager?.killAll()
     terminalManager = null
+    fileServerManager?.stopAll()
+    fileServerManager = null
     for (const w of watchers.values()) w.close()
     watchers.clear()
   })

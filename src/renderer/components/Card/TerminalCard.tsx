@@ -132,7 +132,15 @@ export function TerminalCard({ id }: NodeProps) {
 
       {!collapsed && (
         <div style={{ height: 'calc(100% - 37px)' }}>
-          {inFocusMode ? (
+          {terminal.isTutorial ? (
+            <div className="flex flex-col h-full bg-[#0d0d1a] p-3 font-mono text-xs text-white/70 overflow-hidden">
+              <div className="text-green-400/70">user@dev:~/my-web-app$<span className="text-white/50"> npm run dev</span></div>
+              <div className="mt-1 text-white/40">&#9656; Starting development server...</div>
+              <div className="text-white/40">&#9656; Local: http://localhost:3000</div>
+              <div className="text-white/40">&#9656; Ready in 1.2s</div>
+              <div className="mt-2 text-green-400/70">user@dev:~/my-web-app$<span className="animate-pulse text-white/50"> &#9608;</span></div>
+            </div>
+          ) : inFocusMode ? (
             <div className="flex items-center justify-center h-full text-white/20 text-xs">
               Viewing in Focus Mode
             </div>

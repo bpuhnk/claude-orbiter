@@ -82,14 +82,6 @@ function TrashIcon({ className }: { className?: string }) {
   )
 }
 
-function PencilIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" className={className} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M11.5 2.5a1.414 1.414 0 0 1 2 2L5 13H3v-2L11.5 2.5z" />
-    </svg>
-  )
-}
-
 function ChevronIcon({ collapsed, className }: { collapsed: boolean; className?: string }) {
   return (
     <svg viewBox="0 0 16 16" fill="none" className={className} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -117,12 +109,17 @@ export function QuickCommandsCard({ id }: NodeProps) {
   const [termPickerCmd, setTermPickerCmd] = useState<string | null>(null)
   const [termPickerPos, setTermPickerPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
   const termPickerRef = useRef<HTMLDivElement>(null)
-  const [input, setInput] = useState('')
+  const [nameInput, setNameInput] = useState('')
+  const [cmdInput, setCmdInput] = useState('')
+  const [addFormOpen, setAddFormOpen] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [renamingName, setRenamingName] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
+  const [editingCmdName, setEditingCmdName] = useState<string | null>(null)
+  const [editCmdValue, setEditCmdValue] = useState('')
   const renameInputRef = useRef<HTMLInputElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const editCmdRef = useRef<HTMLTextAreaElement>(null)
+  const nameInputRef = useRef<HTMLInputElement>(null)
 
   const projectPath = project?.path
 
@@ -179,26 +176,45 @@ export function QuickCommandsCard({ id }: NodeProps) {
   if (!qcState) return null
 
   const addCommand = async () => {
-    const trimmed = input.trim()
-    if (!trimmed || !projectPath) return
+    const command = cmdInput.trim()
+    if (!command || !projectPath) return
 
-    // Derive name from command (first word or truncated)
-    const name = trimmed.split(/\s+/)[0].replace(/[^a-zA-Z0-9_.-]/g, '_') || `cmd_${Date.now()}`
+    // Use provided name or derive from command
+    const rawName = nameInput.trim() || command.split(/\s+/)[0].replace(/[^a-zA-Z0-9_.-]/g, '_') || `cmd_${Date.now()}`
 
     // Check for duplicate name
-    let finalName = name
+    let finalName = rawName
     const existingNames = new Set(commands.map((c) => c.name))
     if (existingNames.has(finalName)) {
       let i = 2
-      while (existingNames.has(`${name}_${i}`)) i++
-      finalName = `${name}_${i}`
+      while (existingNames.has(`${rawName}_${i}`)) i++
+      finalName = `${rawName}_${i}`
     }
 
-    const ok = await saveCommand(projectPath, finalName, trimmed)
+    const ok = await saveCommand(projectPath, finalName, command)
     if (ok) {
-      setCommands((prev) => [...prev, { name: finalName, command: trimmed }].sort((a, b) => a.name.localeCompare(b.name)))
-      setInput('')
-      inputRef.current?.focus()
+      setCommands((prev) => [...prev, { name: finalName, command }].sort((a, b) => a.name.localeCompare(b.name)))
+      setNameInput('')
+      setCmdInput('')
+      setAddFormOpen(false)
+    }
+  }
+
+  const startEditCmd = (cmd: QuickCommand) => {
+    setEditingCmdName(cmd.name)
+    setEditCmdValue(cmd.command)
+    setTimeout(() => editCmdRef.current?.focus(), 0)
+  }
+
+  const commitEditCmd = async (cmd: QuickCommand) => {
+    const newCmd = editCmdValue.trim()
+    setEditingCmdName(null)
+    if (!newCmd || newCmd === cmd.command || !projectPath) return
+    const ok = await saveCommand(projectPath, cmd.name, newCmd)
+    if (ok) {
+      setCommands((prev) =>
+        prev.map((c) => c.name === cmd.name ? { ...c, command: newCmd } : c)
+      )
     }
   }
 
@@ -294,8 +310,8 @@ export function QuickCommandsCard({ id }: NodeProps) {
     }
   }
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
+  const handleCmdKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       addCommand()
     }
@@ -371,24 +387,50 @@ export function QuickCommandsCard({ id }: NodeProps) {
       {/* Body */}
       {!collapsed && (
         <div className="nodrag nowheel flex flex-col flex-1 min-h-0 overflow-hidden">
-          {/* Input */}
-          <div className="flex items-center gap-1.5 px-2 py-2 border-b border-white/5">
-            <input
-              ref={inputRef}
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="Paste command..."
-              className="flex-1 bg-white/5 border border-white/10 rounded-md px-2 py-1 text-xs text-white/80 placeholder:text-white/20 outline-none focus:border-accent/40 font-mono transition"
-            />
-            <button
-              onClick={addCommand}
-              disabled={!input.trim() || !projectPath}
-              className="px-2 py-1 rounded-md text-[10px] font-medium bg-accent/20 text-accent hover:bg-accent/30 disabled:opacity-30 disabled:cursor-default transition"
-            >
-              Save
-            </button>
+          {/* Add command toggle */}
+          <div className="border-b border-white/5">
+            {addFormOpen ? (
+              <div className="px-2 py-2 space-y-1.5">
+                <input
+                  ref={nameInputRef}
+                  type="text"
+                  value={nameInput}
+                  onChange={(e) => setNameInput(e.target.value)}
+                  placeholder="Name (optional)"
+                  className="w-full bg-white/5 border border-white/10 rounded-md px-2 py-1 text-xs text-white/80 placeholder:text-white/20 outline-none focus:border-accent/40 transition"
+                />
+                <textarea
+                  value={cmdInput}
+                  onChange={(e) => setCmdInput(e.target.value)}
+                  onKeyDown={handleCmdKeyDown}
+                  placeholder="Command... (Shift+Enter for newline)"
+                  rows={2}
+                  className="w-full bg-white/5 border border-white/10 rounded-md px-2 py-1 text-xs text-white/80 placeholder:text-white/20 outline-none focus:border-accent/40 font-mono transition resize-none"
+                />
+                <div className="flex items-center gap-1.5 justify-end">
+                  <button
+                    onClick={() => { setAddFormOpen(false); setNameInput(''); setCmdInput('') }}
+                    className="px-2 py-0.5 rounded-md text-[10px] text-white/40 hover:text-white/60 hover:bg-white/5 transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={addCommand}
+                    disabled={!cmdInput.trim() || !projectPath}
+                    className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-accent/20 text-accent hover:bg-accent/30 disabled:opacity-30 disabled:cursor-default transition"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                onClick={() => { setAddFormOpen(true); setTimeout(() => nameInputRef.current?.focus(), 0) }}
+                className="w-full px-3 py-1.5 text-[11px] text-white/30 hover:text-white/50 hover:bg-white/5 transition text-left flex items-center gap-1.5"
+              >
+                <span className="text-accent/50">+</span> Add command
+              </button>
+            )}
           </div>
 
           {/* Command list */}
@@ -429,18 +471,30 @@ export function QuickCommandsCard({ id }: NodeProps) {
                       {cmd.name}
                     </div>
                   )}
-                  <div className="text-[11px] text-white/60 font-mono truncate" title={cmd.command}>
-                    {cmd.command}
-                  </div>
+                  {editingCmdName === cmd.name ? (
+                    <textarea
+                      ref={editCmdRef}
+                      value={editCmdValue}
+                      onChange={(e) => setEditCmdValue(e.target.value)}
+                      onBlur={() => commitEditCmd(cmd)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitEditCmd(cmd) }
+                        if (e.key === 'Escape') { e.preventDefault(); setEditingCmdName(null) }
+                      }}
+                      rows={Math.min(editCmdValue.split('\n').length, 5)}
+                      className="w-full bg-white/10 border border-accent/40 rounded px-1 py-0.5 text-[11px] text-white/80 font-mono outline-none resize-none"
+                    />
+                  ) : (
+                    <div
+                      className="text-[11px] text-white/60 font-mono truncate cursor-pointer hover:text-white/80 transition"
+                      title="Click to edit command"
+                      onClick={() => startEditCmd(cmd)}
+                    >
+                      {cmd.command}
+                    </div>
+                  )}
                 </div>
                 <div className="flex items-center gap-0.5 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity mt-0.5">
-                  <button
-                    onClick={() => startRename(cmd)}
-                    title="Rename"
-                    className="p-1 rounded text-white/30 hover:text-white/70 hover:bg-white/10 transition"
-                  >
-                    <PencilIcon className="w-3 h-3" />
-                  </button>
                   <button
                     onClick={() => copyCommand(cmd)}
                     title="Copy"

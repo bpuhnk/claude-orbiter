@@ -18,12 +18,14 @@ import { ProjectCard } from '../Card/ProjectCard'
 import { TerminalCard } from '../Card/TerminalCard'
 import { QuickCommandsCard } from '../Card/QuickCommandsCard'
 import { EditorCard } from '../Card/EditorCard'
+import { BrowserCard } from '../Card/BrowserCard'
+import { TutorialCanvasController } from '../Tutorial/TutorialOverlay'
 
-const nodeTypes = { claudeCard: ClaudeCard, projectCard: ProjectCard, terminalCard: TerminalCard, quickCommandsCard: QuickCommandsCard, editorCard: EditorCard }
+const nodeTypes = { claudeCard: ClaudeCard, projectCard: ProjectCard, terminalCard: TerminalCard, quickCommandsCard: QuickCommandsCard, editorCard: EditorCard, browserCard: BrowserCard }
 
 // Approximate card dimensions for center-point calculation
-const NODE_WIDTHS: Record<string, number> = { claudeCard: 380, projectCard: 320, terminalCard: 480, quickCommandsCard: 300, editorCard: 600 }
-const NODE_HEIGHTS: Record<string, number> = { claudeCard: 400, projectCard: 380, terminalCard: 320, quickCommandsCard: 320, editorCard: 450 }
+const NODE_WIDTHS: Record<string, number> = { claudeCard: 380, projectCard: 320, terminalCard: 480, quickCommandsCard: 300, editorCard: 600, browserCard: 640 }
+const NODE_HEIGHTS: Record<string, number> = { claudeCard: 400, projectCard: 380, terminalCard: 320, quickCommandsCard: 320, editorCard: 450, browserCard: 480 }
 
 function getHandlePair(
   sourceNode: Node | undefined,
@@ -70,7 +72,8 @@ function buildNodes(
   projects: Record<string, { id: string; position?: { x: number; y: number } }>,
   terminals: Record<string, { id: string; position?: { x: number; y: number } }>,
   quickCommands: Record<string, { id: string; position?: { x: number; y: number } }>,
-  editors: Record<string, { id: string; position?: { x: number; y: number } }>
+  editors: Record<string, { id: string; position?: { x: number; y: number } }>,
+  browsers: Record<string, { id: string; position?: { x: number; y: number } }>
 ): Node[] {
   const cardNodes = Object.values(cards).map((card, i) => ({
     id: card.id,
@@ -117,7 +120,16 @@ function buildNodes(
     dragHandle: '.drag-handle__editor'
   }))
 
-  return [...projectNodes, ...cardNodes, ...terminalNodes, ...quickCommandNodes, ...editorNodes]
+  const browserNodes = Object.values(browsers).map((browser) => ({
+    id: browser.id,
+    type: 'browserCard',
+    position: browser.position || { x: 100, y: 100 },
+    data: {},
+    draggable: true,
+    dragHandle: '.drag-handle__browser'
+  }))
+
+  return [...projectNodes, ...cardNodes, ...terminalNodes, ...quickCommandNodes, ...editorNodes, ...browserNodes]
 }
 
 function CanvasInner() {
@@ -126,17 +138,18 @@ function CanvasInner() {
   const terminals = useOrbiterStore((s) => s.terminals)
   const quickCommands = useOrbiterStore((s) => s.quickCommands)
   const editors = useOrbiterStore((s) => s.editors)
+  const browsers = useOrbiterStore((s) => s.browsers)
   const connections = useOrbiterStore((s) => s.connections)
   const focusNodeId = useOrbiterStore((s) => s.focusNodeId)
   const zoomToNodeId = useOrbiterStore((s) => s.zoomToNodeId)
   const reactFlow = useReactFlow()
 
-  const [nodes, setNodes] = useState<Node[]>(() => buildNodes(cards, projects, terminals, quickCommands, editors))
+  const [nodes, setNodes] = useState<Node[]>(() => buildNodes(cards, projects, terminals, quickCommands, editors, browsers))
   const knownIds = useRef<Set<string>>(new Set())
 
   // Sync new/removed nodes from store, preserve drag positions for existing nodes
   useEffect(() => {
-    const storeNodes = buildNodes(cards, projects, terminals, quickCommands, editors)
+    const storeNodes = buildNodes(cards, projects, terminals, quickCommands, editors, browsers)
     const newIds = new Set(storeNodes.map((n) => n.id))
 
     setNodes((prev) => {
@@ -151,7 +164,7 @@ function CanvasInner() {
       knownIds.current = newIds
       return merged
     })
-  }, [cards, projects, terminals, quickCommands, editors])
+  }, [cards, projects, terminals, quickCommands, editors, browsers])
 
   // Focus on a node when focusNodeId changes
   useEffect(() => {
@@ -263,6 +276,7 @@ function CanvasInner() {
       <Controls
         className="!bg-surface-card !border-white/10 !shadow-none [&>button]:!bg-surface-card [&>button]:!border-white/10 [&>button]:!text-white/60"
       />
+      <TutorialCanvasController />
     </ReactFlow>
   )
 }

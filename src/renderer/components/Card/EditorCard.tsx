@@ -308,17 +308,40 @@ export function EditorCard({ id }: NodeProps) {
 
       {!collapsed && (
         <>
-          {inFocusMode && (
-            <div className="absolute inset-0 top-[32px] z-10 flex items-center justify-center bg-surface-card text-white/20 text-xs">
-              Viewing in Focus Mode
+          {editor.isTutorial ? (
+            <div className="nodrag nowheel flex-1 min-h-0 flex flex-col">
+              <div className="flex-1 min-h-0 bg-[#1e1e2e] p-4 font-mono text-xs text-white/70 overflow-hidden">
+                <div className="text-blue-400/60">import</div>
+                <div><span className="text-blue-400/60">{'  '}</span><span className="text-yellow-300/60">{'{ createApp }'}</span> <span className="text-blue-400/60">from</span> <span className="text-green-400/60">'./app'</span></div>
+                <div className="text-blue-400/60">import</div>
+                <div><span className="text-blue-400/60">{'  '}</span><span className="text-yellow-300/60">{'{ router }'}</span> <span className="text-blue-400/60">from</span> <span className="text-green-400/60">'./routes'</span></div>
+                <div className="mt-2"><span className="text-blue-400/60">const</span> <span className="text-white/80">app</span> = <span className="text-yellow-300/60">createApp</span>()</div>
+                <div><span className="text-white/80">app</span>.<span className="text-yellow-300/60">use</span>(<span className="text-white/80">router</span>)</div>
+                <div><span className="text-white/80">app</span>.<span className="text-yellow-300/60">listen</span>(<span className="text-orange-300/60">3000</span>)</div>
+              </div>
+              <div className="nodrag flex items-center justify-between px-3 py-1 border-t border-white/5 text-[10px] text-white/30">
+                <div className="flex items-center gap-3">
+                  <span className="text-white/40">typescript</span>
+                  <span>Ln 7, Col 1</span>
+                </div>
+                <span>UTF-8</span>
+              </div>
             </div>
+          ) : (
+            <>
+              {inFocusMode && (
+                <div className="absolute inset-0 top-[32px] z-10 flex items-center justify-center bg-surface-card text-white/20 text-xs">
+                  Viewing in Focus Mode
+                </div>
+              )}
+              <EditorContent
+                editorId={id}
+                tabs={editor.tabs}
+                activeTabIndex={editor.activeTabIndex}
+                onDirtyChange={onDirtyChange}
+              />
+            </>
           )}
-          <EditorContent
-            editorId={id}
-            tabs={editor.tabs}
-            activeTabIndex={editor.activeTabIndex}
-            onDirtyChange={onDirtyChange}
-          />
         </>
       )}
 

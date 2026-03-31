@@ -243,7 +243,7 @@ function NormalSidebar() {
   }
 
   return (
-    <aside className="flex w-60 flex-col border-r border-white/10 bg-surface-card">
+    <aside data-tour="sidebar" className="flex w-60 flex-col border-r border-white/10 bg-surface-card">
       <div className="flex items-center justify-between border-b border-white/10 p-3">
         <h1 className="text-sm font-semibold tracking-wide text-white/80">
           Claude Orbiter
@@ -252,6 +252,7 @@ function NormalSidebar() {
 
       <div className="relative p-3" ref={menuRef}>
         <button
+          data-tour="new-button"
           onClick={() => setMenuOpen(!menuOpen)}
           className="w-full rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white transition hover:bg-accent/80 flex items-center justify-center gap-1"
         >
@@ -299,8 +300,8 @@ function NormalSidebar() {
               return (
                 <div key={project.id}>
                   {/* Project trunk */}
-                  <button
-                    className="mb-0.5 w-full rounded-md px-2 py-1.5 text-left text-xs hover:bg-white/5 transition flex items-center gap-1.5 group"
+                  <div
+                    className="mb-0.5 w-full rounded-md px-2 py-1.5 text-left text-xs hover:bg-white/5 transition flex items-center gap-1.5 group cursor-pointer"
                     onClick={() => handleFocus(project.id)}
                   >
                     <button
@@ -334,7 +335,7 @@ function NormalSidebar() {
                         </svg>
                       </button>
                     </span>
-                  </button>
+                  </div>
 
                   {/* Children */}
                   {isExpanded && children.map((child) => (
@@ -400,6 +401,16 @@ function NormalSidebar() {
             ))}
           </div>
         )}
+      </div>
+
+      {/* Replay Tutorial */}
+      <div className="border-t border-white/5 p-3">
+        <button
+          onClick={() => useOrbiterStore.getState().startTutorial()}
+          className="w-full text-[11px] text-white/25 hover:text-white/50 transition text-center py-1"
+        >
+          Replay Tutorial
+        </button>
       </div>
 
       {dialogOpen && <OpenProjectDialog onClose={() => setDialogOpen(false)} />}

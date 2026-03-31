@@ -57,6 +57,7 @@ export function CardHeader({ card, collapsed, onToggleCollapse, onDismiss, onRen
 
   return (
     <div
+      data-tour="claude-header"
       className="flex items-center justify-between border-b border-white/10 px-3 py-2 cursor-grab active:cursor-grabbing"
     >
       <div className="flex items-center gap-2">

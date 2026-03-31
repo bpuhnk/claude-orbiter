@@ -64,7 +64,7 @@ export function ClaudeCard({ id }: NodeProps) {
         ) : (
           <>
             <CardBody card={card} />
-            {!isSubAgent && (card.status === 'spawning' || card.status === 'running' || card.status === 'idle' || card.status === 'error') && <CardInput card={card} />}
+            {!card.isTutorial && !isSubAgent && (card.status === 'spawning' || card.status === 'running' || card.status === 'idle' || card.status === 'error') && <CardInput card={card} />}
           </>
         )}
       </div>

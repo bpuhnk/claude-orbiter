@@ -17,10 +17,12 @@ import type {
   SerializedTerminal,
   SerializedQuickCommands,
   SerializedEditor,
+  BrowserState,
   EditorState,
   TerminalState,
   TerminalSpawnConfig,
-  FocusModeTab
+  FocusModeTab,
+  PermissionMode
 } from '../../shared/types'
 import { incRef, decRef } from '../hooks/useMonacoEditor'
 
@@ -36,6 +38,7 @@ interface ProjectState {
   path: string
   position?: { x: number; y: number }
   size?: { width: number; height: number }
+  isTutorial?: boolean
 }
 
 interface QuickCommandsState {
@@ -44,6 +47,7 @@ interface QuickCommandsState {
   label?: string
   position?: { x: number; y: number }
   size?: { width: number; height: number }
+  isTutorial?: boolean
 }
 
 interface PendingResume {
@@ -57,6 +61,7 @@ interface OrbiterStore {
   terminals: Record<string, TerminalState>
   quickCommands: Record<string, QuickCommandsState>
   editors: Record<string, EditorState>
+  browsers: Record<string, BrowserState>
   connections: Connection[]
   selectedCardId: string | null
   focusNodeId: string | null
@@ -73,6 +78,9 @@ interface OrbiterStore {
   _focusModeProtectedPaths: string[]
   sessionName: string
   _pendingResume: PendingResume | null
+  // Tutorial
+  tutorialActive: boolean
+  tutorialStep: number
 
   // Actions
   selectCard: (cardId: string | null) => void
@@ -88,7 +96,7 @@ interface OrbiterStore {
   setFocusModeActiveBottomTab: (tabId: string) => void
   setFocusModeBottomPanelHeight: (height: number) => void
   toggleFocusModeBottomPanel: () => void
-  openProject: (dirPath: string, model: string, permissionMode?: 'default' | 'acceptEdits' | 'bypassPermissions') => void
+  openProject: (dirPath: string, model: string, permissionMode?: PermissionMode) => void
   openTerminal: (cwd: string, parentProjectId: string, shell?: string, model?: string) => Promise<void>
   openQuickCommands: (parentProjectId?: string) => void
   dismissQuickCommands: (id: string) => void
@@ -98,6 +106,9 @@ interface OrbiterStore {
   setActiveTab: (editorId: string, tabIndex: number) => void
   markEditorDirty: (editorId: string, filePath: string, dirty: boolean) => void
   dismissEditor: (editorId: string) => void
+  openBrowser: (url: string, parentProjectId: string, linkedTerminalId?: string, fileServerId?: string) => void
+  updateBrowserUrl: (browserId: string, url: string) => void
+  dismissBrowser: (browserId: string) => void
   handleTerminalExit: (ptyId: string) => void
   dismissTerminal: (terminalId: string) => void
   handleSpawned: (processId: string, config: SpawnConfig) => void
@@ -108,6 +119,8 @@ interface OrbiterStore {
   dismissProject: (projectId: string) => void
   dismissCard: (cardId: string) => void
   togglePlanMode: (cardId: string) => void
+  setCardPermissionMode: (cardId: string, mode: PermissionMode) => void
+  setCardAllowedTools: (cardId: string, tools: string[]) => void
   addContextFile: (cardId: string, filePath: string) => void
   removeContextFile: (cardId: string, filePath: string) => void
   addUserMessage: (cardId: string, text: string) => void
@@ -117,9 +130,41 @@ interface OrbiterStore {
   renameNode: (nodeId: string, label: string) => void
   saveSession: () => Promise<void>
   restoreSession: (name?: string) => Promise<boolean>
+  // Tutorial
+  startTutorial: () => void
+  nextTutorialStep: () => void
+  prevTutorialStep: () => void
+  endTutorial: () => void
 }
 
 let cardCounter = 0
+
+const DEFAULT_PROJECT_WIDTH = 320
+const NODE_GAP = 40
+
+/** Find the rightmost edge (x + width) across all positioned nodes in the store. */
+function getRightmostEdge(state: OrbiterStore): { x: number; y: number } | null {
+  let maxRight = -Infinity
+  let bestY = 0
+
+  const check = (pos: { x: number; y: number } | undefined, width: number) => {
+    if (!pos) return
+    const right = pos.x + width
+    if (right > maxRight) {
+      maxRight = right
+      bestY = pos.y
+    }
+  }
+
+  for (const p of Object.values(state.projects)) check(p.position, p.size?.width ?? DEFAULT_PROJECT_WIDTH)
+  for (const c of Object.values(state.cards)) check(c.position, c.size?.width ?? 400)
+  for (const t of Object.values(state.terminals)) check(t.position, t.size?.width ?? 500)
+  for (const e of Object.values(state.editors)) check(e.position, e.size?.width ?? 600)
+  for (const b of Object.values(state.browsers)) check(b.position, b.size?.width ?? 640)
+  for (const q of Object.values(state.quickCommands)) check(q.position, q.size?.width ?? 260)
+
+  return maxRight === -Infinity ? null : { x: maxRight, y: bestY }
+}
 
 // Buffer for sub-agent events that arrive before the child card is created
 const pendingSubAgentEvents = new Map<string, { processId: string; event: CLIEvent }[]>()
@@ -162,6 +207,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
   terminals: {},
   quickCommands: {},
   editors: {},
+  browsers: {},
   connections: [],
   selectedCardId: null,
   focusNodeId: null,
@@ -177,6 +223,8 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
   _focusModeProtectedPaths: [],
   sessionName: 'default',
   _pendingResume: null,
+  tutorialActive: false,
+  tutorialStep: 0,
 
   selectCard: (cardId) => set({ selectedCardId: cardId }),
   focusNode: (nodeId) => set({ focusNodeId: nodeId }),
@@ -329,11 +377,17 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
     const projectId = `project-${++cardCounter}`
     const dirName = dirPath.split('/').filter(Boolean).pop() || dirPath
 
+    const currentState = get()
+    const edge = getRightmostEdge(currentState)
+    const position = edge
+      ? { x: edge.x + NODE_GAP, y: edge.y }
+      : { x: 100, y: 100 }
+
     const project: ProjectState = {
       id: projectId,
       name: dirName,
       path: dirPath,
-      position: { x: 100 + (cardCounter - 1) * 420, y: 100 }
+      position
     }
 
     set((state) => ({
@@ -609,6 +663,62 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
     })
   },
 
+  openBrowser: (url, parentProjectId, linkedTerminalId, fileServerId) => {
+    const state = get()
+    const project = state.projects[parentProjectId]
+    const id = `browser-${++cardCounter}`
+    const position = project
+      ? { x: (project.position?.x || 100) + 380, y: (project.position?.y || 100) + 100 }
+      : { x: 100 + (cardCounter - 1) * 420, y: 100 }
+
+    const browser: BrowserState = {
+      id,
+      url,
+      label: 'Browser',
+      parentProjectId,
+      linkedTerminalId: linkedTerminalId || null,
+      fileServerId,
+      position,
+    }
+
+    set((state) => ({
+      browsers: { ...state.browsers, [id]: browser },
+      connections: [
+        ...state.connections,
+        { source: parentProjectId, target: id, toolUseId: `browser-${id}` }
+      ],
+    }))
+  },
+
+  updateBrowserUrl: (browserId, url) => {
+    set((state) => {
+      const browser = state.browsers[browserId]
+      if (!browser) return state
+      return {
+        browsers: { ...state.browsers, [browserId]: { ...browser, url } }
+      }
+    })
+  },
+
+  dismissBrowser: (browserId) => {
+    const state = get()
+    const browser = state.browsers[browserId]
+    // Stop associated file server if any
+    if (browser?.fileServerId) {
+      window.api.stopFileServer(browser.fileServerId).catch(() => {})
+    }
+    set((state) => {
+      const newBrowsers = { ...state.browsers }
+      delete newBrowsers[browserId]
+      return {
+        browsers: newBrowsers,
+        connections: state.connections.filter(
+          (c) => c.source !== browserId && c.target !== browserId
+        ),
+      }
+    })
+  },
+
   handleTerminalExit: (ptyId) => {
     set((state) => {
       const terminal = Object.values(state.terminals).find((t) => t.ptyId === ptyId)
@@ -705,6 +815,8 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       childCardIds: [],
       contextFiles: [],
       planMode: false,
+      permissionMode: config.permissionMode || 'default',
+      allowedTools: config.allowedTools || [],
       position
     }
 
@@ -833,6 +945,8 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       childCardIds: [],
       contextFiles: [],
       planMode: false,
+      permissionMode: parentCard.permissionMode,
+      allowedTools: parentCard.allowedTools,
       position: {
         x: (parentCard.position?.x || 100) + (parentCard.childCardIds.length * 420),
         y: (parentCard.position?.y || 100) + 500
@@ -909,6 +1023,14 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       }
     }
 
+    // Stop file servers for associated browsers
+    for (const id of removedIds) {
+      const browser = state.browsers[id]
+      if (browser?.fileServerId) {
+        window.api.stopFileServer(browser.fileServerId).catch(() => {})
+      }
+    }
+
     // Unwatch project directory
     window.api.unwatchDirectory(project.path)
 
@@ -924,6 +1046,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       const newTerminals = { ...state.terminals }
       const newEditors = { ...state.editors }
       const newQuickCommands = { ...state.quickCommands }
+      const newBrowsers = { ...state.browsers }
       const { [projectId]: _, ...newProjects } = state.projects
 
       for (const id of removedIds) {
@@ -931,6 +1054,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
         delete newTerminals[id]
         delete newEditors[id]
         delete newQuickCommands[id]
+        delete newBrowsers[id]
       }
 
       const newConnections = state.connections.filter(
@@ -969,6 +1093,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
         terminals: newTerminals,
         editors: newEditors,
         quickCommands: newQuickCommands,
+        browsers: newBrowsers,
         connections: newConnections,
         selectedCardId: removedIds.has(state.selectedCardId || '') ? null : state.selectedCardId,
         activeEditorId: removedIds.has(state.activeEditorId || '') ? null : state.activeEditorId,
@@ -1031,6 +1156,22 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
     })
   },
 
+  setCardPermissionMode: (cardId, mode) => {
+    set((state) => {
+      const card = state.cards[cardId]
+      if (!card) return state
+      return { cards: { ...state.cards, [cardId]: { ...card, permissionMode: mode } } }
+    })
+  },
+
+  setCardAllowedTools: (cardId, tools) => {
+    set((state) => {
+      const card = state.cards[cardId]
+      if (!card) return state
+      return { cards: { ...state.cards, [cardId]: { ...card, allowedTools: tools } } }
+    })
+  },
+
   addContextFile: (cardId, filePath) => {
     set((state) => {
       const card = state.cards[cardId]
@@ -1083,8 +1224,16 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
 
     if (card.processId) {
       // Active process — send directly
-      const extraArgs = card.planMode ? ['--permission-mode', 'plan'] : undefined
-      window.api.sendMessage(card.processId, message, extraArgs)
+      const extraArgs: string[] = []
+      if (card.planMode) {
+        extraArgs.push('--permission-mode', 'plan')
+      }
+      if (card.allowedTools.length > 0) {
+        for (const tool of card.allowedTools) {
+          extraArgs.push('--allowedTools', tool)
+        }
+      }
+      window.api.sendMessage(card.processId, message, extraArgs.length > 0 ? extraArgs : undefined)
     } else {
       // Restored card with no process — re-spawn with session resume
       // Find the project connection to get permissionMode context
@@ -1095,6 +1244,8 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
         cwd: card.cwd,
         model: card.model !== 'default' ? card.model : undefined,
         prompt: message,
+        permissionMode: card.permissionMode,
+        allowedTools: card.allowedTools.length > 0 ? card.allowedTools : undefined,
         parentCardId: project?.id,
         resumeSessionId: card.sessionId || undefined,
         extraArgs: card.planMode ? ['--permission-mode', 'plan'] : undefined,
@@ -1132,6 +1283,9 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       if (state.editors[nodeId]) {
         return { editors: { ...state.editors, [nodeId]: { ...state.editors[nodeId], position } } }
       }
+      if (state.browsers[nodeId]) {
+        return { browsers: { ...state.browsers, [nodeId]: { ...state.browsers[nodeId], position } } }
+      }
       return state
     })
   },
@@ -1153,6 +1307,9 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       if (state.editors[nodeId]) {
         return { editors: { ...state.editors, [nodeId]: { ...state.editors[nodeId], size } } }
       }
+      if (state.browsers[nodeId]) {
+        return { browsers: { ...state.browsers, [nodeId]: { ...state.browsers[nodeId], size } } }
+      }
       return state
     })
   },
@@ -1168,13 +1325,33 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       if (state.quickCommands[nodeId]) {
         return { quickCommands: { ...state.quickCommands, [nodeId]: { ...state.quickCommands[nodeId], label } } }
       }
+      if (state.browsers[nodeId]) {
+        return { browsers: { ...state.browsers, [nodeId]: { ...state.browsers[nodeId], label } } }
+      }
       return state
     })
   },
 
   saveSession: async () => {
     const state = get()
-    const serializedCards: SerializedCard[] = Object.values(state.cards).map((card) => ({
+    // Skip tutorial mock data
+    const realCards = Object.values(state.cards).filter((c) => !c.isTutorial)
+    const realProjects = Object.values(state.projects).filter((p) => !p.isTutorial)
+    const realTerminals = Object.values(state.terminals).filter((t) => !t.isTutorial)
+    const realQuickCommands = Object.values(state.quickCommands).filter((qc) => !qc.isTutorial)
+    const realEditors = Object.values(state.editors).filter((e) => !e.isTutorial)
+    const realBrowsers = Object.values(state.browsers).filter((b) => !b.isTutorial)
+    const tutorialIds = new Set([
+      ...Object.values(state.cards).filter((c) => c.isTutorial).map((c) => c.id),
+      ...Object.values(state.projects).filter((p) => p.isTutorial).map((p) => p.id),
+      ...Object.values(state.terminals).filter((t) => t.isTutorial).map((t) => t.id),
+      ...Object.values(state.quickCommands).filter((qc) => qc.isTutorial).map((qc) => qc.id),
+      ...Object.values(state.editors).filter((e) => e.isTutorial).map((e) => e.id),
+      ...Object.values(state.browsers).filter((b) => b.isTutorial).map((b) => b.id),
+    ])
+    const realConnections = state.connections.filter((c) => !tutorialIds.has(c.source) && !tutorialIds.has(c.target))
+
+    const serializedCards: SerializedCard[] = realCards.map((card) => ({
       id: card.id,
       sessionId: card.sessionId,
       parentCardId: card.parentCardId,
@@ -1192,11 +1369,13 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       childCardIds: card.childCardIds,
       contextFiles: card.contextFiles,
       planMode: card.planMode,
+      permissionMode: card.permissionMode,
+      allowedTools: card.allowedTools.length > 0 ? card.allowedTools : undefined,
       position: card.position,
       size: card.size,
     }))
 
-    const serializedProjects: SerializedProject[] = Object.values(state.projects).map((p) => ({
+    const serializedProjects: SerializedProject[] = realProjects.map((p) => ({
       id: p.id,
       name: p.name,
       path: p.path,
@@ -1205,7 +1384,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
     }))
 
     const serializedTerminals: SerializedTerminal[] = await Promise.all(
-      Object.values(state.terminals).map(async (t) => {
+      realTerminals.map(async (t) => {
         // Fetch live scrollback from main process if PTY is active
         let scrollback = t.scrollback || ''
         if (t.ptyId && t.status === 'running') {
@@ -1227,13 +1406,13 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       })
     )
 
-    const serializedConnections: SerializedConnection[] = state.connections.map((c) => ({
+    const serializedConnections: SerializedConnection[] = realConnections.map((c) => ({
       source: c.source,
       target: c.target,
       toolUseId: c.toolUseId,
     }))
 
-    const serializedQuickCommands: SerializedQuickCommands[] = Object.values(state.quickCommands).map((qc) => ({
+    const serializedQuickCommands: SerializedQuickCommands[] = realQuickCommands.map((qc) => ({
       id: qc.id,
       parentProjectId: qc.parentProjectId,
       label: qc.label,
@@ -1241,13 +1420,23 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       size: qc.size,
     }))
 
-    const serializedEditors: SerializedEditor[] = Object.values(state.editors).map((e) => ({
+    const serializedEditors: SerializedEditor[] = realEditors.map((e) => ({
       id: e.id,
       parentProjectId: e.parentProjectId,
       tabs: e.tabs.map((t) => ({ filePath: t.filePath, fileName: t.fileName })),
       activeTabIndex: e.activeTabIndex,
       position: e.position,
       size: e.size,
+    }))
+
+    const serializedBrowsers = realBrowsers.map((b) => ({
+      id: b.id,
+      url: b.url,
+      label: b.label,
+      parentProjectId: b.parentProjectId,
+      linkedTerminalId: b.linkedTerminalId,
+      position: b.position,
+      size: b.size,
     }))
 
     const data: SessionData = {
@@ -1259,6 +1448,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       terminals: serializedTerminals,
       quickCommands: serializedQuickCommands,
       editors: serializedEditors,
+      browsers: serializedBrowsers,
       connections: serializedConnections,
     }
 
@@ -1295,6 +1485,8 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
         streamingText: '',
         currentToolUse: null,
         planMode: sc.planMode ?? false,
+        permissionMode: sc.permissionMode ?? 'default',
+        allowedTools: sc.allowedTools ?? [],
         status: restoredStatus,
       }
     }
@@ -1392,6 +1584,23 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       }
     }
 
+    // Rebuild browsers
+    const browsers: Record<string, BrowserState> = {}
+    for (const sb of data.browsers || []) {
+      const num = parseInt(sb.id.replace('browser-', ''), 10)
+      if (num > maxCounter) maxCounter = num
+
+      browsers[sb.id] = {
+        id: sb.id,
+        url: sb.url,
+        label: sb.label,
+        parentProjectId: sb.parentProjectId,
+        linkedTerminalId: sb.linkedTerminalId,
+        position: sb.position,
+        size: sb.size,
+      }
+    }
+
     // Update counter so new cards/projects/terminals don't collide
     cardCounter = maxCounter
 
@@ -1401,6 +1610,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       terminals,
       quickCommands,
       editors,
+      browsers,
       connections: data.connections,
       selectedCardId: null,
       sessionName: data.name || 'default',
@@ -1429,6 +1639,93 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
     }
 
     return true
+  },
+
+  // ─── Tutorial ───
+
+  startTutorial: () => {
+    const state = get()
+    // Dynamically import to avoid circular deps and keep mock data out of main bundle
+    import('../components/Tutorial/tutorialMockData').then(({ createTutorialMockData }) => {
+      const mock = createTutorialMockData(state)
+      set((s) => ({
+        projects: { ...s.projects, ...mock.projects },
+        cards: { ...s.cards, ...mock.cards },
+        terminals: { ...s.terminals, ...mock.terminals },
+        quickCommands: { ...s.quickCommands, ...mock.quickCommands },
+        editors: { ...s.editors, ...mock.editors },
+        browsers: { ...s.browsers, ...mock.browsers },
+        connections: [...s.connections, ...mock.connections],
+        tutorialActive: true,
+        tutorialStep: 0,
+        focusNodeId: 'tutorial-project-1',
+      }))
+    })
+  },
+
+  nextTutorialStep: () => {
+    set((s) => ({ tutorialStep: s.tutorialStep + 1 }))
+  },
+
+  prevTutorialStep: () => {
+    set((s) => ({ tutorialStep: Math.max(0, s.tutorialStep - 1) }))
+  },
+
+  endTutorial: () => {
+    // Exit focus mode first if viewing tutorial project (inline the reset to avoid race)
+    const preState = get()
+    if (preState.focusModeProjectId?.startsWith('tutorial-')) {
+      // Release protected Monaco model refs
+      for (const fp of preState._focusModeProtectedPaths) {
+        decRef(fp)
+      }
+      for (const tab of preState.focusModeTabs) {
+        if (tab.filePath && !preState._focusModeProtectedPaths.includes(tab.filePath)) {
+          decRef(tab.filePath)
+        }
+      }
+    }
+
+    // Re-read state after focus mode cleanup (use get() for fresh state)
+    const state = get()
+
+    // Collect tutorial IDs
+    const tutorialIds = new Set<string>()
+    for (const [id, v] of Object.entries(state.cards)) if (v.isTutorial) tutorialIds.add(id)
+    for (const [id, v] of Object.entries(state.projects)) if (v.isTutorial) tutorialIds.add(id)
+    for (const [id, v] of Object.entries(state.terminals)) if (v.isTutorial) tutorialIds.add(id)
+    for (const [id, v] of Object.entries(state.quickCommands)) if (v.isTutorial) tutorialIds.add(id)
+    for (const [id, v] of Object.entries(state.editors)) if (v.isTutorial) tutorialIds.add(id)
+    for (const [id, v] of Object.entries(state.browsers)) if (v.isTutorial) tutorialIds.add(id)
+
+    const filter = <T extends { isTutorial?: boolean }>(rec: Record<string, T>): Record<string, T> => {
+      const out: Record<string, T> = {}
+      for (const [k, v] of Object.entries(rec)) if (!v.isTutorial) out[k] = v
+      return out
+    }
+
+    // Single atomic set — includes focus mode reset and tutorial cleanup
+    set({
+      cards: filter(state.cards),
+      projects: filter(state.projects),
+      terminals: filter(state.terminals),
+      quickCommands: filter(state.quickCommands),
+      editors: filter(state.editors),
+      browsers: filter(state.browsers),
+      connections: state.connections.filter((c) => !tutorialIds.has(c.source) && !tutorialIds.has(c.target)),
+      tutorialActive: false,
+      tutorialStep: 0,
+      // Reset focus mode in the same atomic set to prevent render with orphaned focusModeProjectId
+      focusModeProjectId: null,
+      focusModeTabs: [],
+      focusModeActiveTabId: null,
+      focusModeBottomTabs: [],
+      focusModeActiveBottomTabId: null,
+      focusModeBottomCollapsed: false,
+      _focusModeProtectedPaths: [],
+    })
+
+    try { localStorage.setItem('orbiter:tutorial-completed', 'true') } catch { /* ignore */ }
   },
 
   handleSubAgentCompleted: (info) => {
@@ -1632,6 +1929,31 @@ function processEventForCard(
       break
     }
 
+    case 'rate_limit_event': {
+      const rle = event as CLIRateLimitEvent
+      const retrySec = typeof rle.retry_after === 'number' ? rle.retry_after : null
+      const retryMsg = retrySec ? `Rate limited — retrying in ${Math.ceil(retrySec)}s` : 'Rate limited — waiting to retry...'
+      set((state) => {
+        const card = state.cards[cardId]
+        if (!card) return state
+        return {
+          cards: {
+            ...state.cards,
+            [cardId]: {
+              ...card,
+              currentToolUse: {
+                id: 'rate-limit',
+                name: 'RateLimit',
+                input: { message: retryMsg },
+                startedAt: Date.now()
+              }
+            }
+          }
+        }
+      })
+      break
+    }
+
     case 'result': {
       const resultEvent = event as CLIResultEvent
       set((state) => {
@@ -1653,6 +1975,44 @@ function processEventForCard(
       break
     }
   }
+}
+
+// ─── Terminal URL Auto-Detection ───
+
+const LOCALHOST_URL_RE = /https?:\/\/(?:localhost|127\.0\.0\.1):\d{2,5}/g
+const terminalBuffers = new Map<string, string>()
+const terminalAutoOpened = new Set<string>()
+const MAX_DETECT_BUFFER = 4096
+
+function detectLocalhostUrl(ptyId: string, data: string): void {
+  // Don't re-trigger for terminals that already opened a browser
+  if (terminalAutoOpened.has(ptyId)) return
+
+  // Accumulate recent output
+  let buf = (terminalBuffers.get(ptyId) || '') + data
+  if (buf.length > MAX_DETECT_BUFFER) {
+    buf = buf.slice(buf.length - MAX_DETECT_BUFFER)
+  }
+  terminalBuffers.set(ptyId, buf)
+
+  // Look for localhost URLs
+  const matches = buf.match(LOCALHOST_URL_RE)
+  if (!matches) return
+
+  const url = matches[matches.length - 1] // Use last match (most likely the actual URL)
+  terminalAutoOpened.add(ptyId)
+  terminalBuffers.delete(ptyId)
+
+  // Find the terminal's parent project
+  const state = useOrbiterStore.getState()
+  const terminal = Object.values(state.terminals).find((t) => t.ptyId === ptyId)
+  if (!terminal?.parentProjectId) return
+
+  // Check if there's already a browser card pointing to this URL
+  const alreadyOpen = Object.values(state.browsers).some((b) => b.url === url)
+  if (alreadyOpen) return
+
+  state.openBrowser(url, terminal.parentProjectId, terminal.id)
 }
 
 // Initialize IPC listeners - exported as a function called once from App
@@ -1684,8 +2044,15 @@ export function initializeIpcListeners(): void {
     store.getState().handleSubAgentCompleted(info)
   })
 
+  window.api.onTerminalData((ptyId, data) => {
+    detectLocalhostUrl(ptyId, data)
+  })
+
   window.api.onTerminalExit((ptyId) => {
     store.getState().handleTerminalExit(ptyId)
+    // Clean up detection buffers
+    terminalBuffers.delete(ptyId)
+    terminalAutoOpened.delete(ptyId)
   })
 
   // Auto-save: debounced on state changes (skip transient streaming updates)
