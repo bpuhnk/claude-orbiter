@@ -12,8 +12,10 @@ A desktop application for visual orchestration of Claude Code CLI instances. Spa
 - Spawn multiple Claude Code CLI instances with independent sessions
 - Real-time streaming of responses with markdown rendering
 - Plan mode (`--permission-mode plan`) with interactive question UI
+- Per-card permission modes (Default / Accept Edits / Bypass) and granular allowed tools
 - Sub-agent detection — automatically creates child cards when Claude spawns agents
 - Token usage and cost tracking per session
+- Thinking indicator with elapsed timer, rate limit handling with retry countdown
 - Session resume across app restarts
 
 **Canvas Workspace**
@@ -21,11 +23,13 @@ A desktop application for visual orchestration of Claude Code CLI instances. Spa
 - Visual connections between projects, agents, terminals, and editors
 - Zoom-to-fit individual cards or the full workspace (`F` key)
 - Collapse/expand cards to manage screen space
+- Smart positioning — new projects spawn adjacent to existing content
 
 **Integrated Terminals**
 - Regular shell terminals (bash/zsh)
 - Claude-powered terminals for direct CLI interaction
 - Scrollback persistence across sessions
+- Auto-detects localhost URLs and opens a browser card
 
 **Code Editor**
 - Monaco Editor with syntax highlighting for 30+ languages
@@ -33,16 +37,30 @@ A desktop application for visual orchestration of Claude Code CLI instances. Spa
 - Image viewer with zoom/pan for PNG, JPG, SVG, etc.
 - Git diff viewing
 
+**Browser Preview**
+- Embedded webview for previewing localhost dev servers
+- URL bar with back/forward/refresh navigation
+- Built-in file server for serving static HTML files
+- Auto-opens when a terminal prints a localhost URL
+
 **Project Management**
-- File tree browser with context menu (create, rename, delete)
+- File tree browser with search filter and context menu (create, rename, delete)
+- Dotfiles toggle to show/hide hidden files
 - File watching for live updates
-- Quick commands panel for saved shell snippets
+- Quick commands panel with named commands, inline editing, and multi-line support
 - Dismiss projects with full cleanup of child resources
 
 **Focus Mode**
 - Distraction-free split view: editor on top, terminal/agent on bottom
 - File tabs synced from project editors
-- Collapsible bottom panel
+- Collapsible and resizable bottom panel
+
+**Interactive Tutorial**
+- Welcome modal on first launch with guided walkthrough option
+- 17-step tour covering all card types, connections, and focus mode
+- Spotlight overlay highlights each UI element with positioned tooltips
+- Creates realistic mock cards so you see exactly what real usage looks like
+- Replayable from the sidebar at any time
 
 **Session Persistence**
 - Full workspace state saved automatically (cards, positions, connections, conversations)
@@ -88,6 +106,7 @@ Claude Orbiter
 │   ├── sub-agent-detector.ts   — Detects Agent tool use and task events
 │   ├── stream-parser.ts        — Parses newline-delimited JSON from CLI
 │   ├── terminal-manager.ts     — PTY management via node-pty
+│   ├── file-server.ts          — Express server for local file preview
 │   ├── session-manager.ts      — Workspace save/load
 │   └── ipc-handlers.ts         — IPC channel registration
 │
@@ -95,11 +114,12 @@ Claude Orbiter
 │   └── index.ts                — contextBridge API exposed to renderer
 │
 └── Renderer (React + Zustand)
-    ├── stores/orbiter-store.ts — Central state (cards, projects, terminals, editors)
+    ├── stores/orbiter-store.ts — Central state (cards, projects, terminals, editors, browsers)
     ├── components/
-    │   ├── Card/               — ClaudeCard, TerminalCard, EditorCard, ProjectCard
+    │   ├── Card/               — ClaudeCard, ProjectCard, TerminalCard, EditorCard, BrowserCard
     │   ├── Layout/             — Canvas, Sidebar, FocusMode
-    │   └── FileTree/           — File browser with context menu
+    │   ├── FileTree/           — File browser with context menu
+    │   └── Tutorial/           — WelcomeModal, TutorialOverlay, step definitions, mock data
     └── hooks/                  — useMonacoEditor, useTerminal, useResizable
 ```
 
