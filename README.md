@@ -72,6 +72,9 @@ A desktop application for visual orchestration of Claude Code CLI instances. Spa
 - **pnpm**
 - **Claude Code CLI** — must be installed and available in `PATH`
   - Install: `npm install -g @anthropic-ai/claude-code`
+- **Windows only:** C++ build tools are required for the `node-pty` native module. Install one of:
+  - `npm install -g windows-build-tools` (from an admin PowerShell), or
+  - The "Desktop development with C++" workload from [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
 
 ## Getting Started
 
