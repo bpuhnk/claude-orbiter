@@ -180,6 +180,46 @@ let cardCounter = 0
 const DEFAULT_PROJECT_WIDTH = 400
 const NODE_GAP = 40
 
+// ─── Streaming Text Buffer (10fps throttle) ───
+// Accumulates delta text per card and flushes to state at ~100ms intervals
+// instead of triggering a React re-render on every single streaming chunk.
+
+const streamingBuffers = new Map<string, string>()
+let streamingFlushTimer: ReturnType<typeof setTimeout> | null = null
+const STREAMING_FLUSH_INTERVAL = 100 // ms (~10fps)
+
+function bufferStreamingText(cardId: string, text: string): void {
+  const existing = streamingBuffers.get(cardId) || ''
+  streamingBuffers.set(cardId, existing + text)
+
+  if (!streamingFlushTimer) {
+    streamingFlushTimer = setTimeout(flushStreamingBuffers, STREAMING_FLUSH_INTERVAL)
+  }
+}
+
+function flushStreamingBuffers(): void {
+  streamingFlushTimer = null
+  if (streamingBuffers.size === 0) return
+
+  const buffered = new Map(streamingBuffers)
+  streamingBuffers.clear()
+
+  useOrbiterStore.setState((state) => {
+    const updatedCards = { ...state.cards }
+    let changed = false
+
+    for (const [cardId, text] of buffered) {
+      const card = updatedCards[cardId]
+      if (card) {
+        updatedCards[cardId] = { ...card, streamingText: card.streamingText + text }
+        changed = true
+      }
+    }
+
+    return changed ? { cards: updatedCards } : state
+  })
+}
+
 /** Find the rightmost edge (x + width) across all positioned nodes in the store. */
 function getRightmostEdge(state: OrbiterStore): { x: number; y: number } | null {
   let maxRight = -Infinity
@@ -1010,6 +1050,9 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
   },
 
   handleTurnComplete: (processId, code) => {
+    // Flush any buffered streaming text before finalizing the turn
+    flushStreamingBuffers()
+
     const prevState = get()
     const prevCard = findCardByProcessId(prevState.cards, processId)
 
@@ -2213,19 +2256,8 @@ function processEventForCard(
         streamEvent.event.delta?.type === 'text_delta' &&
         streamEvent.event.delta.text
       ) {
-        set((state) => {
-          const card = state.cards[cardId]
-          if (!card) return state
-          return {
-            cards: {
-              ...state.cards,
-              [cardId]: {
-                ...card,
-                streamingText: card.streamingText + streamEvent.event.delta!.text!
-              }
-            }
-          }
-        })
+        // Buffer text and flush at ~10fps instead of re-rendering per chunk
+        bufferStreamingText(cardId, streamEvent.event.delta.text)
       }
       break
     }
@@ -2298,6 +2330,7 @@ function processEventForCard(
     }
 
     case 'result': {
+      flushStreamingBuffers() // ensure all buffered text is committed before result
       const resultEvent = event as CLIResultEvent
       set((state) => {
         const card = state.cards[cardId]

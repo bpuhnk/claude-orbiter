@@ -10,11 +10,12 @@ A desktop application for visual orchestration of Claude Code CLI instances. Spa
 
 **Claude Agent Cards**
 - Spawn multiple Claude Code CLI instances with independent sessions
-- Real-time streaming of responses with markdown rendering
+- Real-time streaming of responses with markdown rendering (10fps throttled for performance)
 - Plan mode (`--permission-mode plan`) with interactive question UI
 - Per-card permission modes (Default / Accept Edits / Bypass) and granular allowed tools
 - Sub-agent detection — automatically creates child cards when Claude spawns agents
-- Token usage and cost tracking per session
+- Token usage and cost tracking per session with cost dashboard
+- **Pinned files** — pin up to 10 files to a card; contents are prepended to every message automatically
 - Thinking indicator with elapsed timer, rate limit handling with retry countdown
 - Session resume across app restarts
 
@@ -25,6 +26,9 @@ A desktop application for visual orchestration of Claude Code CLI instances. Spa
 - Collapse/expand cards to manage screen space
 - Smart positioning — new projects spawn adjacent to existing content
 - **Project dock/undock** — collapse all child cards into a compact summary card, drag it around, then undock to restore children at their relative positions
+- **Minimap** — color-coded bird's-eye view of all nodes (pannable, zoomable)
+- **Card search & filter** — filter canvas by status (running/idle/error), project, or model; non-matching cards dim to 20% opacity
+- **"Go to" navigation** — jump to any card from the command palette
 
 **Dynamic Theme System**
 - 5 built-in themes: Orbiter Dark, Orbiter Light, High Contrast, Dark (Colorblind), Light (Colorblind)
@@ -35,16 +39,18 @@ A desktop application for visual orchestration of Claude Code CLI instances. Spa
 
 **Command Palette**
 - VS Code-style command palette (`Ctrl+Shift+P` / `Cmd+Shift+P`)
-- 30+ commands across categories: navigation, projects, appearance, accessibility
+- 70+ commands across categories: navigation, projects, tools, hooks, MCP, export, filters
 - Fuzzy-match search with scoring and category grouping
+- Dynamic commands: per-card navigation, per-project filters, per-model switching
 - Keyboard navigation with arrow keys and Enter to execute
 
 **Settings Panel**
 - VS Code-inspired flat-list settings UI (`Ctrl+,` / `Cmd+,`)
-- Categorized sections: Appearance, Editor, Terminal, Claude Defaults, Accessibility, Shortcuts
+- Categorized sections: Appearance, Editor, Terminal, Claude Defaults, Tools & Permissions, Hooks, MCP Servers, Accessibility, Shortcuts
 - Live search/filter across all settings
 - Settings persist to `settings.json`, separate from session data
 - **CLAUDE.md template management** — create, edit, delete, and set a default template for new projects
+- **"Show Raw JSON"** toggle on Tools/Hooks/MCP sections for forward-compatibility
 
 **Accessibility**
 - ARIA roles and landmarks throughout (tree, toolbar, live regions)
@@ -54,6 +60,47 @@ A desktop application for visual orchestration of Claude Code CLI instances. Spa
 - Status indicator styles: color-only, color + icon, or color + label
 - OpenDyslexic font toggle for the application UI
 - Screen reader announcements via ARIA live regions
+
+**Tools & Permissions Management**
+- Visual tool browser with built-in and MCP tools listed with descriptions and categories
+- Toggle individual tools on/off per card (pre-approve for automatic execution)
+- Bypass mode shows all tools as checked and disabled with explanatory note
+- Visual permission rule editor: allow/deny/ask actions, tool + pattern selectors, scope badges
+- Rules saved to Claude Code's own settings files (user, project, or local scope)
+
+**Hook Management**
+- Visual hook builder with event dropdown (grouped by category), matcher, command/HTTP type
+- 8 pre-built hook templates (lint on save, format on write, block force push, etc.)
+- Per-hook scope badges (user/project/local) with edit/remove
+- "Disable all hooks" toggle
+- Claude CLI environment variables (`$CLAUDE_TOOL_NAME`, `$CLAUDE_FILE_PATH`) as autocomplete suggestions
+
+**MCP Server Management**
+- Server list with status dots (green=running, red=error, gray=unknown)
+- Add/configure server dialog: stdio or HTTP, comma-separated args, masked environment variables
+- Catalog of 10 popular MCP servers with pinned versions and one-click install
+- Scope warning when adding secrets to project scope (may be committed to git)
+- Environment variables auto-saved to local scope (gitignored)
+
+**Cost Dashboard**
+- Session total with breakdown by project (with per-card detail) and by model (with percentage bars)
+- Token usage grid: input, output, cache read, cache write
+- Opens via command palette (`View: Cost Dashboard`)
+
+**Conversation Export**
+- Export as Markdown (with model, date, cost, tool details) or JSON
+- Copy conversation to clipboard
+- Configurable: include/exclude thinking blocks and tool use details
+
+**Context File Pinning**
+- Pin up to 10 files to a Claude card — contents are re-read and prepended to every message
+- Click pinned file to open in editor, click ✕ to unpin
+- Persisted across sessions
+
+**Auto-Save Sessions**
+- Auto-saves every 60 seconds, on window blur, on visibility change, and before quit
+- Rolling backups (autosave, autosave-1, autosave-2)
+- Timestamp-based crash recovery — recovery banner on startup if auto-save is newer than last manual save
 
 **Per-Card Font Scaling**
 - A−/A+ zoom controls on every card header
@@ -112,6 +159,7 @@ A desktop application for visual orchestration of Claude Code CLI instances. Spa
 **Session Persistence**
 - Full workspace state saved automatically (cards, positions, connections, conversations)
 - Named sessions with save/load/delete
+- Auto-save with rolling backups and crash recovery
 - Settings persisted separately from session data
 
 **Keyboard Shortcuts**
@@ -172,7 +220,9 @@ Claude Orbiter
 │   ├── stream-parser.ts         — Parses newline-delimited JSON from CLI
 │   ├── terminal-manager.ts      — PTY management via node-pty
 │   ├── file-server.ts           — HTTP static file server for browser preview
-│   ├── settings-manager.ts      — Read/write settings.json with defaults
+│   ├── settings-manager.ts      — Read/write Orbiter settings.json with defaults
+│   ├── claude-settings-manager.ts — Read/write Claude Code's settings files (3 scopes)
+│   ├── auto-save-manager.ts     — Timer, rolling backups, crash recovery
 │   ├── session-manager.ts       — Workspace save/load
 │   └── ipc-handlers.ts          — IPC channel registration
 │
@@ -181,19 +231,25 @@ Claude Orbiter
 │
 └── Renderer (React + Zustand)
     ├── stores/
-    │   ├── orbiter-store.ts     — Workspace state (cards, projects, dock, focus, themes)
-    │   └── settings-store.ts    — Persistent user preferences (AppSettings)
+    │   ├── orbiter-store.ts     — Workspace state (cards, projects, dock, focus, themes, filters)
+    │   ├── settings-store.ts    — Persistent user preferences (AppSettings)
+    │   └── claude-settings-store.ts — Claude Code settings (tools, hooks, MCP, permissions)
     ├── lib/
     │   ├── theme-engine.ts      — 5 themes, 70+ CSS tokens, Monaco/xterm builders
     │   ├── constants.ts         — Model list, permission modes
     │   ├── project-templates.ts — Project scaffolding templates
-    │   └── monaco-setup.ts      — Dynamic Monaco theme integration
+    │   ├── monaco-setup.ts      — Dynamic Monaco theme integration
+    │   └── conversation-export.ts — Markdown/JSON export with configurable options
     ├── components/
-    │   ├── Card/                — ClaudeCard, ProjectCard, TerminalCard, EditorCard, BrowserCard, FontScaleControl
-    │   ├── Layout/              — Canvas, Sidebar, FocusMode, StatusBar
+    │   ├── Card/                — ClaudeCard, ProjectCard, TerminalCard, EditorCard, BrowserCard, PinnedFiles, FontScaleControl
+    │   ├── Layout/              — Canvas (with MiniMap + filter bar), Sidebar, FocusMode, StatusBar
     │   ├── FileTree/            — File browser with context menu
-    │   ├── CommandPalette/      — VS Code-style command palette with fuzzy search
-    │   ├── Settings/            — Settings panel with 6 sections and shared controls
+    │   ├── CommandPalette/      — VS Code-style command palette with fuzzy search (70+ commands)
+    │   ├── Settings/            — Settings panel with 9 sections and shared controls
+    │   ├── ToolBrowser/         — Tool browser, permission rule editor
+    │   ├── Hooks/               — Hook manager, editor, templates
+    │   ├── McpManager/          — MCP server manager, editor, catalog
+    │   ├── CostDashboard.tsx    — Aggregate cost/token dashboard
     │   ├── StatusIndicator.tsx  — Accessible status dots (color/icon/label modes)
     │   ├── CreateProjectDialog.tsx — Full project creation wizard
     │   └── Tutorial/            — WelcomeModal, TutorialOverlay, step definitions
@@ -218,6 +274,13 @@ Each message spawns a fresh CLI process with `--resume` to continue the session.
 | Build | electron-vite 3, Vite 6 |
 | File Watch | chokidar 5 |
 
+## Performance
+
+- **Streaming throttle** — Claude response deltas are buffered and flushed at ~10fps (100ms intervals) instead of per-chunk, reducing React re-renders by 50-70% during active streaming. Multiple concurrent cards benefit from a single batched state update.
+- **Dock system** — docked project children use ReactFlow's `hidden` property, completely removed from the render tree.
+- **Collapsed cards** — minimal DOM footprint (header only), no terminal/editor/conversation rendering.
+- Comfortable with **15-25 mixed cards** on canvas; **50+** with heavy use of dock/collapse.
+
 ## License
 
-MIT
+PolyForm Noncommercial 1.0.0 — see [LICENSE](LICENSE)

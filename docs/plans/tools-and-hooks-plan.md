@@ -19,7 +19,7 @@ Give Orbiter users visual management of Claude Code's tools, hooks, MCP servers,
 - No UI to browse/discover available tools
 - No MCP server configuration from within Orbiter
 - No hook management (view, create, edit, delete)
-- No hook execution visibility (did it run? what was the output?)
+- No hook execution visibility (did it run? what was the output?) — **deferred to future phase**
 - No per-project tool/permission presets
 - No visual permission rule editor
 
@@ -38,6 +38,16 @@ Claude Code uses a hierarchy of JSON settings files:
 **Precedence:** CLI args > Local > Project > User (most specific wins, deny always overrides allow)
 
 Orbiter reads and writes these files via IPC handlers. The UI presents a merged view with scope indicators showing where each setting originates.
+
+### External Change Detection
+
+Orbiter watches all three settings files per project using chokidar (already a dependency for file tree). When a settings file is modified externally (e.g., via `claude config`, manual editing, or another tool):
+1. Debounce 300ms to avoid rapid-fire reloads
+2. Re-read and parse the file
+3. Push updated state into the `claude-settings-store` Zustand store
+4. UI reactively updates — no manual refresh needed
+
+All writes use a **read-modify-write** pattern: re-read the file immediately before writing to avoid overwriting concurrent external changes.
 
 ---
 
@@ -89,6 +99,7 @@ Users must know tool names by heart to add them to `allowedTools`. No way to dis
 - Checking a tool adds it to `allowedTools` on the card (pre-approves it)
 - This is per-card state, not persisted to settings files
 - For persistent rules, use the "Add Permission Rule" button which writes to settings
+- **When `permissionMode` is `bypassPermissions`:** all tool checkboxes are shown as checked and disabled (greyed out), indicating everything is pre-approved and cannot be individually toggled. A note above the list reads: "All tools are allowed — card is in Bypass mode."
 
 ### Built-in Tool Reference
 
@@ -216,6 +227,14 @@ Group the 20+ hook events into understandable categories:
 | **MCP** | `Elicitation`, `ElicitationResult` | MCP server interactions |
 | **Notifications** | `Notification` | System notifications |
 
+### Panel Location
+
+Hooks live in two places depending on scope:
+- **User-scoped hooks** — managed in the full-screen Settings overlay (Settings > Hooks section), since they apply globally across all projects
+- **Project-scoped hooks** — managed from the Claude card header (like the existing tool browser), since they are contextual to the active project
+
+The hook editor dialog is shared — the scope selector determines where the hook is saved and which panel it appears in.
+
 ### Design
 
 **Hook manager panel** — accessible from Settings > Hooks or command palette:
@@ -269,12 +288,14 @@ Group the 20+ hook events into understandable categories:
 │                                                    │
 │ Matcher:  [Edit, Write              ]  (optional)  │
 │           Tool names to match, comma-separated     │
+│           (hidden for non-tool events like Stop)   │
 │                                                    │
-│ Hook Type: [● Command  ○ HTTP  ○ Prompt]           │
+│ Hook Type: [● Command  ○ HTTP]                     │
 │                                                    │
-│ Command:  [eslint --fix $FILE_PATH_____]           │
+│ Command:  [eslint --fix "$CLAUDE_FILE_PATH"]       │
 │           Available variables:                     │
-│           $TOOL_NAME, $TOOL_INPUT, $FILE_PATH      │
+│           $CLAUDE_TOOL_NAME, $CLAUDE_TOOL_INPUT,   │
+│           $CLAUDE_FILE_PATH                        │
 │                                                    │
 │ Action on match:                                   │
 │  [● Continue  ○ Block  ○ Ask]                      │
@@ -298,45 +319,26 @@ Ship pre-built hooks for common patterns:
 
 | Template | Event | Matcher | Command | Action |
 |----------|-------|---------|---------|--------|
-| Lint on save | `PostToolUse` | `Edit, Write` | `eslint --fix $FILE` | Continue |
-| Format on write | `PostToolUse` | `Write` | `prettier --write $FILE` | Continue |
+| Lint on save | `PostToolUse` | `Edit, Write` | `eslint --fix "$CLAUDE_FILE_PATH"` | Continue |
+| Format on write | `PostToolUse` | `Write` | `prettier --write "$CLAUDE_FILE_PATH"` | Continue |
 | Run tests after edit | `PostToolUse` | `Edit, Write` | `npm test -- --related` | Continue |
 | Block force push | `PreToolUse` | `Bash` | (pattern: `git push --force*`) | Deny |
 | Block rm -rf | `PreToolUse` | `Bash` | (pattern: `rm -rf *`) | Deny |
 | Auto-commit on stop | `Stop` | — | `git add -A && git commit -m "auto"` | Continue |
 | Notify on completion | `Stop` | — | `notify-send "Claude finished"` | Continue |
-| Validate JSON edits | `PostToolUse` | `Edit, Write` | `jq . $FILE > /dev/null` | Continue |
+| Validate JSON edits | `PostToolUse` | `Edit, Write` | `jq . "$CLAUDE_FILE_PATH" > /dev/null` | Continue |
+
+**Note:** Hook commands receive context via Claude CLI's environment variables: `$CLAUDE_TOOL_NAME`, `$CLAUDE_TOOL_INPUT` (raw JSON), `$CLAUDE_FILE_PATH` (full path, when applicable). The hook editor shows these as auto-complete suggestions.
 
 Templates are stored as JSON in `resources/hook-templates.json` and installed to the user's chosen scope.
 
-### Hook Execution Log
+### Hook Execution Log — DEFERRED
 
-When hooks fire, show their execution in the Claude card's activity feed:
-
-```
-┌─────────────────────────────────────────┐
-│  ...conversation messages...            │
-│                                         │
-│  🔧 Tool: Edit src/index.ts            │
-│  ✅ Result: File edited successfully    │
-│                                         │
-│  ⚡ Hook: "Lint on Edit" ran (0.3s)    │  ← NEW
-│     eslint --fix src/index.ts           │
-│     ✅ Passed                           │
-│                                         │
-│  🔧 Tool: Bash npm test                │
-│  ⚡ Hook: "Block Force Push" checked   │  ← NEW
-│     ✅ Allowed (no match)               │
-│                                         │
-└─────────────────────────────────────────┘
-```
-
-**Implementation:** The Claude CLI doesn't natively report hook execution through the streaming JSON. Two options:
-1. **File watcher approach** — hooks can write to a known log file, Orbiter watches it
-2. **Wrapper approach** — Orbiter wraps hook commands to capture output and timing
-3. **CLI enhancement** — if Claude CLI adds hook execution events to the stream in the future
-
-For v1, use option 1: hooks write to `{project}/.orbiter/hook-log.jsonl`, Orbiter tails it.
+> **Status:** Deferred to a future phase. The Claude CLI does not currently report hook execution through the streaming JSON output. Revisit when:
+> - Claude CLI adds hook execution events to the stream (ideal — cleanest solution), or
+> - There's a clear need that justifies the wrapper approach (Orbiter rewrites hook commands to capture output/timing)
+>
+> The file watcher approach (hooks write to a known log file) was considered but rejected — it couples hook commands to Orbiter's log schema and breaks hooks configured outside Orbiter.
 
 ### Files to Create
 | File | Purpose |
@@ -350,7 +352,7 @@ For v1, use option 1: hooks write to `{project}/.orbiter/hook-log.jsonl`, Orbite
 | File | Change |
 |------|--------|
 | `src/main/claude-settings-manager.ts` | Hook CRUD operations on settings files |
-| `src/renderer/components/Card/CardBody.tsx` | Render hook execution entries in conversation |
+| `src/renderer/stores/claude-settings-store.ts` | Zustand store for Claude Code settings (see Section 5) |
 | Settings panel | "Hooks" category in settings sidebar |
 | Command palette | `Hooks: New Hook`, `Hooks: Open Manager`, `Hooks: Disable All` |
 
@@ -412,8 +414,8 @@ MCP servers extend Claude with additional tools (GitHub, databases, APIs, etc.) 
 │                                                    │
 │ ── Stdio Configuration ──                          │
 │ Command:    [npx______________________]            │
-│ Args:       [-y, @modelcontextprotocol/server-github]│
-│             [+ Add Arg]                            │
+│ Args:       [-y] [server-github] [+ Add]            │
+│             Comma-separated or chip-style input     │
 │                                                    │
 │ ── Environment Variables ──                        │
 │ GITHUB_TOKEN  [ghp_xxxx...________]  [👁] [✕]     │
@@ -441,6 +443,7 @@ interface McpServerTemplate {
   description: string
   command: string
   args: string[]
+  version: string                // pinned version, e.g. "1.2.3"
   requiredEnvVars: { name: string; description: string; placeholder: string }[]
   optionalEnvVars?: { name: string; description: string; default: string }[]
   docsUrl: string
@@ -462,12 +465,28 @@ interface McpServerTemplate {
 
 Catalog stored in `resources/mcp-catalog.json`, updatable without app releases.
 
+### MCP Server Status
+
+Server status is only available when at least one Claude process has started (the `system.init` event reports which servers loaded and their tool counts). When no Claude card is active, servers show as "unknown" (gray dot). Status states:
+- **Running** (green) — server reported tools in the most recent `system.init`
+- **Error** (red) — server was configured but failed to load (init event reports error)
+- **Unknown** (gray) — no active Claude session to check against
+
+A "Launch probe" button can be added per-server to test connectivity without starting a full Claude session (future enhancement).
+
 ### Environment Variable Security
 
 MCP servers often require API keys. Orbiter should:
 - **Never display tokens in plain text** — show masked (`ghp_xxxx...xxxx`) with a reveal toggle
-- **Store secrets securely** — use Electron's `safeStorage` API to encrypt env var values, or write them to `.claude/settings.local.json` (gitignored) rather than `.claude/settings.json` (committed)
-- **Warn about scope** — if a user adds an env var to project scope, warn that it will be committed to git
+- **Store secrets in local scope** — write env vars to `.claude/settings.local.json` (gitignored) rather than `.claude/settings.json` (committed). No encryption layer needed — the gitignore boundary is the protection.
+- **Warn about scope** — if a user adds an env var to project scope, show a warning: "This file may be committed to git. Consider using Local scope for secrets."
+
+### Version Pinning
+
+The MCP catalog pins specific versions for stability (e.g., `@modelcontextprotocol/server-github@1.2.3`). When a newer version is available:
+- Show an "Update available" badge next to the server in the MCP panel
+- Clicking the badge shows the current vs. latest version and a one-click update button
+- Version checking can use `npm view <package> version` via IPC, debounced (once per app launch or manual refresh)
 
 ### MCP Tool Discovery
 
@@ -489,13 +508,62 @@ After an MCP server is configured and Claude starts, the `system.init` event inc
 | File | Change |
 |------|--------|
 | `src/main/claude-settings-manager.ts` | MCP server CRUD in settings files |
-| `src/main/ipc-handlers.ts` | Env var encryption via `safeStorage` |
+| `src/main/ipc-handlers.ts` | MCP server CRUD handlers, version check via `npm view` |
 | Settings panel | "MCP Servers" category |
 | Command palette | `MCP: Add Server`, `MCP: Open Manager`, `MCP: Restart Server` |
 
 ---
 
-## 5. Settings Integration
+## 5. Claude Settings Store (Renderer)
+
+A dedicated Zustand store for Claude Code's settings (separate from Orbiter's `settings-store.ts`):
+
+```typescript
+// src/renderer/stores/claude-settings-store.ts
+
+interface ClaudeSettingsStore {
+  // Merged view (all scopes combined)
+  merged: ClaudeSettings
+
+  // Per-scope views (for showing scope badges)
+  user: ClaudeSettings
+  project: ClaudeSettings
+  local: ClaudeSettings
+
+  // Active project path (determines which project/local files to read)
+  projectPath: string | null
+
+  // Loading state
+  loading: boolean
+
+  // Actions — all writes go through IPC to main process (single source of truth on disk)
+  load: (projectPath: string) => Promise<void>
+  addPermissionRule: (scope: Scope, type: RuleType, rule: string) => Promise<void>
+  removePermissionRule: (scope: Scope, type: RuleType, rule: string) => Promise<void>
+  addHook: (scope: Scope, event: string, hook: HookConfig) => Promise<void>
+  removeHook: (scope: Scope, event: string, index: number) => Promise<void>
+  updateHook: (scope: Scope, event: string, index: number, hook: HookConfig) => Promise<void>
+  addMcpServer: (scope: Scope, name: string, config: McpServerConfig) => Promise<void>
+  removeMcpServer: (scope: Scope, name: string) => Promise<void>
+  updateMcpServer: (scope: Scope, name: string, config: McpServerConfig) => Promise<void>
+}
+```
+
+**Write flow:** renderer calls store action → IPC to main process `claude-settings-manager` → writes file on disk → chokidar detects change → IPC event back to renderer → store updates. This ensures the store always reflects what's on disk (no optimistic updates, single source of truth).
+
+**Why not optimistic updates:** Claude's settings files may be modified by other tools concurrently. The file watcher ensures consistency regardless of who wrote the change.
+
+### Show Raw JSON
+
+Every settings panel section (Tools, Hooks, MCP) includes a "Show Raw" toggle at the bottom. When enabled:
+- Displays the raw JSON for that section from the active scope's settings file
+- Read-only by default, with an "Edit" button to enable manual JSON editing
+- Validates JSON on save, shows parse errors inline
+- Useful when Claude CLI adds new fields that Orbiter's UI doesn't yet cover
+
+---
+
+## 6. Settings Panel Integration
 
 ### New Settings Categories
 
@@ -534,7 +602,7 @@ Color-coded badges: user = blue, project = green, local = amber, card = gray.
 
 ---
 
-## 6. Command Palette Integration
+## 7. Command Palette Integration
 
 Add to `getCommands()` in `commands.ts`:
 
@@ -631,8 +699,9 @@ commands.push({
 })
 
 // Dynamic: one command per configured MCP server
-const claudeSettings = claudeSettingsStore.getState()
-const servers = claudeSettings.mcpServers || {}
+// Uses claude-settings-store (Zustand) — see Section 5
+const claudeSettings = useClaudeSettingsStore.getState()
+const servers = claudeSettings.merged.mcpServers || {}
 for (const [name, config] of Object.entries(servers)) {
   commands.push({
     id: `mcp:configure:${name}`,
@@ -646,7 +715,7 @@ for (const [name, config] of Object.entries(servers)) {
 
 ---
 
-## 7. Claude Settings Manager (Main Process)
+## 8. Claude Settings Manager (Main Process)
 
 Central module for reading/writing Claude Code's settings files:
 
@@ -713,12 +782,29 @@ class ClaudeSettingsManager {
 }
 ```
 
-**Critical implementation detail:** When writing to settings files, the manager MUST:
+**Critical implementation details:**
+
+When writing to settings files, the manager MUST:
 1. Read the existing file first
 2. Deep-merge only the fields being changed
 3. Preserve all unknown/unrelated fields
 4. Write back with proper JSON formatting
 5. Never overwrite the entire file
+
+**Directory creation:** If `{project}/.claude/` does not exist, create it on first write. If writing to local scope, also ensure `.claude/settings.local.json` is listed in the project's `.gitignore` (append if not present).
+
+### MCP Restart Banner
+
+After adding, modifying, or removing an MCP server config, active Claude cards that belong to the affected project show a banner:
+
+```
+┌──────────────────────────────────────────────────┐
+│ ⚠ MCP server config changed. Restart to apply.  │
+│                                    [Restart Now] │
+└──────────────────────────────────────────────────┘
+```
+
+The banner persists until the card's Claude process is restarted. "Restart Now" kills the current process and spawns a new one with `--resume` to continue the session. This avoids silently killing an in-progress conversation.
 
 ---
 
@@ -727,63 +813,80 @@ class ClaudeSettingsManager {
 | # | Feature | Effort | Impact | Priority |
 |---|---------|--------|--------|----------|
 | 1 | Claude Settings Manager (main process) | Medium | Foundation | **P0** |
-| 2 | Tool Browser & toggles | Medium | High | **P1** |
-| 3 | Permission Rule Editor | Medium | High | **P1** |
-| 4 | MCP Server Manager | Medium-High | High | **P1** |
-| 5 | MCP Server Catalog | Low | Medium | **P2** |
-| 6 | Hook Manager | Medium | Medium | **P2** |
-| 7 | Hook Editor | Medium | Medium | **P2** |
-| 8 | Hook Templates | Low | Medium | **P2** |
-| 9 | Hook Execution Log | High | Low-Med | **P3** |
+| 2 | Claude Settings Store (renderer Zustand) | Medium | Foundation | **P0** |
+| 3 | Tool Browser & toggles | Medium | High | **P1** |
+| 4 | Permission Rule Editor | Medium | High | **P1** |
+| 5 | MCP Server Manager | Medium-High | High | **P1** |
+| 6 | MCP Server Catalog + version pinning | Low | Medium | **P2** |
+| 7 | Hook Manager | Medium | Medium | **P2** |
+| 8 | Hook Editor | Medium | Medium | **P2** |
+| 9 | Hook Templates | Low | Medium | **P2** |
+| 10 | Hook Execution Log | — | — | **DEFERRED** |
 
 ### Suggested Build Order
-1. **Claude Settings Manager** — foundation for everything else; read/write/merge Claude's settings files
-2. **Tool Browser** — leverages existing `allowedTools` + init event tools list
-3. **Permission Rule Editor** — pairs with tool browser, writes to settings files
-4. **MCP Server Manager** — CRUD for MCP configs, uses settings manager
-5. **MCP Catalog** — pre-filled templates, low effort once manager exists
-6. **Hook Manager** — list/enable/disable hooks from settings files
-7. **Hook Editor** — visual builder for new hooks
-8. **Hook Templates** — pre-built hooks, low effort once editor exists
-9. **Hook Execution Log** — requires either file watcher or CLI enhancement, defer
+1. **Claude Settings Manager** — foundation for everything else; read/write/merge Claude's settings files, chokidar watchers for external changes
+2. **Claude Settings Store** — Zustand store in renderer, IPC bridge, file-change listener
+3. **Tool Browser** — leverages existing `allowedTools` + init event tools list; bypass mode shows checked+disabled
+4. **Permission Rule Editor** — pairs with tool browser, writes to settings files via store
+5. **MCP Server Manager** — CRUD for MCP configs, status from init events (gray/green/red)
+6. **MCP Catalog** — pre-filled templates with pinned versions, "update available" badge
+7. **Hook Manager** — list/enable/disable hooks from settings files
+8. **Hook Editor** — visual builder for new hooks (command + HTTP types only; prompt type tabled for later)
+9. **Hook Templates** — pre-built hooks, low effort once editor exists
+10. **Hook Execution Log** — deferred until Claude CLI adds hook events to stream output
 
 ---
 
 ## Testing Checklist
+
+### Claude Settings Manager & Store
+- [ ] Read merged settings from all three scopes correctly
+- [ ] Write to user scope — only `~/.claude/settings.json` modified
+- [ ] Write to project scope — only `{project}/.claude/settings.json` modified
+- [ ] Write to local scope — only `{project}/.claude/settings.local.json` modified
+- [ ] External edit (e.g., `vim ~/.claude/settings.json`) detected by file watcher and store updates
+- [ ] Read-modify-write preserves unknown fields in all scopes
+- [ ] Invalid JSON in existing settings file handled gracefully (backup + warn)
+- [ ] "Show Raw" toggle displays raw JSON for each section
+- [ ] Raw JSON edit validates on save, shows parse errors inline
 
 ### Tool Browser
 - [ ] Built-in tools listed with correct descriptions
 - [ ] MCP tools appear after Claude process starts (init event)
 - [ ] Toggling a tool adds/removes from card's allowedTools
 - [ ] Tool pre-approval works on next message send
+- [ ] Bypass permission mode: all checkboxes checked and disabled with explanatory note
 
 ### Permission Rules
 - [ ] Add allow rule to project scope — appears in `.claude/settings.json`
 - [ ] Add deny rule to user scope — appears in `~/.claude/settings.json`
 - [ ] Remove rule — correctly removed from the right file
-- [ ] Rules display with correct scope badges
+- [ ] Rules display with correct scope badges (user=blue, project=green, local=amber, card=gray)
 - [ ] Pattern syntax examples shown for each tool type
 
 ### MCP Servers
 - [ ] Add stdio server — config written to settings file
 - [ ] Add HTTP server — config written correctly
 - [ ] Environment variables stored in local scope (not committed)
+- [ ] Scope warning shown when adding env vars to project scope
 - [ ] Server appears in Claude's tool list after restart
 - [ ] Remove server — config removed, tools disappear
-- [ ] Catalog install pre-fills config correctly
+- [ ] Catalog install pre-fills config with pinned version
+- [ ] "Update available" badge shows when newer version exists
 - [ ] Env var masking works (show/hide toggle)
+- [ ] Status dots: green when init reports tools, red on error, gray when no active session
 
 ### Hooks
 - [ ] Create a PostToolUse hook — written to settings file
 - [ ] Hook fires when matching tool is used
 - [ ] Disable all hooks toggle works
 - [ ] Remove hook — removed from settings file
-- [ ] Hook templates install correctly
+- [ ] Hook templates install correctly with Claude env var names ($CLAUDE_TOOL_NAME, etc.)
 - [ ] Scope badges display correctly
-- [ ] Settings file not corrupted (unknown fields preserved)
+- [ ] Hook editor only shows Command and HTTP types (Prompt type deferred)
 
 ### Settings File Safety
 - [ ] Writing to one scope doesn't affect other scopes
 - [ ] Unknown fields in settings files are preserved after writes
-- [ ] Concurrent writes don't corrupt the file (use file locking or atomic writes)
-- [ ] Invalid JSON in existing settings file is handled gracefully (backup + warn)
+- [ ] Concurrent writes don't corrupt the file (read-modify-write pattern)
+- [ ] File watcher debounces rapid external changes (300ms)
