@@ -99,6 +99,8 @@ interface OrbiterStore {
   settingsModeActive: boolean
   settingsCategory: string
   _pendingResume: PendingResume | null
+  // Canvas filter
+  canvasFilter: { status?: string; projectId?: string; model?: string } | null
   // Tutorial
   tutorialActive: boolean
   tutorialStep: number
@@ -149,6 +151,9 @@ interface OrbiterStore {
   setCardAllowedTools: (cardId: string, tools: string[]) => void
   addContextFile: (cardId: string, filePath: string) => void
   removeContextFile: (cardId: string, filePath: string) => void
+  pinFile: (cardId: string, filePath: string) => void
+  unpinFile: (cardId: string, filePath: string) => void
+  unpinAllFiles: (cardId: string) => void
   addUserMessage: (cardId: string, text: string) => void
   sendCardMessage: (cardId: string, message: string) => void
   updateNodePosition: (nodeId: string, position: { x: number; y: number }) => void
@@ -162,6 +167,7 @@ interface OrbiterStore {
   exitSettings: () => void
   saveSession: () => Promise<void>
   restoreSession: (name?: string) => Promise<boolean>
+  setCanvasFilter: (filter: { status?: string; projectId?: string; model?: string } | null) => void
   // Tutorial
   startTutorial: () => void
   nextTutorialStep: () => void
@@ -260,6 +266,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
   settingsModeActive: false,
   settingsCategory: 'appearance',
   _pendingResume: null,
+  canvasFilter: null,
   tutorialActive: false,
   tutorialStep: 0,
 
@@ -916,6 +923,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       completedAt: null,
       childCardIds: [],
       contextFiles: [],
+      pinnedFiles: [],
       planMode: false,
       permissionMode: config.permissionMode || 'default',
       allowedTools: config.allowedTools || [],
@@ -1054,6 +1062,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       completedAt: null,
       childCardIds: [],
       contextFiles: [],
+      pinnedFiles: [],
       planMode: false,
       permissionMode: parentCard.permissionMode,
       allowedTools: parentCard.allowedTools,
@@ -1412,6 +1421,47 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
     })
   },
 
+  pinFile: (cardId, filePath) => {
+    set((state) => {
+      const card = state.cards[cardId]
+      if (!card) return state
+      if (card.pinnedFiles.includes(filePath)) return state
+      if (card.pinnedFiles.length >= 10) return state // max 10 pinned files
+      return {
+        cards: {
+          ...state.cards,
+          [cardId]: { ...card, pinnedFiles: [...card.pinnedFiles, filePath] }
+        }
+      }
+    })
+  },
+
+  unpinFile: (cardId, filePath) => {
+    set((state) => {
+      const card = state.cards[cardId]
+      if (!card) return state
+      return {
+        cards: {
+          ...state.cards,
+          [cardId]: { ...card, pinnedFiles: card.pinnedFiles.filter((f) => f !== filePath) }
+        }
+      }
+    })
+  },
+
+  unpinAllFiles: (cardId) => {
+    set((state) => {
+      const card = state.cards[cardId]
+      if (!card) return state
+      return {
+        cards: {
+          ...state.cards,
+          [cardId]: { ...card, pinnedFiles: [] }
+        }
+      }
+    })
+  },
+
   addUserMessage: (cardId, text) => {
     set((state) => {
       const card = state.cards[cardId]
@@ -1431,10 +1481,28 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
     })
   },
 
-  sendCardMessage: (cardId, message) => {
+  sendCardMessage: async (cardId, message) => {
     const state = get()
     const card = state.cards[cardId]
     if (!card) return
+
+    // Prepend pinned file contents to every message
+    let fullMessage = message
+    if (card.pinnedFiles.length > 0) {
+      const pinnedParts: string[] = []
+      for (const filePath of card.pinnedFiles) {
+        try {
+          const result = await window.api.readFile(filePath)
+          if (result.success && result.content) {
+            const name = filePath.split('/').pop() || filePath
+            pinnedParts.push(`[Pinned context — ${name}]\n${result.content}\n[End pinned context]`)
+          }
+        } catch { /* skip unreadable files */ }
+      }
+      if (pinnedParts.length > 0) {
+        fullMessage = pinnedParts.join('\n\n') + '\n\n' + message
+      }
+    }
 
     if (card.processId) {
       // Active process — send directly
@@ -1447,7 +1515,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
           extraArgs.push('--allowedTools', tool)
         }
       }
-      window.api.sendMessage(card.processId, message, extraArgs.length > 0 ? extraArgs : undefined)
+      window.api.sendMessage(card.processId, fullMessage, extraArgs.length > 0 ? extraArgs : undefined)
     } else {
       // Restored card with no process — re-spawn with session resume
       // Find the project connection to get permissionMode context
@@ -1457,7 +1525,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       const config: SpawnConfig = {
         cwd: card.cwd,
         model: card.model !== 'default' ? card.model : undefined,
-        prompt: message,
+        prompt: fullMessage,
         permissionMode: card.permissionMode,
         allowedTools: card.allowedTools.length > 0 ? card.allowedTools : undefined,
         parentCardId: project?.id,
@@ -1585,6 +1653,8 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
   exitSettings: () => {
     set({ settingsModeActive: false })
   },
+
+  setCanvasFilter: (filter) => set({ canvasFilter: filter }),
 
   saveSession: async () => {
     const state = get()
@@ -1746,6 +1816,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
         planMode: sc.planMode ?? false,
         permissionMode: sc.permissionMode ?? 'default',
         allowedTools: sc.allowedTools ?? [],
+        pinnedFiles: sc.pinnedFiles ?? [],
         status: restoredStatus,
       }
     }

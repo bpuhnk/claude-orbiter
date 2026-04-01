@@ -1,0 +1,88 @@
+[
+  {
+    "name": "Lint on save",
+    "description": "Run ESLint after file edits",
+    "event": "PostToolUse",
+    "matcher": "Edit, Write",
+    "hook": {
+      "type": "command",
+      "command": "eslint --fix \"$CLAUDE_FILE_PATH\"",
+      "timeout": 30
+    }
+  },
+  {
+    "name": "Format on write",
+    "description": "Run Prettier after file writes",
+    "event": "PostToolUse",
+    "matcher": "Write",
+    "hook": {
+      "type": "command",
+      "command": "prettier --write \"$CLAUDE_FILE_PATH\"",
+      "timeout": 30
+    }
+  },
+  {
+    "name": "Run tests after edit",
+    "description": "Run related tests after code changes",
+    "event": "PostToolUse",
+    "matcher": "Edit, Write",
+    "hook": {
+      "type": "command",
+      "command": "npm test -- --related",
+      "timeout": 120
+    }
+  },
+  {
+    "name": "Block force push",
+    "description": "Prevent git push --force",
+    "event": "PreToolUse",
+    "matcher": "Bash",
+    "hook": {
+      "type": "command",
+      "command": "echo 'Force push is not allowed'"
+    },
+    "action": "deny"
+  },
+  {
+    "name": "Block rm -rf",
+    "description": "Prevent recursive force delete",
+    "event": "PreToolUse",
+    "matcher": "Bash",
+    "hook": {
+      "type": "command",
+      "command": "echo 'rm -rf is not allowed'"
+    },
+    "action": "deny"
+  },
+  {
+    "name": "Auto-commit on stop",
+    "description": "Commit all changes when Claude stops",
+    "event": "Stop",
+    "hook": {
+      "type": "command",
+      "command": "git add -A && git commit -m \"auto-commit from Claude\"",
+      "timeout": 30
+    }
+  },
+  {
+    "name": "Notify on completion",
+    "description": "Desktop notification when Claude finishes",
+    "event": "Stop",
+    "hook": {
+      "type": "command",
+      "command": "notify-send 'Claude Orbiter' 'Claude has finished'",
+      "timeout": 10
+    }
+  },
+  {
+    "name": "Validate JSON edits",
+    "description": "Validate JSON syntax after edits",
+    "event": "PostToolUse",
+    "matcher": "Edit, Write",
+    "hook": {
+      "type": "command",
+      "command": "jq . \"$CLAUDE_FILE_PATH\" > /dev/null",
+      "timeout": 10
+    }
+  }
+]

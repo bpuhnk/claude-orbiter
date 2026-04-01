@@ -5,6 +5,7 @@ import {
   useReactFlow,
   Background,
   Controls,
+  MiniMap,
   BackgroundVariant,
   type Node,
   type Edge,
@@ -150,6 +151,8 @@ function CanvasInner() {
   const connections = useOrbiterStore((s) => s.connections)
   const focusNodeId = useOrbiterStore((s) => s.focusNodeId)
   const zoomToNodeId = useOrbiterStore((s) => s.zoomToNodeId)
+  const canvasFilter = useOrbiterStore((s) => s.canvasFilter)
+  const setCanvasFilter = useOrbiterStore((s) => s.setCanvasFilter)
   const reactFlow = useReactFlow()
 
   // Compute which nodes belong to docked projects
@@ -172,6 +175,31 @@ function CanvasInner() {
     return { dockedChildIds: childIds, dockedChildToProject: childToProject }
   }, [projects, connections])
 
+  // Build a set of node IDs that match the canvas filter
+  const filterMatchIds = useMemo(() => {
+    if (!canvasFilter) return null
+    const ids = new Set<string>()
+    if (canvasFilter.status) {
+      for (const card of Object.values(cards)) {
+        if (card.status === canvasFilter.status) ids.add(card.id)
+      }
+    }
+    if (canvasFilter.projectId) {
+      ids.add(canvasFilter.projectId)
+      for (const conn of connections) {
+        if (conn.source === canvasFilter.projectId) ids.add(conn.target)
+      }
+    }
+    if (canvasFilter.model) {
+      for (const card of Object.values(cards)) {
+        if (card.model === canvasFilter.model) ids.add(card.id)
+      }
+    }
+    // Always show projects
+    for (const p of Object.values(projects)) ids.add(p.id)
+    return ids
+  }, [canvasFilter, cards, connections, projects])
+
   const [nodes, setNodes] = useState<Node[]>(() => buildNodes(cards, projects, terminals, quickCommands, editors, browsers, dockedChildIds))
   const knownIds = useRef<Set<string>>(new Set())
 
@@ -184,15 +212,19 @@ function CanvasInner() {
       const prevMap = new Map(prev.map((n) => [n.id, n]))
       const merged = storeNodes.map((sn) => {
         const existing = prevMap.get(sn.id)
-        if (existing && knownIds.current.has(sn.id)) {
-          return { ...sn, position: existing.position }
+        const node = existing && knownIds.current.has(sn.id)
+          ? { ...sn, position: existing.position }
+          : sn
+        // Apply filter opacity
+        if (filterMatchIds && !filterMatchIds.has(node.id)) {
+          node.style = { ...node.style, opacity: 0.2, pointerEvents: 'none' as const }
         }
-        return sn
+        return node
       })
       knownIds.current = newIds
       return merged
     })
-  }, [cards, projects, terminals, quickCommands, editors, browsers, dockedChildIds])
+  }, [cards, projects, terminals, quickCommands, editors, browsers, dockedChildIds, filterMatchIds])
 
   // Focus on a node when focusNodeId changes
   useEffect(() => {
@@ -300,7 +332,30 @@ function CanvasInner() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [reactFlow])
 
+  const filterLabel = canvasFilter
+    ? canvasFilter.status ? `Status: ${canvasFilter.status}`
+      : canvasFilter.projectId ? `Project: ${Object.values(projects).find((p) => p.id === canvasFilter.projectId)?.name || '?'}`
+      : canvasFilter.model ? `Model: ${canvasFilter.model}`
+      : null
+    : null
+
   return (
+    <>
+      {filterLabel && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 rounded-full border border-border bg-surface-card/90 backdrop-blur px-4 py-1.5 shadow-lg">
+          <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3 text-accent" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d="M1 3h14M3 8h10M6 13h4" />
+          </svg>
+          <span className="text-xs text-theme-primary">{filterLabel}</span>
+          <button
+            onClick={() => setCanvasFilter(null)}
+            className="text-theme-muted hover:text-theme-tertiary transition text-xs ml-1"
+            title="Clear filter"
+          >
+            &#10005;
+          </button>
+        </div>
+      )}
     <ReactFlow
       nodes={nodes}
       edges={edges}
@@ -318,8 +373,26 @@ function CanvasInner() {
       <Controls
         className="!bg-surface-card !border-border !shadow-none [&>button]:!bg-surface-card [&>button]:!border-border [&>button]:!text-theme-tertiary"
       />
+      <MiniMap
+        nodeColor={(node) => {
+          const colors: Record<string, string> = {
+            projectCard: 'var(--status-warning)',
+            claudeCard: 'var(--accent-primary)',
+            terminalCard: 'var(--status-success)',
+            editorCard: 'var(--status-info)',
+            browserCard: 'var(--accent-secondary, var(--accent-primary))',
+            quickCommandsCard: 'var(--theme-muted)',
+          }
+          return colors[node.type || ''] || 'var(--theme-muted)'
+        }}
+        maskColor="rgba(0,0,0,0.3)"
+        className="!bg-surface-card !border-border !shadow-none !rounded-lg"
+        pannable
+        zoomable
+      />
       <TutorialCanvasController />
     </ReactFlow>
+    </>
   )
 }
 

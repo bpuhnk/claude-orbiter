@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import type { OrbiterAPI, SpawnConfig, CLIEvent, SubAgentInfo, SubAgentCompletedInfo, FileTreeEntry, FsChangeEvent, SessionData, TerminalSpawnConfig } from '../shared/types'
+import type { SettingsScope, RuleType, HookEntry, McpServerConfig, ScopedClaudeSettings } from '../shared/claude-settings-types'
 
 const api: OrbiterAPI = {
   spawnClaude: (config: SpawnConfig) => {
@@ -205,6 +206,72 @@ const api: OrbiterAPI = {
   },
   resetSettings: () => {
     return ipcRenderer.invoke('settings:reset')
+  },
+
+  // Auto-Save
+  autoSave: {
+    checkRecovery: () => ipcRenderer.invoke('autosave:check-recovery'),
+    load: () => ipcRenderer.invoke('autosave:load'),
+    save: (data: SessionData) => ipcRenderer.send('autosave:save', data),
+    force: () => ipcRenderer.send('autosave:force'),
+    onRequest: (callback: () => void) => {
+      const handler = () => callback()
+      ipcRenderer.on('autosave:request', handler)
+      return () => ipcRenderer.removeListener('autosave:request', handler)
+    },
+  },
+
+  // Claude Settings (Claude Code's own settings files)
+  claudeSettings: {
+    readAll: (projectPath: string) => {
+      return ipcRenderer.invoke('claude-settings:read-all', projectPath)
+    },
+    readScope: (projectPath: string, scope: SettingsScope) => {
+      return ipcRenderer.invoke('claude-settings:read-scope', projectPath, scope)
+    },
+    writeScope: (projectPath: string, scope: SettingsScope, partial: Record<string, unknown>) => {
+      return ipcRenderer.invoke('claude-settings:write-scope', projectPath, scope, partial)
+    },
+    addPermission: (projectPath: string, scope: SettingsScope, type: RuleType, rule: string) => {
+      return ipcRenderer.invoke('claude-settings:add-permission', projectPath, scope, type, rule)
+    },
+    removePermission: (projectPath: string, scope: SettingsScope, type: RuleType, rule: string) => {
+      return ipcRenderer.invoke('claude-settings:remove-permission', projectPath, scope, type, rule)
+    },
+    addHook: (projectPath: string, scope: SettingsScope, event: string, hook: HookEntry) => {
+      return ipcRenderer.invoke('claude-settings:add-hook', projectPath, scope, event, hook)
+    },
+    removeHook: (projectPath: string, scope: SettingsScope, event: string, index: number) => {
+      return ipcRenderer.invoke('claude-settings:remove-hook', projectPath, scope, event, index)
+    },
+    updateHook: (projectPath: string, scope: SettingsScope, event: string, index: number, hook: HookEntry) => {
+      return ipcRenderer.invoke('claude-settings:update-hook', projectPath, scope, event, index, hook)
+    },
+    addMcp: (projectPath: string, scope: SettingsScope, name: string, config: McpServerConfig) => {
+      return ipcRenderer.invoke('claude-settings:add-mcp', projectPath, scope, name, config)
+    },
+    removeMcp: (projectPath: string, scope: SettingsScope, name: string) => {
+      return ipcRenderer.invoke('claude-settings:remove-mcp', projectPath, scope, name)
+    },
+    updateMcp: (projectPath: string, scope: SettingsScope, name: string, config: McpServerConfig) => {
+      return ipcRenderer.invoke('claude-settings:update-mcp', projectPath, scope, name, config)
+    },
+    setDisableHooks: (projectPath: string, scope: SettingsScope, disabled: boolean) => {
+      return ipcRenderer.invoke('claude-settings:set-disable-hooks', projectPath, scope, disabled)
+    },
+    watchProject: (projectPath: string) => {
+      ipcRenderer.send('claude-settings:watch-project', projectPath)
+    },
+    unwatchProject: (projectPath: string) => {
+      ipcRenderer.send('claude-settings:unwatch-project', projectPath)
+    },
+    onChanged: (callback: (projectPath: string, settings: ScopedClaudeSettings) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, projectPath: string, settings: ScopedClaudeSettings) => {
+        callback(projectPath, settings)
+      }
+      ipcRenderer.on('claude-settings:changed', handler)
+      return () => ipcRenderer.removeListener('claude-settings:changed', handler)
+    },
   },
 }
 

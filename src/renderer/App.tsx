@@ -7,11 +7,78 @@ import { WelcomeModal } from './components/Tutorial/WelcomeModal'
 import { TutorialOverlay } from './components/Tutorial/TutorialOverlay'
 import { CommandPalette } from './components/CommandPalette/CommandPalette'
 import { SettingsContent } from './components/Settings/SettingsContent'
+import { CostDashboard } from './components/CostDashboard'
 import { initializeIpcListeners, useOrbiterStore } from './stores/orbiter-store'
 import { useSettingsStore } from './stores/settings-store'
 
+function buildSessionData(state: ReturnType<typeof useOrbiterStore.getState>): import('../shared/types').SessionData | null {
+  const cards = Object.values(state.cards).filter((c) => !c.isTutorial)
+  const projects = Object.values(state.projects).filter((p) => !p.isTutorial)
+  if (cards.length === 0 && projects.length === 0) return null
+
+  return {
+    version: 1,
+    name: state.sessionName || 'autosave',
+    savedAt: Date.now(),
+    cards: cards.map((c) => ({
+      id: c.id, sessionId: c.sessionId, parentCardId: c.parentCardId,
+      parentToolUseId: c.parentToolUseId, taskId: c.taskId, status: c.status,
+      model: c.model, cwd: c.cwd, label: c.label, messages: c.messages,
+      costUsd: c.costUsd, tokenUsage: c.tokenUsage, startedAt: c.startedAt,
+      completedAt: c.completedAt, childCardIds: c.childCardIds,
+      contextFiles: c.contextFiles, pinnedFiles: c.pinnedFiles,
+      planMode: c.planMode, position: c.position, size: c.size,
+      permissionMode: c.permissionMode, allowedTools: c.allowedTools,
+    })),
+    projects: projects.map((p) => ({
+      id: p.id, name: p.name, path: p.path, position: p.position, size: p.size,
+      docked: p.docked, dockedChildOffsets: p.dockedChildOffsets,
+    })),
+    terminals: Object.values(state.terminals).map((t) => ({
+      id: t.id, cwd: t.cwd, shell: t.shell, model: t.model, label: t.label,
+      parentProjectId: t.parentProjectId, position: t.position, size: t.size,
+    })),
+    connections: state.connections,
+    globalFontScale: state.globalFontScale,
+    fontScales: state.fontScales,
+    activeThemeName: state.activeThemeName,
+  }
+}
+
+function RecoveryBanner({ savedAt, onRestore, onDismiss }: {
+  savedAt: number
+  onRestore: () => void
+  onDismiss: () => void
+}) {
+  const timeAgo = Math.round((Date.now() - savedAt) / 60_000)
+  const label = timeAgo < 1 ? 'just now' : timeAgo < 60 ? `${timeAgo}m ago` : `${Math.round(timeAgo / 60)}h ago`
+
+  return (
+    <div className="fixed top-0 left-0 right-0 z-[200] flex items-center justify-center bg-amber-500/90 px-4 py-2 shadow-lg">
+      <span className="text-sm text-black font-medium mr-3">
+        Auto-saved session found ({label}). Restore it?
+      </span>
+      <button
+        onClick={onRestore}
+        className="rounded bg-black/20 px-3 py-1 text-xs text-black font-semibold hover:bg-black/30 transition mr-2"
+      >
+        Restore
+      </button>
+      <button
+        onClick={onDismiss}
+        className="rounded px-3 py-1 text-xs text-black/70 hover:text-black transition"
+      >
+        Start Fresh
+      </button>
+    </div>
+  )
+}
+
 export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [costDashboardOpen, setCostDashboardOpen] = useState(false)
+  const [showRecovery, setShowRecovery] = useState(false)
+  const [recoverySavedAt, setRecoverySavedAt] = useState(0)
 
   const closePalette = useCallback(() => setPaletteOpen(false), [])
 
@@ -24,7 +91,42 @@ export default function App() {
       useOrbiterStore.getState().saveSession()
     }
     window.addEventListener('beforeunload', handleBeforeUnload)
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+
+    const handleCostDashboard = () => setCostDashboardOpen(true)
+    window.addEventListener('orbiter:cost-dashboard', handleCostDashboard)
+
+    // Auto-save: respond to main process requests for session data
+    const cleanupAutoSave = window.api.autoSave.onRequest(() => {
+      const state = useOrbiterStore.getState()
+      const data = buildSessionData(state)
+      if (data) window.api.autoSave.save(data)
+    })
+
+    // Auto-save on window blur / visibility change
+    const handleBlur = () => {
+      const state = useOrbiterStore.getState()
+      const data = buildSessionData(state)
+      if (data) window.api.autoSave.save(data)
+    }
+    window.addEventListener('blur', handleBlur)
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) handleBlur()
+    })
+
+    // Check for auto-save recovery on startup
+    window.api.autoSave.checkRecovery().then((result) => {
+      if (result.available && result.savedAt) {
+        setRecoverySavedAt(result.savedAt)
+        setShowRecovery(true)
+      }
+    })
+
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      window.removeEventListener('orbiter:cost-dashboard', handleCostDashboard)
+      window.removeEventListener('blur', handleBlur)
+      cleanupAutoSave()
+    }
   }, [])
 
   // Global keyboard shortcut: Cmd+Shift+P or Ctrl+Shift+P
@@ -129,6 +231,20 @@ export default function App() {
       <WelcomeModal />
       <TutorialOverlay />
       <CommandPalette open={paletteOpen} onClose={closePalette} />
+      {costDashboardOpen && <CostDashboard onClose={() => setCostDashboardOpen(false)} />}
+      {showRecovery && (
+        <RecoveryBanner
+          savedAt={recoverySavedAt}
+          onRestore={async () => {
+            const result = await window.api.autoSave.load()
+            if (result.success && result.data) {
+              await useOrbiterStore.getState().restoreSession('__autosave__')
+            }
+            setShowRecovery(false)
+          }}
+          onDismiss={() => setShowRecovery(false)}
+        />
+      )}
     </div>
   )
 }

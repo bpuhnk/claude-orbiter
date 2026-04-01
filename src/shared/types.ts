@@ -179,6 +179,7 @@ export interface CardState {
   completedAt: number | null
   childCardIds: string[]
   contextFiles: string[]
+  pinnedFiles: string[]
   planMode: boolean
   permissionMode: PermissionMode
   allowedTools: string[]
@@ -364,6 +365,32 @@ export interface OrbiterAPI {
   getSettings: () => Promise<import('./settings-types').AppSettings>
   updateSettings: (partial: Record<string, unknown>) => Promise<import('./settings-types').AppSettings>
   resetSettings: () => Promise<import('./settings-types').AppSettings>
+  // Auto-Save
+  autoSave: {
+    checkRecovery: () => Promise<{ available: boolean; savedAt?: number; manualSavedAt?: number }>
+    load: () => Promise<{ success: boolean; data?: SessionData; error?: string }>
+    save: (data: SessionData) => void
+    force: () => void
+    onRequest: (callback: () => void) => () => void
+  }
+  // Claude Settings (Claude Code's own settings files)
+  claudeSettings: {
+    readAll: (projectPath: string) => Promise<import('./claude-settings-types').ScopedClaudeSettings>
+    readScope: (projectPath: string, scope: import('./claude-settings-types').SettingsScope) => Promise<import('./claude-settings-types').ClaudeSettings>
+    writeScope: (projectPath: string, scope: import('./claude-settings-types').SettingsScope, partial: Record<string, unknown>) => Promise<import('./claude-settings-types').ScopedClaudeSettings>
+    addPermission: (projectPath: string, scope: import('./claude-settings-types').SettingsScope, type: import('./claude-settings-types').RuleType, rule: string) => Promise<import('./claude-settings-types').ScopedClaudeSettings>
+    removePermission: (projectPath: string, scope: import('./claude-settings-types').SettingsScope, type: import('./claude-settings-types').RuleType, rule: string) => Promise<import('./claude-settings-types').ScopedClaudeSettings>
+    addHook: (projectPath: string, scope: import('./claude-settings-types').SettingsScope, event: string, hook: import('./claude-settings-types').HookEntry) => Promise<import('./claude-settings-types').ScopedClaudeSettings>
+    removeHook: (projectPath: string, scope: import('./claude-settings-types').SettingsScope, event: string, index: number) => Promise<import('./claude-settings-types').ScopedClaudeSettings>
+    updateHook: (projectPath: string, scope: import('./claude-settings-types').SettingsScope, event: string, index: number, hook: import('./claude-settings-types').HookEntry) => Promise<import('./claude-settings-types').ScopedClaudeSettings>
+    addMcp: (projectPath: string, scope: import('./claude-settings-types').SettingsScope, name: string, config: import('./claude-settings-types').McpServerConfig) => Promise<import('./claude-settings-types').ScopedClaudeSettings>
+    removeMcp: (projectPath: string, scope: import('./claude-settings-types').SettingsScope, name: string) => Promise<import('./claude-settings-types').ScopedClaudeSettings>
+    updateMcp: (projectPath: string, scope: import('./claude-settings-types').SettingsScope, name: string, config: import('./claude-settings-types').McpServerConfig) => Promise<import('./claude-settings-types').ScopedClaudeSettings>
+    setDisableHooks: (projectPath: string, scope: import('./claude-settings-types').SettingsScope, disabled: boolean) => Promise<import('./claude-settings-types').ScopedClaudeSettings>
+    watchProject: (projectPath: string) => void
+    unwatchProject: (projectPath: string) => void
+    onChanged: (callback: (projectPath: string, settings: import('./claude-settings-types').ScopedClaudeSettings) => void) => () => void
+  }
 }
 
 export interface SubAgentCompletedInfo {
@@ -446,6 +473,7 @@ export interface SerializedCard {
   completedAt: number | null
   childCardIds: string[]
   contextFiles: string[]
+  pinnedFiles?: string[]
   planMode?: boolean
   position?: { x: number; y: number }
   size?: { width: number; height: number }

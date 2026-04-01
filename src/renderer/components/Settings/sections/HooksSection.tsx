@@ -1,0 +1,67 @@
+import { useEffect, useState } from 'react'
+import { useClaudeSettingsStore } from '../../../stores/claude-settings-store'
+import { useOrbiterStore } from '../../../stores/orbiter-store'
+import { SettingItem } from '../SettingControls'
+import { HookManager } from '../../Hooks/HookManager'
+
+function matches(text: string, search: string): boolean {
+  return !search || text.toLowerCase().includes(search.toLowerCase())
+}
+
+export function HooksSection({ search }: { search: string }) {
+  const projects = useOrbiterStore((s) => s.projects)
+  const load = useClaudeSettingsStore((s) => s.load)
+  const projectPath = useClaudeSettingsStore((s) => s.projectPath)
+  const merged = useClaudeSettingsStore((s) => s.merged)
+
+  useEffect(() => {
+    const firstProject = Object.values(projects)[0]
+    if (firstProject && !projectPath) {
+      load(firstProject.path)
+    }
+  }, [projects, projectPath, load])
+
+  return (
+    <div>
+      {matches('hooks automation events triggers', search) && (
+        <SettingItem
+          category="Hooks"
+          label="Hook Manager"
+          description="Hooks run shell commands or HTTP requests in response to Claude Code events. They are saved to Claude Code's settings files."
+        >
+          <HookManager />
+        </SettingItem>
+      )}
+
+      {matches('raw json hooks settings', search) && (
+        <SettingItem
+          category="Hooks"
+          label="Show Raw JSON"
+          description="View the raw hooks section from Claude's settings files."
+        >
+          <RawJsonToggle data={merged.hooks || {}} />
+        </SettingItem>
+      )}
+    </div>
+  )
+}
+
+function RawJsonToggle({ data }: { data: unknown }) {
+  const [show, setShow] = useState(false)
+
+  return (
+    <>
+      <button
+        onClick={() => setShow(!show)}
+        className="text-[10px] text-accent hover:text-accent/80 transition"
+      >
+        {show ? 'Hide' : 'Show'} Raw JSON
+      </button>
+      {show && (
+        <pre className="mt-2 rounded border border-border-subtle bg-surface-elevated p-3 text-[10px] text-theme-secondary font-mono overflow-x-auto max-h-[200px] overflow-y-auto">
+          {JSON.stringify(data, null, 2)}
+        </pre>
+      )}
+    </>
+  )
+}

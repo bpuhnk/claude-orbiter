@@ -1,5 +1,6 @@
 import { useOrbiterStore } from '../../stores/orbiter-store'
 import { BUILT_IN_THEMES } from '../../lib/theme-engine'
+import { saveConversation, copyConversationToClipboard } from '../../lib/conversation-export'
 
 export interface Command {
   id: string
@@ -213,6 +214,149 @@ export function getCommands(): Command[] {
     action: () => state.enterSettings('shortcuts'),
   })
 
+  // ─── Tools & Permissions ───
+  commands.push({
+    id: 'settings-tools',
+    label: 'Settings: Tools & Permissions',
+    category: 'Tools',
+    keywords: 'tool list available enable disable allow deny',
+    action: () => state.enterSettings('tools'),
+  })
+  commands.push({
+    id: 'tools-allow-all',
+    label: 'Tools: Allow All for Active Card',
+    category: 'Tools',
+    keywords: 'pre-approve bypass',
+    action: () => {
+      if (state.selectedCardId) {
+        state.setCardAllowedTools(state.selectedCardId, ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Agent'])
+      }
+    },
+  })
+  commands.push({
+    id: 'tools-reset',
+    label: 'Tools: Reset Active Card to Default',
+    category: 'Tools',
+    keywords: 'clear remove allowed',
+    action: () => {
+      if (state.selectedCardId) state.setCardAllowedTools(state.selectedCardId, [])
+    },
+  })
+
+  // ─── Hooks ───
+  commands.push({
+    id: 'settings-hooks',
+    label: 'Settings: Hooks',
+    category: 'Hooks',
+    keywords: 'automation scripts events triggers',
+    action: () => state.enterSettings('hooks'),
+  })
+
+  // ─── MCP Servers ───
+  commands.push({
+    id: 'settings-mcp',
+    label: 'Settings: MCP Servers',
+    category: 'MCP',
+    keywords: 'model context protocol server tools',
+    action: () => state.enterSettings('mcp'),
+  })
+
+  // ─── Card Navigation ───
+  const allCards = Object.values(state.cards).filter((c) => !c.isTutorial)
+  for (const card of allCards) {
+    const projectName = Object.values(state.projects).find((p) =>
+      state.connections.some((c) => c.source === p.id && c.target === card.id)
+    )?.name
+    commands.push({
+      id: `goto:${card.id}`,
+      label: `Go to: ${card.label}${projectName ? ` (${projectName})` : ''}`,
+      category: 'Navigate',
+      keywords: `${card.status} ${card.model} card navigate find`,
+      action: () => {
+        state.selectCard(card.id)
+        state.focusNode(card.id)
+      },
+    })
+  }
+
+  // ─── Cost Dashboard ───
+  commands.push({
+    id: 'cost-dashboard',
+    label: 'View: Cost Dashboard',
+    category: 'View',
+    keywords: 'spend money tokens usage price billing',
+    action: () => window.dispatchEvent(new CustomEvent('orbiter:cost-dashboard')),
+  })
+
+  // ─── Context Pinning ───
+  if (state.selectedCardId && state.cards[state.selectedCardId]) {
+    commands.push({
+      id: 'context-unpin-all',
+      label: 'Context: Unpin All Files from Active Card',
+      category: 'Context',
+      keywords: 'remove clear detach files',
+      action: () => state.unpinAllFiles(state.selectedCardId!),
+    })
+  }
+
+  // ─── Conversation Export ───
+  if (state.selectedCardId && state.cards[state.selectedCardId]) {
+    const selectedCard = state.cards[state.selectedCardId]
+    const cardProjectName = Object.values(state.projects).find((p) =>
+      state.connections.some((c) => c.source === p.id && c.target === selectedCard.id)
+    )?.name
+
+    commands.push({
+      id: 'export-md',
+      label: 'Export: Conversation as Markdown',
+      category: 'Export',
+      keywords: 'save download chat history',
+      action: () => saveConversation(selectedCard, 'markdown', cardProjectName),
+    })
+    commands.push({
+      id: 'export-json',
+      label: 'Export: Conversation as JSON',
+      category: 'Export',
+      keywords: 'save download raw data',
+      action: () => saveConversation(selectedCard, 'json', cardProjectName),
+    })
+    commands.push({
+      id: 'export-clipboard',
+      label: 'Export: Copy Conversation to Clipboard',
+      category: 'Export',
+      keywords: 'copy paste share',
+      action: () => copyConversationToClipboard(selectedCard, cardProjectName),
+    })
+  }
+
+  // ─── Canvas Filter ───
+  const filterStatuses = ['running', 'idle', 'error', 'completed']
+  for (const status of filterStatuses) {
+    commands.push({
+      id: `filter:${status}`,
+      label: `Filter: ${status.charAt(0).toUpperCase() + status.slice(1)} Cards`,
+      category: 'Filter',
+      keywords: `show only ${status}`,
+      action: () => state.setCanvasFilter({ status }),
+    })
+  }
+  for (const project of projects) {
+    commands.push({
+      id: `filter:project:${project.id}`,
+      label: `Filter: Project "${project.name}"`,
+      category: 'Filter',
+      keywords: 'show only project',
+      action: () => state.setCanvasFilter({ projectId: project.id }),
+    })
+  }
+  commands.push({
+    id: 'filter-clear',
+    label: 'Filter: Clear',
+    category: 'Filter',
+    keywords: 'reset show all remove filter',
+    action: () => state.setCanvasFilter(null),
+  })
+
   // ─── Zoom ───
   commands.push({
     id: 'zoom-in',
@@ -243,6 +387,13 @@ export function getCommands(): Command[] {
     category: 'Session',
     keywords: 'persist store',
     action: () => state.saveSession(),
+  })
+  commands.push({
+    id: 'autosave-force',
+    label: 'Session: Force Auto-Save',
+    category: 'Session',
+    keywords: 'save now backup snapshot',
+    action: () => window.api.autoSave.force(),
   })
 
   // ─── Tutorial ───

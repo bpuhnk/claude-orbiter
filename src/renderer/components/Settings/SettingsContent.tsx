@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react'
 import { useOrbiterStore } from '../../stores/orbiter-store'
 import { AppearanceSection } from './sections/AppearanceSection'
 import { ClaudeDefaultsSection } from './sections/ClaudeDefaultsSection'
+import { ToolsSection } from './sections/ToolsSection'
+import { HooksSection } from './sections/HooksSection'
+import { McpSection } from './sections/McpSection'
 import { EditorSection } from './sections/EditorSection'
 import { TerminalSection } from './sections/TerminalSection'
 import { AccessibilitySection } from './sections/AccessibilitySection'
@@ -10,6 +13,9 @@ import { ShortcutsSection } from './sections/ShortcutsSection'
 const SECTION_TITLES: Record<string, string> = {
   appearance: 'Appearance',
   claude: 'Claude Defaults',
+  tools: 'Tools & Permissions',
+  hooks: 'Hooks',
+  mcp: 'MCP Servers',
   editor: 'Editor',
   terminal: 'Terminal',
   accessibility: 'Accessibility',
@@ -67,6 +73,9 @@ export function SettingsContent() {
 
         {category === 'appearance' && <AppearanceSection search={search} />}
         {category === 'claude' && <ClaudeDefaultsSection search={search} />}
+        {category === 'tools' && <ToolsSection search={search} />}
+        {category === 'hooks' && <HooksSection search={search} />}
+        {category === 'mcp' && <McpSection search={search} />}
         {category === 'editor' && <EditorSection search={search} />}
         {category === 'terminal' && <TerminalSection search={search} />}
         {category === 'accessibility' && <AccessibilitySection search={search} />}

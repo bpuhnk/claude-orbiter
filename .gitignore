@@ -4,4 +4,5 @@ dist/
 .DS_Store
 *.log
 .orbiter/
+.claude/
 *.txt

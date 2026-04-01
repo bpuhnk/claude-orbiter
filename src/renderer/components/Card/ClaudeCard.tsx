@@ -5,6 +5,7 @@ import { useResizable } from '../../hooks/useResizable'
 import { CardHeader } from './CardHeader'
 import { CardBody } from './CardBody'
 import { CardInput } from './CardInput'
+import { PinnedFiles } from './PinnedFiles'
 import { CardHandles } from './CardHandles'
 import { ResizeGrip } from './ResizeGrip'
 import { useNodeZoom } from './FontScaleControl'
@@ -67,6 +68,9 @@ export function ClaudeCard({ id }: NodeProps) {
           </div>
         ) : (
           <>
+            {card.pinnedFiles.length > 0 && (
+              <PinnedFiles cardId={id} pinnedFiles={card.pinnedFiles} projectPath={card.cwd} />
+            )}
             <CardBody card={card} />
             {!card.isTutorial && !isSubAgent && (card.status === 'spawning' || card.status === 'running' || card.status === 'idle' || card.status === 'error') && <CardInput card={card} />}
           </>

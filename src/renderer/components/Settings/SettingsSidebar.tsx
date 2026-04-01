@@ -3,6 +3,9 @@ import { useOrbiterStore } from '../../stores/orbiter-store'
 const CATEGORIES = [
   { id: 'appearance', label: 'Appearance', icon: '🎨' },
   { id: 'claude', label: 'Claude Defaults', icon: '🤖' },
+  { id: 'tools', label: 'Tools & Permissions', icon: '🔧' },
+  { id: 'hooks', label: 'Hooks', icon: '⚡' },
+  { id: 'mcp', label: 'MCP Servers', icon: '🔌' },
   { id: 'editor', label: 'Editor', icon: '</>' },
   { id: 'terminal', label: 'Terminal', icon: '>_' },
   { id: 'accessibility', label: 'Accessibility', icon: '♿' },

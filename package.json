@@ -2,6 +2,8 @@
   "name": "claude-orbiter",
   "version": "0.1.0",
   "description": "Desktop application for visual orchestration of Claude Code CLI instances",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "author": "Brandon Puhnke",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",

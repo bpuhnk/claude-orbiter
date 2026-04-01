@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback, type KeyboardEvent } from 'react'
 import type { CardState, FileTreeEntry, PermissionMode } from '../../../shared/types'
 import { useOrbiterStore } from '../../stores/orbiter-store'
+import { ToolBrowser } from '../ToolBrowser/ToolBrowser'
 
 // ─── Permission & Tools Constants ───
 
@@ -54,6 +55,7 @@ interface AutocompleteItem {
 export function CardInput({ card }: { card: CardState }) {
   const [input, setInput] = useState('')
   const [showToolbar, setShowToolbar] = useState(false)
+  const [showToolBrowser, setShowToolBrowser] = useState(false)
   const [toolInput, setToolInput] = useState('')
   const [showToolPresets, setShowToolPresets] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -414,6 +416,18 @@ export function CardInput({ card }: { card: CardState }) {
             rows={1}
             className="flex-1 rounded-md border border-border bg-border-subtle px-2.5 py-1.5 text-xs text-theme-primary placeholder-theme-muted outline-none focus:border-accent resize-none leading-relaxed"
           />
+          {/* Tool Browser */}
+          <button
+            onClick={() => setShowToolBrowser(true)}
+            className="rounded-md px-2 py-1.5 transition flex-shrink-0 text-theme-muted hover:text-theme-tertiary hover:bg-border-subtle"
+            title="Browse Tools"
+            aria-label="Browse Tools"
+          >
+            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="1" y="3" width="14" height="10" rx="1.5" />
+              <path d="M1 6h14M4 9h3M4 11h5" />
+            </svg>
+          </button>
           {/* Permissions/Tools toggle */}
           <button
             onClick={() => setShowToolbar(!showToolbar)}
@@ -452,6 +466,22 @@ export function CardInput({ card }: { card: CardState }) {
           </button>
         </div>
       </div>
+      {/* Tool Browser Modal */}
+      {showToolBrowser && (
+        <ToolBrowser
+          cardId={card.id}
+          allowedTools={card.allowedTools}
+          isBypass={card.permissionMode === 'bypassPermissions'}
+          onToggleTool={(name, checked) => {
+            if (checked) {
+              setCardAllowedTools(card.id, [...card.allowedTools, name])
+            } else {
+              setCardAllowedTools(card.id, card.allowedTools.filter((t) => t !== name))
+            }
+          }}
+          onClose={() => setShowToolBrowser(false)}
+        />
+      )}
     </div>
   )
 }

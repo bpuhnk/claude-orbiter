@@ -9,13 +9,18 @@ import { watch, type FSWatcher } from 'chokidar'
 import { ClaudeProcessManager } from './claude-process-manager'
 import { TerminalManager } from './terminal-manager'
 import { FileServerManager } from './file-server'
+import { ClaudeSettingsManager } from './claude-settings-manager'
+import { AutoSaveManager } from './auto-save-manager'
 import { saveSession, loadSession, listSessions, deleteSession } from './session-manager'
 import * as settingsManager from './settings-manager'
 import type { SpawnConfig, FileTreeEntry, SessionData, TerminalSpawnConfig } from '../shared/types'
+import type { SettingsScope, RuleType, HookEntry, McpServerConfig } from '../shared/claude-settings-types'
 
 let manager: ClaudeProcessManager | null = null
 let terminalManager: TerminalManager | null = null
 let fileServerManager: FileServerManager | null = null
+let claudeSettingsManager: ClaudeSettingsManager | null = null
+let autoSaveManager: AutoSaveManager | null = null
 const watchers = new Map<string, FSWatcher>()
 
 const IGNORED = [/node_modules/, /\.git/, /__pycache__/, /(^|[/\\])\../]
@@ -64,6 +69,9 @@ export function registerIpcHandlers(window: BrowserWindow): void {
   manager = new ClaudeProcessManager(window)
   terminalManager = new TerminalManager(window)
   fileServerManager = new FileServerManager()
+  claudeSettingsManager = new ClaudeSettingsManager(window)
+  autoSaveManager = new AutoSaveManager(window)
+  autoSaveManager.start()
 
   ipcMain.on('claude:spawn', (_event, config: SpawnConfig) => {
     const processId = manager!.createProcess(config)
@@ -305,12 +313,101 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     fileServerManager!.stopServer(serverId)
   })
 
+  // ─── Auto-Save ───
+
+  ipcMain.handle('autosave:check-recovery', async () => {
+    return autoSaveManager!.checkRecovery()
+  })
+
+  ipcMain.handle('autosave:load', async () => {
+    return autoSaveManager!.loadAutoSave()
+  })
+
+  ipcMain.on('autosave:save', async (_event, data: SessionData) => {
+    await autoSaveManager!.save(data)
+  })
+
+  ipcMain.on('autosave:force', () => {
+    autoSaveManager!.requestSave()
+  })
+
+  // ─── Claude Settings (Claude Code's own settings files) ───
+
+  ipcMain.handle('claude-settings:read-all', (_event, projectPath: string) => {
+    return claudeSettingsManager!.readAll(projectPath)
+  })
+
+  ipcMain.handle('claude-settings:read-scope', (_event, projectPath: string, scope: SettingsScope) => {
+    return claudeSettingsManager!.readScope(projectPath, scope)
+  })
+
+  ipcMain.handle('claude-settings:write-scope', (_event, projectPath: string, scope: SettingsScope, partial: Record<string, unknown>) => {
+    claudeSettingsManager!.writeScope(projectPath, scope, partial)
+    return claudeSettingsManager!.readAll(projectPath)
+  })
+
+  ipcMain.handle('claude-settings:add-permission', (_event, projectPath: string, scope: SettingsScope, type: RuleType, rule: string) => {
+    claudeSettingsManager!.addPermissionRule(projectPath, scope, type, rule)
+    return claudeSettingsManager!.readAll(projectPath)
+  })
+
+  ipcMain.handle('claude-settings:remove-permission', (_event, projectPath: string, scope: SettingsScope, type: RuleType, rule: string) => {
+    claudeSettingsManager!.removePermissionRule(projectPath, scope, type, rule)
+    return claudeSettingsManager!.readAll(projectPath)
+  })
+
+  ipcMain.handle('claude-settings:add-hook', (_event, projectPath: string, scope: SettingsScope, event: string, hook: HookEntry) => {
+    claudeSettingsManager!.addHook(projectPath, scope, event, hook)
+    return claudeSettingsManager!.readAll(projectPath)
+  })
+
+  ipcMain.handle('claude-settings:remove-hook', (_event, projectPath: string, scope: SettingsScope, event: string, index: number) => {
+    claudeSettingsManager!.removeHook(projectPath, scope, event, index)
+    return claudeSettingsManager!.readAll(projectPath)
+  })
+
+  ipcMain.handle('claude-settings:update-hook', (_event, projectPath: string, scope: SettingsScope, event: string, index: number, hook: HookEntry) => {
+    claudeSettingsManager!.updateHook(projectPath, scope, event, index, hook)
+    return claudeSettingsManager!.readAll(projectPath)
+  })
+
+  ipcMain.handle('claude-settings:add-mcp', (_event, projectPath: string, scope: SettingsScope, name: string, config: McpServerConfig) => {
+    claudeSettingsManager!.addMcpServer(projectPath, scope, name, config)
+    return claudeSettingsManager!.readAll(projectPath)
+  })
+
+  ipcMain.handle('claude-settings:remove-mcp', (_event, projectPath: string, scope: SettingsScope, name: string) => {
+    claudeSettingsManager!.removeMcpServer(projectPath, scope, name)
+    return claudeSettingsManager!.readAll(projectPath)
+  })
+
+  ipcMain.handle('claude-settings:update-mcp', (_event, projectPath: string, scope: SettingsScope, name: string, config: McpServerConfig) => {
+    claudeSettingsManager!.updateMcpServer(projectPath, scope, name, config)
+    return claudeSettingsManager!.readAll(projectPath)
+  })
+
+  ipcMain.handle('claude-settings:set-disable-hooks', (_event, projectPath: string, scope: SettingsScope, disabled: boolean) => {
+    claudeSettingsManager!.setDisableAllHooks(projectPath, scope, disabled)
+    return claudeSettingsManager!.readAll(projectPath)
+  })
+
+  ipcMain.on('claude-settings:watch-project', (_event, projectPath: string) => {
+    claudeSettingsManager!.watchProject(projectPath)
+  })
+
+  ipcMain.on('claude-settings:unwatch-project', (_event, projectPath: string) => {
+    claudeSettingsManager!.unwatchProject(projectPath)
+  })
+
   // ─── Cleanup ───
 
   app.on('before-quit', () => {
+    autoSaveManager?.requestSave()
     manager?.stopAll()
     terminalManager?.killAll()
     fileServerManager?.stopAll()
+    claudeSettingsManager?.destroy()
+    autoSaveManager?.destroy()
     for (const w of watchers.values()) w.close()
     watchers.clear()
   })
@@ -322,6 +419,10 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     terminalManager = null
     fileServerManager?.stopAll()
     fileServerManager = null
+    claudeSettingsManager?.destroy()
+    claudeSettingsManager = null
+    autoSaveManager?.destroy()
+    autoSaveManager = null
     for (const w of watchers.values()) w.close()
     watchers.clear()
   })

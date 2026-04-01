@@ -128,6 +128,7 @@ export function createTutorialMockData(state: StoreSnapshot) {
       completedAt: null,
       childCardIds: [],
       contextFiles: [],
+      pinnedFiles: [],
       planMode: false,
       permissionMode: 'default',
       allowedTools: [],

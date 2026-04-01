@@ -1,0 +1,102 @@
+[
+  {
+    "name": "github",
+    "description": "Code & issue management",
+    "command": "npx",
+    "args": ["-y", "@modelcontextprotocol/server-github@2025.1.15"],
+    "version": "2025.1.15",
+    "requiredEnvVars": [
+      { "name": "GITHUB_TOKEN", "description": "GitHub personal access token", "placeholder": "ghp_xxxx..." }
+    ],
+    "docsUrl": "https://github.com/modelcontextprotocol/servers/tree/main/src/github"
+  },
+  {
+    "name": "postgres",
+    "description": "Database queries",
+    "command": "npx",
+    "args": ["-y", "@modelcontextprotocol/server-postgres@2025.1.15"],
+    "version": "2025.1.15",
+    "requiredEnvVars": [
+      { "name": "DATABASE_URL", "description": "PostgreSQL connection string", "placeholder": "postgresql://user:pass@localhost:5432/db" }
+    ],
+    "docsUrl": "https://github.com/modelcontextprotocol/servers/tree/main/src/postgres"
+  },
+  {
+    "name": "filesystem",
+    "description": "Extended file operations",
+    "command": "npx",
+    "args": ["-y", "@modelcontextprotocol/server-filesystem@2025.1.15"],
+    "version": "2025.1.15",
+    "requiredEnvVars": [],
+    "docsUrl": "https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem"
+  },
+  {
+    "name": "slack",
+    "description": "Team messaging",
+    "command": "npx",
+    "args": ["-y", "@anthropic/mcp-server-slack@0.1.0"],
+    "version": "0.1.0",
+    "requiredEnvVars": [
+      { "name": "SLACK_TOKEN", "description": "Slack bot token", "placeholder": "xoxb-xxxx..." }
+    ],
+    "docsUrl": "https://github.com/anthropics/mcp-servers/tree/main/slack"
+  },
+  {
+    "name": "linear",
+    "description": "Project management",
+    "command": "npx",
+    "args": ["-y", "@anthropic/mcp-server-linear@0.1.0"],
+    "version": "0.1.0",
+    "requiredEnvVars": [
+      { "name": "LINEAR_API_KEY", "description": "Linear API key", "placeholder": "lin_api_xxxx..." }
+    ],
+    "docsUrl": "https://github.com/anthropics/mcp-servers/tree/main/linear"
+  },
+  {
+    "name": "brave-search",
+    "description": "Web search",
+    "command": "npx",
+    "args": ["-y", "@anthropic/mcp-server-brave-search@0.1.0"],
+    "version": "0.1.0",
+    "requiredEnvVars": [
+      { "name": "BRAVE_API_KEY", "description": "Brave Search API key", "placeholder": "BSA_xxxx..." }
+    ],
+    "docsUrl": "https://github.com/anthropics/mcp-servers/tree/main/brave-search"
+  },
+  {
+    "name": "puppeteer",
+    "description": "Browser automation",
+    "command": "npx",
+    "args": ["-y", "@anthropic/mcp-server-puppeteer@0.1.0"],
+    "version": "0.1.0",
+    "requiredEnvVars": [],
+    "docsUrl": "https://github.com/anthropics/mcp-servers/tree/main/puppeteer"
+  },
+  {
+    "name": "sqlite",
+    "description": "SQLite database",
+    "command": "npx",
+    "args": ["-y", "@modelcontextprotocol/server-sqlite@2025.1.15"],
+    "version": "2025.1.15",
+    "requiredEnvVars": [],
+    "docsUrl": "https://github.com/modelcontextprotocol/servers/tree/main/src/sqlite"
+  },
+  {
+    "name": "memory",
+    "description": "Persistent memory store",
+    "command": "npx",
+    "args": ["-y", "@anthropic/mcp-server-memory@0.1.0"],
+    "version": "0.1.0",
+    "requiredEnvVars": [],
+    "docsUrl": "https://github.com/anthropics/mcp-servers/tree/main/memory"
+  },
+  {
+    "name": "fetch",
+    "description": "HTTP fetch requests",
+    "command": "npx",
+    "args": ["-y", "@anthropic/mcp-server-fetch@0.1.0"],
+    "version": "0.1.0",
+    "requiredEnvVars": [],
+    "docsUrl": "https://github.com/anthropics/mcp-servers/tree/main/fetch"
+  }
+]
