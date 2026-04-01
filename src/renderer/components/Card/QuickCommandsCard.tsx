@@ -4,6 +4,7 @@ import { useOrbiterStore } from '../../stores/orbiter-store'
 import { useResizable } from '../../hooks/useResizable'
 import { CardHandles } from './CardHandles'
 import { ResizeGrip } from './ResizeGrip'
+import { FontScaleControl, useNodeZoom } from './FontScaleControl'
 
 // ─── File-based persistence in <project>/.orbiter/commands/ ───
 
@@ -173,6 +174,8 @@ export function QuickCommandsCard({ id }: NodeProps) {
     return () => window.removeEventListener('orbiter:quick-command-saved', handler)
   }, [projectPath, reload])
 
+  const zoom = useNodeZoom(id)
+
   if (!qcState) return null
 
   const addCommand = async () => {
@@ -322,15 +325,17 @@ export function QuickCommandsCard({ id }: NodeProps) {
   return (
     <div
       ref={cardRootRef}
-      className="relative rounded-xl border border-white/10 bg-surface-card shadow-2xl shadow-black/30 flex flex-col"
-      style={{ width: size.width, height: collapsed ? 'auto' : size.height }}
+      role="region"
+      aria-label="Quick Commands"
+      className="relative rounded-xl border border-border bg-surface-card shadow-2xl shadow-black/30 flex flex-col"
+      style={{ width: size.width / zoom, height: collapsed ? 'auto' : size.height / zoom, zoom }}
     >
       <CardHandles />
 
       {/* Header */}
-      <div className="drag-handle__quickcmds flex items-center justify-between border-b border-white/10 px-3 py-2 cursor-grab active:cursor-grabbing">
+      <div className="drag-handle__quickcmds flex items-center justify-between border-b border-border px-3 py-2 cursor-grab active:cursor-grabbing">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-sm font-mono text-accent/70 flex-shrink-0">&gt;_</span>
+          <span className="text-sm font-mono text-accent flex-shrink-0">&gt;_</span>
           {editingLabel ? (
             <input
               ref={labelInputRef}
@@ -342,25 +347,27 @@ export function QuickCommandsCard({ id }: NodeProps) {
                 if (e.key === 'Enter') { e.preventDefault(); commitLabelRename() }
                 if (e.key === 'Escape') { e.preventDefault(); setEditingLabel(false) }
               }}
-              className="nodrag bg-white/10 border border-accent/40 rounded px-1 py-0 text-xs font-semibold text-white/90 outline-none max-w-[120px]"
+              className="nodrag bg-border border border-accent rounded px-1 py-0 text-xs font-semibold text-theme-primary outline-none max-w-[120px]"
             />
           ) : (
             <span
-              className="text-xs font-semibold text-white/90 flex-shrink-0"
+              className="text-xs font-semibold text-theme-primary flex-shrink-0"
               onDoubleClick={() => { setLabelValue(qcState.label || 'Commands'); setEditingLabel(true) }}
               title="Double-click to rename"
             >
               {qcState.label || 'Commands'}
             </span>
           )}
-          <span className="text-[10px] text-white/30 truncate min-w-0">{projectName}</span>
-          <span className="text-[10px] text-white/20 flex-shrink-0">{commands.length}</span>
+          <span className="text-[10px] text-theme-muted truncate min-w-0">{projectName}</span>
+          <span className="text-[10px] text-theme-faint flex-shrink-0">{commands.length}</span>
         </div>
         <div className="flex items-center gap-1 nodrag flex-shrink-0">
+          <FontScaleControl nodeId={id} />
           <button
             onClick={() => useOrbiterStore.getState().zoomToNode(id)}
-            className="rounded p-0.5 text-white/30 hover:text-white/60 hover:bg-white/10 transition"
+            className="rounded p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             title="Zoom to fit"
+            aria-label="Zoom to fit"
           >
             <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="8" cy="8" r="6" />
@@ -370,14 +377,16 @@ export function QuickCommandsCard({ id }: NodeProps) {
           </button>
           <button
             onClick={() => setCollapsed(!collapsed)}
-            className="rounded p-0.5 text-white/30 hover:text-white/60 hover:bg-white/10 transition"
+            className="rounded p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             title={collapsed ? 'Expand' : 'Collapse'}
+            aria-label={collapsed ? 'Expand' : 'Collapse'}
           >
             <ChevronIcon collapsed={collapsed} className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={() => useOrbiterStore.getState().dismissQuickCommands(id)}
-            className="rounded px-1.5 py-0.5 text-[10px] text-white/30 hover:text-white/60 hover:bg-white/10 transition"
+            className="rounded px-1.5 py-0.5 text-[10px] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
+            aria-label="Close"
           >
             &#10005;
           </button>
@@ -388,7 +397,7 @@ export function QuickCommandsCard({ id }: NodeProps) {
       {!collapsed && (
         <div className="nodrag nowheel flex flex-col flex-1 min-h-0 overflow-hidden">
           {/* Add command toggle */}
-          <div className="border-b border-white/5">
+          <div className="border-b border-border-subtle">
             {addFormOpen ? (
               <div className="px-2 py-2 space-y-1.5">
                 <input
@@ -397,7 +406,7 @@ export function QuickCommandsCard({ id }: NodeProps) {
                   value={nameInput}
                   onChange={(e) => setNameInput(e.target.value)}
                   placeholder="Name (optional)"
-                  className="w-full bg-white/5 border border-white/10 rounded-md px-2 py-1 text-xs text-white/80 placeholder:text-white/20 outline-none focus:border-accent/40 transition"
+                  className="w-full bg-border-subtle border border-border rounded-md px-2 py-1 text-xs text-theme-secondary placeholder:text-theme-faint outline-none focus:border-accent transition"
                 />
                 <textarea
                   value={cmdInput}
@@ -405,19 +414,19 @@ export function QuickCommandsCard({ id }: NodeProps) {
                   onKeyDown={handleCmdKeyDown}
                   placeholder="Command... (Shift+Enter for newline)"
                   rows={2}
-                  className="w-full bg-white/5 border border-white/10 rounded-md px-2 py-1 text-xs text-white/80 placeholder:text-white/20 outline-none focus:border-accent/40 font-mono transition resize-none"
+                  className="w-full bg-border-subtle border border-border rounded-md px-2 py-1 text-xs text-theme-secondary placeholder:text-theme-faint outline-none focus:border-accent font-mono transition resize-none"
                 />
                 <div className="flex items-center gap-1.5 justify-end">
                   <button
                     onClick={() => { setAddFormOpen(false); setNameInput(''); setCmdInput('') }}
-                    className="px-2 py-0.5 rounded-md text-[10px] text-white/40 hover:text-white/60 hover:bg-white/5 transition"
+                    className="px-2 py-0.5 rounded-md text-[10px] text-theme-muted hover:text-theme-tertiary hover:bg-border-subtle transition"
                   >
                     Cancel
                   </button>
                   <button
                     onClick={addCommand}
                     disabled={!cmdInput.trim() || !projectPath}
-                    className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-accent/20 text-accent hover:bg-accent/30 disabled:opacity-30 disabled:cursor-default transition"
+                    className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-accent-subtle text-accent hover:bg-accent/30 disabled:opacity-30 disabled:cursor-default transition"
                   >
                     Save
                   </button>
@@ -426,9 +435,9 @@ export function QuickCommandsCard({ id }: NodeProps) {
             ) : (
               <button
                 onClick={() => { setAddFormOpen(true); setTimeout(() => nameInputRef.current?.focus(), 0) }}
-                className="w-full px-3 py-1.5 text-[11px] text-white/30 hover:text-white/50 hover:bg-white/5 transition text-left flex items-center gap-1.5"
+                className="w-full px-3 py-1.5 text-[11px] text-theme-muted hover:text-theme-tertiary hover:bg-border-subtle transition text-left flex items-center gap-1.5"
               >
-                <span className="text-accent/50">+</span> Add command
+                <span className="text-accent-muted">+</span> Add command
               </button>
             )}
           </div>
@@ -436,17 +445,17 @@ export function QuickCommandsCard({ id }: NodeProps) {
           {/* Command list */}
           <div className="flex-1 overflow-y-auto px-1 py-1">
             {loading && (
-              <div className="text-center text-[11px] text-white/20 py-6">Loading...</div>
+              <div className="text-center text-[11px] text-theme-faint py-6">Loading...</div>
             )}
             {!loading && commands.length === 0 && (
-              <div className="text-center text-[11px] text-white/20 py-6">
+              <div className="text-center text-[11px] text-theme-faint py-6">
                 No commands yet
               </div>
             )}
             {!loading && commands.map((cmd) => (
               <div
                 key={cmd.name}
-                className="group flex items-start gap-1 px-2 py-1.5 rounded-md hover:bg-white/5 transition"
+                className="group flex items-start gap-1 px-2 py-1.5 rounded-md hover:bg-border-subtle transition"
               >
                 <div className="flex-1 min-w-0">
                   {renamingName === cmd.name ? (
@@ -460,11 +469,11 @@ export function QuickCommandsCard({ id }: NodeProps) {
                         if (e.key === 'Enter') { e.preventDefault(); commitRename(cmd) }
                         if (e.key === 'Escape') { e.preventDefault(); setRenamingName(null) }
                       }}
-                      className="w-full bg-white/10 border border-accent/40 rounded px-1 py-0 text-[10px] text-white/80 font-mono outline-none"
+                      className="w-full bg-border border border-accent rounded px-1 py-0 text-[10px] text-theme-secondary font-mono outline-none"
                     />
                   ) : (
                     <div
-                      className="text-[10px] text-white/30 font-mono cursor-pointer hover:text-white/60 transition"
+                      className="text-[10px] text-theme-muted font-mono cursor-pointer hover:text-theme-tertiary transition"
                       title="Click to rename"
                       onClick={() => startRename(cmd)}
                     >
@@ -482,11 +491,11 @@ export function QuickCommandsCard({ id }: NodeProps) {
                         if (e.key === 'Escape') { e.preventDefault(); setEditingCmdName(null) }
                       }}
                       rows={Math.min(editCmdValue.split('\n').length, 5)}
-                      className="w-full bg-white/10 border border-accent/40 rounded px-1 py-0.5 text-[11px] text-white/80 font-mono outline-none resize-none"
+                      className="w-full bg-border border border-accent rounded px-1 py-0.5 text-[11px] text-theme-secondary font-mono outline-none resize-none"
                     />
                   ) : (
                     <div
-                      className="text-[11px] text-white/60 font-mono truncate cursor-pointer hover:text-white/80 transition"
+                      className="text-[11px] text-theme-tertiary font-mono truncate cursor-pointer hover:text-theme-secondary transition"
                       title="Click to edit command"
                       onClick={() => startEditCmd(cmd)}
                     >
@@ -498,24 +507,27 @@ export function QuickCommandsCard({ id }: NodeProps) {
                   <button
                     onClick={() => copyCommand(cmd)}
                     title="Copy"
-                    className="p-1 rounded text-white/30 hover:text-white/70 hover:bg-white/10 transition"
+                    aria-label="Copy command"
+                    className="p-1 rounded text-theme-muted hover:text-theme-secondary hover:bg-border transition"
                   >
                     {copiedId === cmd.name
-                      ? <span className="text-[10px] text-green-400">&#10003;</span>
+                      ? <span className="text-[10px] text-status-running">&#10003;</span>
                       : <CopyIcon className="w-3 h-3" />
                     }
                   </button>
                   <button
                     onClick={(e) => handlePlayClick(cmd, e)}
                     title="Run in terminal"
-                    className="p-1 rounded text-accent/50 hover:text-accent hover:bg-accent/10 transition"
+                    aria-label="Run command"
+                    className="p-1 rounded text-accent-muted hover:text-accent hover:bg-accent/10 transition"
                   >
                     <PlayIcon className="w-3 h-3" />
                   </button>
                   <button
                     onClick={() => removeCommand(cmd)}
                     title="Delete"
-                    className="p-1 rounded text-white/20 hover:text-red-400 hover:bg-red-400/10 transition"
+                    aria-label="Delete"
+                    className="p-1 rounded text-theme-faint hover:text-status-error hover:bg-status-error/10 transition"
                   >
                     <TrashIcon className="w-3 h-3" />
                   </button>
@@ -531,7 +543,7 @@ export function QuickCommandsCard({ id }: NodeProps) {
       {termPickerCmd && (
         <div
           ref={termPickerRef}
-          className="nodrag absolute z-50 min-w-[160px] rounded-lg border border-white/10 bg-surface-card shadow-xl shadow-black/40 py-1"
+          className="nodrag absolute z-50 min-w-[160px] rounded-lg border border-border bg-surface-card shadow-xl shadow-black/40 py-1"
           style={{ left: termPickerPos.x, top: termPickerPos.y, transform: 'translateX(-100%)' }}
         >
           {projectTerminals.map((t) => {
@@ -540,20 +552,20 @@ export function QuickCommandsCard({ id }: NodeProps) {
               <button
                 key={t.id}
                 onClick={() => cmd && runInTerminal(cmd, t.ptyId)}
-                className="w-full text-left px-3 py-1.5 text-[11px] text-white/70 hover:text-white hover:bg-white/5 transition flex items-center gap-2"
+                className="w-full text-left px-3 py-1.5 text-[11px] text-theme-secondary hover:text-theme-primary hover:bg-border-subtle transition flex items-center gap-2"
               >
-                <span className="text-[9px] text-green-400/60 font-mono">&gt;_</span>
+                <span className="text-[9px] text-status-running/60 font-mono">&gt;_</span>
                 <span className="truncate">{t.label}</span>
               </button>
             )
           })}
-          <div className="border-t border-white/5 my-0.5" />
+          <div className="border-t border-border-subtle my-0.5" />
           <button
             onClick={() => {
               const cmd = commands.find((c) => c.name === termPickerCmd)
               if (cmd) runInNewTerminal(cmd)
             }}
-            className="w-full text-left px-3 py-1.5 text-[11px] text-accent/80 hover:text-accent hover:bg-accent/5 transition flex items-center gap-2"
+            className="w-full text-left px-3 py-1.5 text-[11px] text-accent hover:text-accent hover:bg-accent/5 transition flex items-center gap-2"
           >
             <span className="text-[9px]">+</span>
             New Terminal

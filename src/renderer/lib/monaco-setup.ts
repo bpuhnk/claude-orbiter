@@ -4,6 +4,7 @@ import jsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker'
 import cssWorker from 'monaco-editor/esm/vs/language/css/css.worker?worker'
 import htmlWorker from 'monaco-editor/esm/vs/language/html/html.worker?worker'
 import tsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker'
+import { buildMonacoTheme, DARK_THEME } from './theme-engine'
 
 self.MonacoEnvironment = {
   getWorker(_, label) {
@@ -15,34 +16,22 @@ self.MonacoEnvironment = {
   }
 }
 
-monaco.editor.defineTheme('orbiter-dark', {
-  base: 'vs-dark',
-  inherit: true,
-  rules: [
-    { token: 'comment', foreground: '666680' },
-    { token: 'keyword', foreground: 'c678dd' },
-    { token: 'string', foreground: '4ecca3' },
-    { token: 'number', foreground: 'f0c040' },
-    { token: 'type', foreground: '4a9eff' },
-  ],
-  colors: {
-    'editor.background': '#1a1a2e',
-    'editor.foreground': '#e0e0e0',
-    'editor.lineHighlightBackground': '#16213e',
-    'editor.selectionBackground': '#e9456030',
-    'editorCursor.foreground': '#e94560',
-    'editorLineNumber.foreground': '#666680',
-    'editorLineNumber.activeForeground': '#e0e0e0',
-    'editorGutter.background': '#1a1a2e',
-    'editorWidget.background': '#16213e',
-    'editorWidget.border': '#ffffff1a',
-    'input.background': '#0f3460',
-    'input.border': '#ffffff1a',
-    'input.foreground': '#e0e0e0',
-    'list.activeSelectionBackground': '#e9456030',
-    'list.hoverBackground': '#ffffff0d',
-  }
-})
+// Apply initial theme (dark by default)
+let currentMonacoThemeName = ''
+
+export function applyMonacoTheme(theme: Parameters<typeof buildMonacoTheme>[0]): void {
+  const { name, data } = buildMonacoTheme(theme)
+  monaco.editor.defineTheme(name, data as monaco.editor.IStandaloneThemeData)
+  monaco.editor.setTheme(name)
+  currentMonacoThemeName = name
+}
+
+// Initialize with dark theme
+applyMonacoTheme(DARK_THEME)
+
+export function getCurrentMonacoThemeName(): string {
+  return currentMonacoThemeName
+}
 
 export const EXT_TO_LANG: Record<string, string> = {
   ts: 'typescript', tsx: 'typescriptreact',

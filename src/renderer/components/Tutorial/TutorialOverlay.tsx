@@ -241,7 +241,7 @@ export function TutorialOverlay() {
         <rect
           width="100%"
           height="100%"
-          fill="rgba(0,0,0,0.65)"
+          fill="var(--surface-spotlight)"
           mask="url(#tutorial-spotlight-mask)"
           style={{ pointerEvents: 'auto' }}
         />
@@ -250,7 +250,7 @@ export function TutorialOverlay() {
       {/* Spotlight border glow */}
       {spotlight && (
         <div
-          className="absolute rounded-xl border border-accent/30 shadow-lg shadow-accent/10 transition-all duration-300"
+          className="absolute rounded-xl border border-accent shadow-lg shadow-accent/10 transition-all duration-300"
           style={{
             left: spotlight.x,
             top: spotlight.y,
@@ -263,32 +263,32 @@ export function TutorialOverlay() {
 
       {/* Tooltip */}
       <div
-        className={`absolute z-10 w-[340px] rounded-xl border border-white/10 bg-surface-elevated p-5 shadow-2xl shadow-black/50 transition-opacity duration-200 ${
+        className={`absolute z-10 w-[340px] rounded-xl border border-border bg-surface-elevated p-5 shadow-2xl shadow-black/50 transition-opacity duration-200 ${
           visible ? 'opacity-100' : 'opacity-0'
         }`}
         style={{ ...tooltipStyle, pointerEvents: 'auto' }}
       >
         {/* Step counter */}
         <div className="flex items-center justify-between mb-3">
-          <span className="text-[10px] text-white/30 font-mono">
+          <span className="text-[10px] text-theme-muted font-mono">
             {tutorialStep + 1} of {totalSteps}
           </span>
           <button
             onClick={handleSkip}
-            className="text-[10px] text-white/30 hover:text-white/50 transition"
+            className="text-[10px] text-theme-muted hover:text-theme-muted transition"
           >
             Skip tour
           </button>
         </div>
 
         {/* Title */}
-        <h3 className="text-sm font-semibold text-white mb-2">{step.title}</h3>
+        <h3 className="text-sm font-semibold text-theme-primary mb-2">{step.title}</h3>
 
         {/* Description */}
-        <p className="text-xs text-white/60 leading-relaxed mb-4">{step.description}</p>
+        <p className="text-xs text-theme-tertiary leading-relaxed mb-4">{step.description}</p>
 
         {/* Progress bar */}
-        <div className="h-0.5 bg-white/5 rounded-full mb-4 overflow-hidden">
+        <div className="h-0.5 bg-border-subtle rounded-full mb-4 overflow-hidden">
           <div
             className="h-full bg-accent/60 rounded-full transition-all duration-300"
             style={{ width: `${((tutorialStep + 1) / totalSteps) * 100}%` }}
@@ -302,8 +302,8 @@ export function TutorialOverlay() {
             disabled={isFirst}
             className={`px-3 py-1.5 text-xs rounded-lg transition ${
               isFirst
-                ? 'text-white/15 cursor-not-allowed'
-                : 'text-white/50 hover:text-white/70 hover:bg-white/5'
+                ? 'text-theme-faint cursor-not-allowed'
+                : 'text-theme-muted hover:text-theme-secondary hover:bg-border-subtle'
             }`}
           >
             Back

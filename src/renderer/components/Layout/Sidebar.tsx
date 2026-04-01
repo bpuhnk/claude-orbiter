@@ -1,7 +1,10 @@
 import { useMemo, useState, useRef, useEffect } from 'react'
 import { useOrbiterStore } from '../../stores/orbiter-store'
 import { OpenProjectDialog } from '../OpenProjectDialog'
+import { CreateProjectDialog } from '../CreateProjectDialog'
 import { FocusModeSidebar } from './FocusModeSidebar'
+import { SettingsSidebar } from '../Settings/SettingsSidebar'
+import { StatusIndicator } from '../StatusIndicator'
 import type { CardState } from '../../../shared/types'
 
 // ─── Types for the sidebar tree ───
@@ -16,20 +19,20 @@ interface TreeChild {
 }
 
 interface ProjectTreeItem {
-  project: { id: string; name: string }
+  project: { id: string; name: string; docked?: boolean }
   children: TreeChild[]
 }
 
 // ─── Status dot color ───
 
 function statusColor(status?: string): string {
-  if (status === 'running') return 'bg-green-400'
-  if (status === 'idle') return 'bg-blue-400'
-  if (status === 'completed') return 'bg-gray-400'
-  if (status === 'error') return 'bg-red-400'
-  if (status === 'spawning') return 'bg-yellow-400'
-  if (status === 'stopped') return 'bg-gray-500'
-  return 'bg-gray-400'
+  if (status === 'running') return 'bg-status-running'
+  if (status === 'idle') return 'bg-status-idle'
+  if (status === 'completed') return 'bg-status-completed'
+  if (status === 'error') return 'bg-status-error'
+  if (status === 'spawning') return 'bg-status-spawning'
+  if (status === 'stopped') return 'bg-status-stopped'
+  return 'bg-status-completed'
 }
 
 // ─── Icon by node type ───
@@ -44,22 +47,22 @@ function ClaudeIcon({ className }: { className?: string }) {
 
 function NodeIcon({ type, status, shell }: { type: TreeChild['type'] | 'project' | 'claude-sub'; status?: string; shell?: string }) {
   if (type === 'project') {
-    return <span className="text-amber-400/70 text-[10px] flex-shrink-0">&#128193;</span>
+    return <span className="text-status-spawning text-[10px] flex-shrink-0">&#128193;</span>
   }
   if (type === 'claude' || type === 'claude-sub') {
-    return <span className={`h-1.5 w-1.5 rounded-full flex-shrink-0 ${statusColor(status)}`} />
+    return <StatusIndicator status={status || 'idle'} size="sm" />
   }
   if (type === 'terminal') {
     if (shell === 'claude') {
-      return <ClaudeIcon className={`w-2.5 h-2.5 flex-shrink-0 ${status === 'stopped' ? 'text-white/20' : 'text-accent/60'}`} />
+      return <ClaudeIcon className={`w-2.5 h-2.5 flex-shrink-0 ${status === 'stopped' ? 'text-theme-faint' : 'text-accent-muted'}`} />
     }
-    return <span className="text-[9px] text-green-400/60 font-mono flex-shrink-0">&gt;_</span>
+    return <span className="text-[9px] text-status-running/60 font-mono flex-shrink-0">&gt;_</span>
   }
   if (type === 'editor') {
-    return <span className="text-[9px] text-blue-400/60 flex-shrink-0">&lt;/&gt;</span>
+    return <span className="text-[9px] text-accent-info/60 flex-shrink-0">&lt;/&gt;</span>
   }
   if (type === 'quickcmds') {
-    return <span className="text-[9px] text-accent/60 font-mono flex-shrink-0">&gt;_</span>
+    return <span className="text-[9px] text-accent-muted font-mono flex-shrink-0">&gt;_</span>
   }
   return null
 }
@@ -80,7 +83,13 @@ function ChevronIcon({ open, className }: { open: boolean; className?: string })
 // ─── Sidebar ───
 
 export function Sidebar() {
+  const settingsMode = useOrbiterStore((s) => s.settingsModeActive)
   const focusModeProjectId = useOrbiterStore((s) => s.focusModeProjectId)
+
+  // Settings sidebar takes priority (stacks on top of focus mode)
+  if (settingsMode) {
+    return <SettingsSidebar />
+  }
 
   if (focusModeProjectId) {
     return <FocusModeSidebar projectId={focusModeProjectId} />
@@ -104,6 +113,19 @@ function NormalSidebar() {
 
   const [menuOpen, setMenuOpen] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [createDialogOpen, setCreateDialogOpen] = useState(false)
+
+  // Listen for keyboard shortcut / command palette events to open dialogs
+  useEffect(() => {
+    const openProject = () => setDialogOpen(true)
+    const createProject = () => setCreateDialogOpen(true)
+    window.addEventListener('orbiter:open-project-dialog', openProject)
+    window.addEventListener('orbiter:create-project-dialog', createProject)
+    return () => {
+      window.removeEventListener('orbiter:open-project-dialog', openProject)
+      window.removeEventListener('orbiter:create-project-dialog', createProject)
+    }
+  }, [])
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set())
   const menuRef = useRef<HTMLDivElement>(null)
 
@@ -242,10 +264,15 @@ function NormalSidebar() {
     setDialogOpen(true)
   }
 
+  const handleCreateProject = () => {
+    setMenuOpen(false)
+    setCreateDialogOpen(true)
+  }
+
   return (
-    <aside data-tour="sidebar" className="flex w-60 flex-col border-r border-white/10 bg-surface-card">
-      <div className="flex items-center justify-between border-b border-white/10 p-3">
-        <h1 className="text-sm font-semibold tracking-wide text-white/80">
+    <aside data-tour="sidebar" className="flex w-60 flex-col border-r border-border bg-surface-card">
+      <div className="flex items-center justify-between border-b border-border p-3">
+        <h1 className="text-sm font-semibold tracking-wide text-theme-secondary">
           Claude Orbiter
         </h1>
       </div>
@@ -261,27 +288,34 @@ function NormalSidebar() {
         </button>
 
         {menuOpen && (
-          <div className="absolute left-3 right-3 top-full mt-1 z-50 rounded-lg border border-white/10 bg-surface-elevated shadow-xl overflow-hidden">
+          <div className="absolute left-3 right-3 top-full mt-1 z-50 rounded-lg border border-border bg-surface-elevated shadow-xl overflow-hidden">
             <button
               onClick={handleSpawn}
-              className="w-full px-3 py-2.5 text-left text-sm text-white/80 hover:bg-white/10 transition flex items-center gap-2"
+              className="w-full px-3 py-2.5 text-left text-sm text-theme-secondary hover:bg-border transition flex items-center gap-2"
             >
               <span className="text-xs">&#9679;</span>
               New Claude
             </button>
             <button
               onClick={handleOpenProject}
-              className="w-full px-3 py-2.5 text-left text-sm text-white/80 hover:bg-white/10 transition flex items-center gap-2 border-t border-white/5"
+              className="w-full px-3 py-2.5 text-left text-sm text-theme-secondary hover:bg-border transition flex items-center gap-2 border-t border-border-subtle"
             >
               <span className="text-xs">&#128193;</span>
               Open Project
+            </button>
+            <button
+              onClick={handleCreateProject}
+              className="w-full px-3 py-2.5 text-left text-sm text-theme-secondary hover:bg-border transition flex items-center gap-2 border-t border-border-subtle"
+            >
+              <span className="text-xs">&#10010;</span>
+              Create Project
             </button>
             <button
               onClick={() => {
                 useOrbiterStore.getState().openQuickCommands()
                 setMenuOpen(false)
               }}
-              className="w-full px-3 py-2.5 text-left text-sm text-white/80 hover:bg-white/10 transition flex items-center gap-2 border-t border-white/5"
+              className="w-full px-3 py-2.5 text-left text-sm text-theme-secondary hover:bg-border transition flex items-center gap-2 border-t border-border-subtle"
             >
               <span className="text-xs font-mono">&gt;_</span>
               Quick Commands
@@ -293,33 +327,88 @@ function NormalSidebar() {
       <div className="flex-1 overflow-y-auto px-2">
         {/* Project Trees */}
         {projectTree.length > 0 && (
-          <div className="mb-2">
-            <div className="px-2 py-1.5 text-[10px] font-medium text-white/30 uppercase tracking-wider">Projects</div>
+          <div className="mb-2" role="tree" aria-label="Projects">
+            <div className="px-2 py-1.5 flex items-center justify-between">
+              <span className="text-[10px] font-medium text-theme-muted uppercase tracking-wider">Projects</span>
+              {projectList.length > 1 && (
+                <button
+                  onClick={() => {
+                    const anyDocked = projectList.some((p) => p.docked)
+                    if (anyDocked) useOrbiterStore.getState().undockAll()
+                    else useOrbiterStore.getState().dockAll()
+                  }}
+                  className="text-[9px] text-theme-faint hover:text-theme-muted transition"
+                >
+                  {projectList.some((p) => p.docked) ? 'Undock All' : 'Dock All'}
+                </button>
+              )}
+            </div>
             {projectTree.map(({ project, children }) => {
               const isExpanded = expandedProjects.has(project.id)
+              const isDocked = project.docked
               return (
                 <div key={project.id}>
                   {/* Project trunk */}
                   <div
-                    className="mb-0.5 w-full rounded-md px-2 py-1.5 text-left text-xs hover:bg-white/5 transition flex items-center gap-1.5 group cursor-pointer"
+                    role="treeitem"
+                    aria-expanded={isExpanded}
+                    aria-label={`${project.name}${isDocked ? ' (docked)' : ''}`}
+                    tabIndex={0}
+                    className="mb-0.5 w-full rounded-md px-2 py-1.5 text-left text-xs hover:bg-border-subtle transition flex items-center gap-1.5 group cursor-pointer"
                     onClick={() => handleFocus(project.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') { e.preventDefault(); handleFocus(project.id) }
+                      if (e.key === 'ArrowRight' && !isExpanded) { e.preventDefault(); toggleProject(project.id) }
+                      if (e.key === 'ArrowLeft' && isExpanded) { e.preventDefault(); toggleProject(project.id) }
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault()
+                        const next = e.currentTarget.nextElementSibling?.querySelector('[tabindex]') as HTMLElement
+                          || e.currentTarget.parentElement?.nextElementSibling?.querySelector('[tabindex]') as HTMLElement
+                        next?.focus()
+                      }
+                      if (e.key === 'ArrowUp') {
+                        e.preventDefault()
+                        const prev = e.currentTarget.previousElementSibling?.querySelector('[tabindex]') as HTMLElement
+                          || e.currentTarget.parentElement?.previousElementSibling?.querySelector('[role="treeitem"]:last-child') as HTMLElement
+                        prev?.focus()
+                      }
+                    }}
                   >
                     <button
                       onClick={(e) => { e.stopPropagation(); toggleProject(project.id) }}
-                      className="p-0 text-white/20 hover:text-white/50 transition flex-shrink-0"
+                      className="p-0 text-theme-faint hover:text-theme-muted transition flex-shrink-0"
                     >
                       <ChevronIcon open={isExpanded} className="w-3 h-3" />
                     </button>
                     <NodeIcon type="project" />
-                    <span className="truncate text-white/70 group-hover:text-white/90">{project.name}</span>
+                    <span className="truncate text-theme-tertiary group-hover:text-theme-primary">{project.name}</span>
                     <span className="ml-auto flex items-center gap-1 flex-shrink-0">
-                      {!isExpanded && children.length > 0 && (
-                        <span className="text-[9px] text-white/20">{children.length}</span>
+                      {isDocked && (
+                        <span className="text-[9px] text-accent-muted">docked</span>
                       )}
+                      {!isExpanded && !isDocked && children.length > 0 && (
+                        <span className="text-[9px] text-theme-faint">{children.length}</span>
+                      )}
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          if (isDocked) useOrbiterStore.getState().undockProject(project.id)
+                          else useOrbiterStore.getState().dockProject(project.id)
+                        }}
+                        title={isDocked ? 'Undock' : 'Dock'}
+                        className="p-0.5 text-theme-faint hover:text-theme-muted opacity-0 group-hover:opacity-100 transition"
+                      >
+                        <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                          {isDocked
+                            ? <path d="M8 2L4 6M8 2L12 6M8 14L4 10M8 14L12 10" />
+                            : <path d="M4 2L8 6M12 2L8 6M4 14L8 10M12 14L8 10" />
+                          }
+                        </svg>
+                      </button>
                       <button
                         onClick={(e) => { e.stopPropagation(); useOrbiterStore.getState().enterFocusMode(project.id) }}
                         title="Focus Mode"
-                        className="p-0.5 text-white/20 hover:text-white/50 opacity-0 group-hover:opacity-100 transition"
+                        className="p-0.5 text-theme-faint hover:text-theme-muted opacity-0 group-hover:opacity-100 transition"
                       >
                         <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                           <path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4" />
@@ -328,7 +417,7 @@ function NormalSidebar() {
                       <button
                         onClick={(e) => { e.stopPropagation(); useOrbiterStore.getState().dismissProject(project.id) }}
                         title="Close Project"
-                        className="p-0.5 text-white/20 hover:text-red-400 opacity-0 group-hover:opacity-100 transition"
+                        className="p-0.5 text-theme-faint hover:text-red-400 opacity-0 group-hover:opacity-100 transition"
                       >
                         <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                           <path d="M4 4l8 8M12 4l-8 8" />
@@ -337,37 +426,46 @@ function NormalSidebar() {
                     </span>
                   </div>
 
-                  {/* Children */}
-                  {isExpanded && children.map((child) => (
-                    <div key={child.id}>
-                      {/* Direct child */}
-                      <button
-                        className={`mb-0.5 w-full rounded-md py-1 text-left text-[11px] hover:bg-white/5 transition flex items-center gap-1.5 ${
-                          child.type === 'claude' && selectedCardId === child.id ? 'bg-white/10 text-white' : 'text-white/50 hover:text-white/70'
-                        }`}
-                        style={{ paddingLeft: '28px' }}
-                        onClick={() => child.type === 'claude' ? handleCardFocus(child.id) : handleFocus(child.id)}
-                      >
-                        <NodeIcon type={child.type} status={child.status} shell={child.shell} />
-                        <span className="truncate">{child.label}</span>
-                      </button>
-
-                      {/* Sub-agent children */}
-                      {child.subChildren.map((sub) => (
-                        <button
-                          key={sub.id}
-                          className={`mb-0.5 w-full rounded-md py-1 text-left text-[11px] hover:bg-white/5 transition flex items-center gap-1.5 ${
-                            selectedCardId === sub.id ? 'bg-white/10 text-white' : 'text-white/40 hover:text-white/60'
-                          }`}
-                          style={{ paddingLeft: '44px' }}
-                          onClick={() => handleCardFocus(sub.id)}
-                        >
-                          <NodeIcon type="claude-sub" status={sub.status} />
-                          <span className="truncate">{sub.label}</span>
-                        </button>
+                  {/* Children (hidden when docked) */}
+                  {isExpanded && !isDocked && (
+                    <div role="group">
+                      {children.map((child) => (
+                        <div key={child.id}>
+                          <button
+                            role="treeitem"
+                            tabIndex={0}
+                            aria-label={`${child.label} (${child.type}${child.status ? ', ' + child.status : ''})`}
+                            className={`mb-0.5 w-full rounded-md py-1 text-left text-[11px] hover:bg-border-subtle transition flex items-center gap-1.5 ${
+                              child.type === 'claude' && selectedCardId === child.id ? 'bg-border text-theme-primary' : 'text-theme-muted hover:text-theme-tertiary'
+                            }`}
+                            style={{ paddingLeft: '28px' }}
+                            onClick={() => child.type === 'claude' ? handleCardFocus(child.id) : handleFocus(child.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') { e.preventDefault(); child.type === 'claude' ? handleCardFocus(child.id) : handleFocus(child.id) }
+                              if (e.key === 'ArrowDown') { e.preventDefault(); (e.currentTarget.closest('div')?.nextElementSibling?.querySelector('[tabindex]') as HTMLElement)?.focus() }
+                              if (e.key === 'ArrowUp') { e.preventDefault(); (e.currentTarget.closest('div')?.previousElementSibling?.querySelector('[tabindex]') as HTMLElement)?.focus() }
+                            }}
+                          >
+                            <NodeIcon type={child.type} status={child.status} shell={child.shell} />
+                            <span className="truncate">{child.label}</span>
+                          </button>
+                          {child.subChildren.map((sub) => (
+                            <button
+                              key={sub.id}
+                              className={`mb-0.5 w-full rounded-md py-1 text-left text-[11px] hover:bg-border-subtle transition flex items-center gap-1.5 ${
+                                selectedCardId === sub.id ? 'bg-border text-theme-primary' : 'text-theme-muted hover:text-theme-tertiary'
+                              }`}
+                              style={{ paddingLeft: '44px' }}
+                              onClick={() => handleCardFocus(sub.id)}
+                            >
+                              <NodeIcon type="claude-sub" status={sub.status} />
+                              <span className="truncate">{sub.label}</span>
+                            </button>
+                          ))}
+                        </div>
                       ))}
                     </div>
-                  ))}
+                  )}
                 </div>
               )
             })}
@@ -377,23 +475,23 @@ function NormalSidebar() {
         {/* Standalone Claude instances (no project) */}
         {standaloneCards.length > 0 && (
           <div>
-            <div className="px-2 py-1.5 text-[10px] font-medium text-white/30 uppercase tracking-wider">Claude</div>
+            <div className="px-2 py-1.5 text-[10px] font-medium text-theme-muted uppercase tracking-wider">Claude</div>
             {standaloneCards.map((card) => (
               <button
                 key={card.id}
                 onClick={() => handleCardFocus(card.id)}
                 className={`mb-1 w-full rounded-md px-3 py-2 text-left text-xs transition ${
                   selectedCardId === card.id
-                    ? 'bg-surface-elevated text-white'
-                    : 'text-white/60 hover:bg-white/5 hover:text-white/80'
+                    ? 'bg-surface-elevated text-theme-primary'
+                    : 'text-theme-tertiary hover:bg-border-subtle hover:text-theme-secondary'
                 }`}
               >
                 <div className="flex items-center gap-2">
-                  <span className={`h-2 w-2 rounded-full ${statusColor(card.status)}`} />
+                  <StatusIndicator status={card.status} size="sm" />
                   <span className="truncate">{card.label}</span>
                 </div>
                 {card.costUsd > 0 && (
-                  <div className="mt-0.5 text-[10px] text-white/40">
+                  <div className="mt-0.5 text-[10px] text-theme-muted">
                     ${card.costUsd.toFixed(4)}
                   </div>
                 )}
@@ -403,17 +501,29 @@ function NormalSidebar() {
         )}
       </div>
 
-      {/* Replay Tutorial */}
-      <div className="border-t border-white/5 p-3">
+      {/* Footer: Settings + Tutorial */}
+      <div className="border-t border-border-subtle p-3 flex items-center justify-between">
+        <button
+          onClick={() => useOrbiterStore.getState().enterSettings()}
+          className="flex items-center gap-1.5 text-[11px] text-theme-muted hover:text-theme-secondary transition"
+          title="Settings (Ctrl+,)"
+        >
+          <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="8" cy="8" r="3" />
+            <path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41" />
+          </svg>
+          Settings
+        </button>
         <button
           onClick={() => useOrbiterStore.getState().startTutorial()}
-          className="w-full text-[11px] text-white/25 hover:text-white/50 transition text-center py-1"
+          className="w-full text-[11px] text-theme-faint hover:text-theme-muted transition text-center py-1"
         >
           Replay Tutorial
         </button>
       </div>
 
       {dialogOpen && <OpenProjectDialog onClose={() => setDialogOpen(false)} />}
+      {createDialogOpen && <CreateProjectDialog onClose={() => setCreateDialogOpen(false)} />}
     </aside>
   )
 }

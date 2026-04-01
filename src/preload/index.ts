@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import type { OrbiterAPI, SpawnConfig, CLIEvent, SubAgentInfo, SubAgentCompletedInfo, FileTreeEntry, FsChangeEvent, SessionData, TerminalSpawnConfig } from '../shared/types'
 
 const api: OrbiterAPI = {
@@ -175,7 +175,37 @@ const api: OrbiterAPI = {
 
   stopFileServer: (serverId: string) => {
     return ipcRenderer.invoke('file-server:stop', serverId)
-  }
+  },
+
+  // Git
+  gitInit: (cwd: string) => {
+    return ipcRenderer.invoke('git:init', cwd)
+  },
+
+  // Filesystem
+  stat: (filePath: string) => {
+    return ipcRenderer.invoke('fs:stat', filePath)
+  },
+
+  // Theme
+  setNativeTheme: (themeType: 'dark' | 'light') => {
+    ipcRenderer.send('theme:set-native', themeType)
+  },
+
+  // Zoom
+  getZoomFactor: () => webFrame.getZoomFactor(),
+  setZoomFactor: (factor: number) => webFrame.setZoomFactor(factor),
+
+  // Settings
+  getSettings: () => {
+    return ipcRenderer.invoke('settings:get')
+  },
+  updateSettings: (partial: Record<string, unknown>) => {
+    return ipcRenderer.invoke('settings:update', partial)
+  },
+  resetSettings: () => {
+    return ipcRenderer.invoke('settings:reset')
+  },
 }
 
 contextBridge.exposeInMainWorld('api', api)

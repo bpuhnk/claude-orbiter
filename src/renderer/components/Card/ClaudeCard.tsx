@@ -7,6 +7,7 @@ import { CardBody } from './CardBody'
 import { CardInput } from './CardInput'
 import { CardHandles } from './CardHandles'
 import { ResizeGrip } from './ResizeGrip'
+import { useNodeZoom } from './FontScaleControl'
 
 const terminalStatuses = new Set(['completed', 'error', 'stopped'])
 
@@ -35,13 +36,16 @@ export function ClaudeCard({ id }: NodeProps) {
   const isDead = terminalStatuses.has(card.status)
   const isSubAgent = card.parentCardId !== null
   const isCollapsed = isDead ? !expanded : expanded
+  const zoom = useNodeZoom(id)
 
   return (
     <div
+      role="region"
+      aria-label={`Claude card: ${card.label}`}
       className={`relative rounded-xl border bg-surface-card shadow-2xl shadow-black/30 transition-opacity duration-300 ${
-        isDead && !expanded ? 'opacity-50 border-white/5' : 'opacity-100 border-white/10'
+        isDead && !expanded ? 'opacity-50 border-border-subtle' : 'opacity-100 border-border'
       }`}
-      style={{ width: size.width, height: isCollapsed ? 'auto' : size.height }}
+      style={{ width: size.width / zoom, height: isCollapsed ? 'auto' : size.height / zoom, zoom }}
     >
       <CardHandles />
 
@@ -58,7 +62,7 @@ export function ClaudeCard({ id }: NodeProps) {
       </div>
       <div className="nodrag nowheel flex flex-col overflow-hidden" style={{ height: isCollapsed ? 0 : `calc(100% - 41px)`, display: isCollapsed ? 'none' : undefined }}>
         {inFocusMode ? (
-          <div className="flex items-center justify-center h-full text-white/20 text-xs">
+          <div className="flex items-center justify-center h-full text-theme-faint text-xs">
             Viewing in Focus Mode
           </div>
         ) : (

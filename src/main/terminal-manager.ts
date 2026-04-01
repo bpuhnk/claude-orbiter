@@ -1,5 +1,6 @@
 import { BrowserWindow } from 'electron'
 import type { TerminalSpawnConfig } from '../shared/types'
+import { getSettings } from './settings-manager'
 
 // node-pty is a native module — must be require()'d, not imported
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -39,7 +40,9 @@ export class TerminalManager {
       shell = 'claude'
       args = config.model ? ['--model', config.model] : []
     } else {
-      shell = config.shell || process.env.SHELL || '/bin/bash'
+      // Priority: explicit config > settings override > $SHELL > /bin/bash
+      const settings = getSettings()
+      shell = config.shell || settings.terminal.shell || process.env.SHELL || '/bin/bash'
       args = ['--login']
     }
 

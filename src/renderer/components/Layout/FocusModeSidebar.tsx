@@ -125,19 +125,19 @@ export function FocusModeSidebar({ projectId }: { projectId: string }) {
   if (!project) return null
 
   return (
-    <aside ref={sidebarRef} data-tour="focus-sidebar" className="relative flex w-60 flex-col border-r border-white/10 bg-surface-card">
+    <aside ref={sidebarRef} data-tour="focus-sidebar" className="relative flex w-60 flex-col border-r border-border bg-surface-card">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-white/10 p-3">
+      <div className="flex items-center justify-between border-b border-border p-3">
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-sm flex-shrink-0">&#128193;</span>
-          <span className="text-sm font-semibold text-white/80 truncate">
+          <span className="text-sm font-semibold text-theme-secondary truncate">
             {project.name}
           </span>
         </div>
         <button
           onClick={() => useOrbiterStore.getState().exitFocusMode()}
           title="Exit Focus Mode"
-          className="p-1 text-white/30 hover:text-white/60 hover:bg-white/10 rounded transition flex-shrink-0"
+          className="p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border rounded transition flex-shrink-0"
         >
           <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
             <path d="M4 2H2v4M12 2h2v4M4 14H2v-4M12 14h2v-4" />
@@ -146,18 +146,18 @@ export function FocusModeSidebar({ projectId }: { projectId: string }) {
       </div>
 
       {/* Toolbar */}
-      <div className="flex items-center gap-1 px-2 py-1 border-b border-white/5">
+      <div className="flex items-center gap-1 px-2 py-1 border-b border-border-subtle">
         <button
           onClick={() => setCreating({ parentPath: project.path, type: 'file' })}
           title="New File"
-          className="px-1.5 py-0.5 text-[10px] text-white/30 hover:text-white/60 hover:bg-white/10 rounded transition"
+          className="px-1.5 py-0.5 text-[10px] text-theme-muted hover:text-theme-tertiary hover:bg-border rounded transition"
         >
           +&#128196;
         </button>
         <button
           onClick={() => setCreating({ parentPath: project.path, type: 'folder' })}
           title="New Folder"
-          className="px-1.5 py-0.5 text-[10px] text-white/30 hover:text-white/60 hover:bg-white/10 rounded transition"
+          className="px-1.5 py-0.5 text-[10px] text-theme-muted hover:text-theme-tertiary hover:bg-border rounded transition"
         >
           +&#128193;
         </button>
@@ -169,7 +169,7 @@ export function FocusModeSidebar({ projectId }: { projectId: string }) {
         onContextMenu={(e) => handleContextMenu(e, null, project.path)}
       >
         {loading ? (
-          <div className="flex h-full items-center justify-center text-white/30">
+          <div className="flex h-full items-center justify-center text-theme-muted">
             Loading...
           </div>
         ) : (

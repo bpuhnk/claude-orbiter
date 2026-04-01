@@ -2,6 +2,16 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ─── Custom Fonts ─── */
+
+@font-face {
+  font-family: 'OpenDyslexic';
+  src: url('./assets/fonts/OpenDyslexic-Regular.woff2') format('woff2');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen,
@@ -17,16 +27,16 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
+  background: var(--text-faint);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: var(--text-muted);
 }
 
 /* Markdown body inside cards */
 .markdown-body {
-  color: rgba(255, 255, 255, 0.8);
+  color: var(--text-secondary);
   font-size: 12px;
   line-height: 1.6;
   word-wrap: break-word;
@@ -40,7 +50,7 @@ body {
 .markdown-body h2,
 .markdown-body h3,
 .markdown-body h4 {
-  color: rgba(255, 255, 255, 0.9);
+  color: var(--text-primary);
   font-weight: 600;
   margin: 0.6em 0 0.3em;
 }
@@ -50,7 +60,7 @@ body {
 .markdown-body h3 { font-size: 1em; }
 
 .markdown-body code {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--border-subtle);
   border-radius: 3px;
   padding: 0.15em 0.35em;
   font-size: 0.9em;
@@ -58,8 +68,8 @@ body {
 }
 
 .markdown-body pre {
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: color-mix(in srgb, var(--surface-background) 70%, black);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   padding: 0.6em 0.8em;
   margin: 0.5em 0;
@@ -84,10 +94,10 @@ body {
 }
 
 .markdown-body blockquote {
-  border-left: 3px solid rgba(233, 69, 96, 0.4);
+  border-left: 3px solid var(--border-accent);
   padding-left: 0.8em;
   margin: 0.5em 0;
-  color: rgba(255, 255, 255, 0.6);
+  color: var(--text-tertiary);
 }
 
 .markdown-body table {
@@ -98,18 +108,18 @@ body {
 
 .markdown-body th,
 .markdown-body td {
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--border-default);
   padding: 0.3em 0.6em;
   text-align: left;
 }
 
 .markdown-body th {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--border-subtle);
   font-weight: 600;
 }
 
 .markdown-body a {
-  color: #e94560;
+  color: var(--text-link);
   text-decoration: none;
 }
 
@@ -119,12 +129,12 @@ body {
 
 .markdown-body hr {
   border: none;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 1px solid var(--border-default);
   margin: 0.6em 0;
 }
 
 .markdown-body strong {
-  color: rgba(255, 255, 255, 0.95);
+  color: var(--text-primary);
 }
 
 /* Override highlight.js background to match our theme */
@@ -134,15 +144,15 @@ body {
 
 /* Git diff gutter decorations for Monaco editor */
 .git-gutter-add {
-  border-left: 3px solid #4ecca3;
+  border-left: 3px solid var(--diff-added);
   margin-left: 3px;
 }
 .git-gutter-modify {
-  border-left: 3px solid #f0c040;
+  border-left: 3px solid var(--diff-modified);
   margin-left: 3px;
 }
 .git-gutter-delete {
-  border-left: 3px solid #e94560;
+  border-left: 3px solid var(--diff-deleted);
   margin-left: 3px;
 }
 
@@ -153,4 +163,105 @@ body {
 .scrollbar-none {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* ─── Highlight.js Theme (driven by CSS variables) ─── */
+
+.hljs {
+  color: var(--syntax-function);
+}
+.hljs-comment,
+.hljs-quote {
+  color: var(--syntax-comment);
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-addition {
+  color: var(--syntax-keyword);
+}
+.hljs-string,
+.hljs-meta .hljs-string,
+.hljs-regexp,
+.hljs-selector-attr,
+.hljs-selector-pseudo {
+  color: var(--syntax-string);
+}
+.hljs-number,
+.hljs-literal,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-tag .hljs-attr {
+  color: var(--syntax-number);
+}
+.hljs-type,
+.hljs-built_in,
+.hljs-title,
+.hljs-section,
+.hljs-name,
+.hljs-selector-id,
+.hljs-selector-class {
+  color: var(--syntax-type);
+}
+.hljs-subst,
+.hljs-property,
+.hljs-params {
+  color: var(--syntax-function);
+}
+.hljs-deletion {
+  color: var(--diff-deleted);
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: bold;
+}
+
+/* ─── Terminal card chrome override ─── */
+/* Terminal/browser cards use their own text/border tokens so theme authors can control them */
+
+[data-theme-type="dark"] {
+  --text-primary: var(--terminal-chrome-text);
+  --text-secondary: var(--terminal-chrome-text-secondary);
+  --text-tertiary: var(--terminal-chrome-text-tertiary);
+  --text-muted: var(--terminal-chrome-text-muted);
+  --text-faint: var(--terminal-chrome-text-faint);
+  --border-default: var(--terminal-chrome-border);
+  --border-subtle: var(--terminal-chrome-border-subtle);
+}
+
+/* ─── Accessibility: Reduced Motion ─── */
+
+.reduced-motion *,
+.reduced-motion *::before,
+.reduced-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}
+
+/* ─── Accessibility: Dyslexia Font ─── */
+
+.dyslexia-font {
+  font-family: 'OpenDyslexic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+}
+
+/* ─── Accessibility: Focus Indicators ─── */
+
+/* keyboard-only mode (default): show focus rings only on :focus-visible (keyboard nav) */
+:root:not(.focus-always) *:focus {
+  outline: none;
+}
+:root:not(.focus-always) *:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* always mode: all focus states get visible rings */
+:root.focus-always *:focus {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+  border-radius: 2px;
 }

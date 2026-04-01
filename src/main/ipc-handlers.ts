@@ -1,5 +1,5 @@
-import { ipcMain, app, dialog, shell, type BrowserWindow } from 'electron'
-import { readdir, readFile, writeFile, mkdir, rm, rename } from 'fs/promises'
+import { ipcMain, app, dialog, shell, nativeTheme, type BrowserWindow } from 'electron'
+import { readdir, readFile, writeFile, mkdir, rm, rename, stat } from 'fs/promises'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { join } from 'path'
@@ -10,6 +10,7 @@ import { ClaudeProcessManager } from './claude-process-manager'
 import { TerminalManager } from './terminal-manager'
 import { FileServerManager } from './file-server'
 import { saveSession, loadSession, listSessions, deleteSession } from './session-manager'
+import * as settingsManager from './settings-manager'
 import type { SpawnConfig, FileTreeEntry, SessionData, TerminalSpawnConfig } from '../shared/types'
 
 let manager: ClaudeProcessManager | null = null
@@ -234,6 +235,24 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     }
   })
 
+  ipcMain.handle('git:init', async (_event, cwd: string) => {
+    try {
+      await execFileAsync('git', ['init'], { cwd })
+      return { success: true }
+    } catch (err: any) {
+      return { success: false, error: err.message }
+    }
+  })
+
+  ipcMain.handle('fs:stat', async (_event, filePath: string) => {
+    try {
+      const stats = await stat(filePath)
+      return { exists: true, isDirectory: stats.isDirectory() }
+    } catch {
+      return { exists: false, isDirectory: false }
+    }
+  })
+
   // ─── Session Persistence ───
 
   ipcMain.handle('session:save', async (_event, data: SessionData) => {
@@ -254,6 +273,26 @@ export function registerIpcHandlers(window: BrowserWindow): void {
 
   ipcMain.handle('session:delete', async (_event, name: string) => {
     return deleteSession(name)
+  })
+
+  // ─── Settings ───
+
+  ipcMain.handle('settings:get', () => {
+    return settingsManager.getSettings()
+  })
+
+  ipcMain.handle('settings:update', (_event, partial: Record<string, unknown>) => {
+    return settingsManager.updateSettings(partial)
+  })
+
+  ipcMain.handle('settings:reset', () => {
+    return settingsManager.resetSettings()
+  })
+
+  // ─── Theme ───
+
+  ipcMain.on('theme:set-native', (_event, themeType: 'dark' | 'light') => {
+    nativeTheme.themeSource = themeType
   })
 
   // ─── File Server ───

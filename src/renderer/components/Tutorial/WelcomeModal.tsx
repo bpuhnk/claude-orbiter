@@ -30,41 +30,41 @@ export function WelcomeModal() {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={handleSkip}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ backgroundColor: 'var(--surface-overlay)' }} onClick={handleSkip}>
       <div
-        className="w-[440px] rounded-2xl border border-white/10 bg-surface-card p-8 shadow-2xl shadow-black/50"
+        className="w-[440px] rounded-2xl border border-border bg-surface-card p-8 shadow-2xl shadow-black/50"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Logo / Brand */}
         <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-xl bg-accent/20 flex items-center justify-center">
+          <div className="w-10 h-10 rounded-xl bg-accent-subtle flex items-center justify-center">
             <svg viewBox="0 0 16 16" fill="none" className="w-5 h-5 text-accent" stroke="currentColor" strokeWidth="1.2">
               <circle cx="8" cy="8" r="3" />
               <ellipse cx="8" cy="8" rx="7" ry="3" transform="rotate(-30 8 8)" />
             </svg>
           </div>
           <div>
-            <h1 className="text-lg font-bold text-white">Claude Orbiter</h1>
-            <p className="text-xs text-white/40">AI-powered development workspace</p>
+            <h1 className="text-lg font-bold text-theme-primary">Claude Orbiter</h1>
+            <p className="text-xs text-theme-muted">AI-powered development workspace</p>
           </div>
         </div>
 
         {/* Welcome text */}
-        <p className="text-sm text-white/70 mb-2">
+        <p className="text-sm text-theme-secondary mb-2">
           Welcome! Orbiter gives you an infinite canvas where AI instances, terminals, editors, and browsers live as cards you can arrange freely.
         </p>
-        <p className="text-sm text-white/50 mb-6">
+        <p className="text-sm text-theme-muted mb-6">
           Take a quick tour to learn how everything works, or jump right in.
         </p>
 
         {/* Actions */}
         <div className="flex items-center justify-between">
-          <label className="flex items-center gap-2 text-xs text-white/30 cursor-pointer select-none">
+          <label className="flex items-center gap-2 text-xs text-theme-muted cursor-pointer select-none">
             <input
               type="checkbox"
               checked={dontShow}
               onChange={(e) => setDontShow(e.target.checked)}
-              className="rounded border-white/20 bg-white/5 text-accent focus:ring-accent/30"
+              className="rounded border-border bg-border-subtle text-accent focus:ring-accent"
             />
             Don't show again
           </label>
@@ -72,7 +72,7 @@ export function WelcomeModal() {
           <div className="flex items-center gap-2">
             <button
               onClick={handleSkip}
-              className="px-4 py-2 text-sm text-white/50 hover:text-white/70 transition rounded-lg"
+              className="px-4 py-2 text-sm text-theme-muted hover:text-theme-secondary transition rounded-lg"
             >
               Skip
             </button>

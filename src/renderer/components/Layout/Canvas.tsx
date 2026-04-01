@@ -24,7 +24,7 @@ import { TutorialCanvasController } from '../Tutorial/TutorialOverlay'
 const nodeTypes = { claudeCard: ClaudeCard, projectCard: ProjectCard, terminalCard: TerminalCard, quickCommandsCard: QuickCommandsCard, editorCard: EditorCard, browserCard: BrowserCard }
 
 // Approximate card dimensions for center-point calculation
-const NODE_WIDTHS: Record<string, number> = { claudeCard: 380, projectCard: 320, terminalCard: 480, quickCommandsCard: 300, editorCard: 600, browserCard: 640 }
+const NODE_WIDTHS: Record<string, number> = { claudeCard: 380, projectCard: 400, terminalCard: 480, quickCommandsCard: 300, editorCard: 600, browserCard: 640 }
 const NODE_HEIGHTS: Record<string, number> = { claudeCard: 400, projectCard: 380, terminalCard: 320, quickCommandsCard: 320, editorCard: 450, browserCard: 480 }
 
 function getHandlePair(
@@ -69,19 +69,23 @@ function getHandlePair(
 
 function buildNodes(
   cards: Record<string, { id: string; position?: { x: number; y: number } }>,
-  projects: Record<string, { id: string; position?: { x: number; y: number } }>,
+  projects: Record<string, { id: string; position?: { x: number; y: number }; docked?: boolean }>,
   terminals: Record<string, { id: string; position?: { x: number; y: number } }>,
   quickCommands: Record<string, { id: string; position?: { x: number; y: number } }>,
   editors: Record<string, { id: string; position?: { x: number; y: number } }>,
-  browsers: Record<string, { id: string; position?: { x: number; y: number } }>
+  browsers: Record<string, { id: string; position?: { x: number; y: number } }>,
+  dockedChildIds?: Set<string>
 ): Node[] {
+  const isHidden = (id: string) => dockedChildIds?.has(id) || false
+
   const cardNodes = Object.values(cards).map((card, i) => ({
     id: card.id,
     type: 'claudeCard',
     position: card.position || { x: 100 + i * 420, y: 100 },
     data: {},
     draggable: true,
-    dragHandle: '.drag-handle__claude'
+    dragHandle: '.drag-handle__claude',
+    hidden: isHidden(card.id)
   }))
 
   const projectNodes = Object.values(projects).map((project) => ({
@@ -99,7 +103,8 @@ function buildNodes(
     position: terminal.position || { x: 100, y: 100 },
     data: {},
     draggable: true,
-    dragHandle: '.drag-handle__terminal'
+    dragHandle: '.drag-handle__terminal',
+    hidden: isHidden(terminal.id)
   }))
 
   const quickCommandNodes = Object.values(quickCommands).map((qc) => ({
@@ -108,7 +113,8 @@ function buildNodes(
     position: qc.position || { x: 50, y: 100 },
     data: {},
     draggable: true,
-    dragHandle: '.drag-handle__quickcmds'
+    dragHandle: '.drag-handle__quickcmds',
+    hidden: isHidden(qc.id)
   }))
 
   const editorNodes = Object.values(editors).map((editor) => ({
@@ -117,7 +123,8 @@ function buildNodes(
     position: editor.position || { x: 100, y: 100 },
     data: {},
     draggable: true,
-    dragHandle: '.drag-handle__editor'
+    dragHandle: '.drag-handle__editor',
+    hidden: isHidden(editor.id)
   }))
 
   const browserNodes = Object.values(browsers).map((browser) => ({
@@ -126,7 +133,8 @@ function buildNodes(
     position: browser.position || { x: 100, y: 100 },
     data: {},
     draggable: true,
-    dragHandle: '.drag-handle__browser'
+    dragHandle: '.drag-handle__browser',
+    hidden: isHidden(browser.id)
   }))
 
   return [...projectNodes, ...cardNodes, ...terminalNodes, ...quickCommandNodes, ...editorNodes, ...browserNodes]
@@ -144,12 +152,32 @@ function CanvasInner() {
   const zoomToNodeId = useOrbiterStore((s) => s.zoomToNodeId)
   const reactFlow = useReactFlow()
 
-  const [nodes, setNodes] = useState<Node[]>(() => buildNodes(cards, projects, terminals, quickCommands, editors, browsers))
+  // Compute which nodes belong to docked projects
+  const { dockedChildIds, dockedChildToProject } = useMemo(() => {
+    const childIds = new Set<string>()
+    const childToProject = new Map<string, string>()
+    for (const project of Object.values(projects)) {
+      if (!project.docked) continue
+      const collectChildren = (parentId: string) => {
+        for (const conn of connections) {
+          if (conn.source === parentId && !childIds.has(conn.target)) {
+            childIds.add(conn.target)
+            childToProject.set(conn.target, project.id)
+            collectChildren(conn.target)
+          }
+        }
+      }
+      collectChildren(project.id)
+    }
+    return { dockedChildIds: childIds, dockedChildToProject: childToProject }
+  }, [projects, connections])
+
+  const [nodes, setNodes] = useState<Node[]>(() => buildNodes(cards, projects, terminals, quickCommands, editors, browsers, dockedChildIds))
   const knownIds = useRef<Set<string>>(new Set())
 
   // Sync new/removed nodes from store, preserve drag positions for existing nodes
   useEffect(() => {
-    const storeNodes = buildNodes(cards, projects, terminals, quickCommands, editors, browsers)
+    const storeNodes = buildNodes(cards, projects, terminals, quickCommands, editors, browsers, dockedChildIds)
     const newIds = new Set(storeNodes.map((n) => n.id))
 
     setNodes((prev) => {
@@ -164,7 +192,7 @@ function CanvasInner() {
       knownIds.current = newIds
       return merged
     })
-  }, [cards, projects, terminals, quickCommands, editors, browsers])
+  }, [cards, projects, terminals, quickCommands, editors, browsers, dockedChildIds])
 
   // Focus on a node when focusNodeId changes
   useEffect(() => {
@@ -203,33 +231,47 @@ function CanvasInner() {
   const edges: Edge[] = useMemo(() => {
     const nodeMap = new Map(nodes.map((n) => [n.id, n]))
 
-    return connections.map((conn) => {
-      const targetCard = cards[conn.target]
-      const targetTerminal = terminals[conn.target]
-      const isDead = (targetCard && (
-        targetCard.status === 'completed' ||
-        targetCard.status === 'error' ||
-        targetCard.status === 'stopped'
-      )) || (targetTerminal && targetTerminal.status === 'stopped')
+    return connections
+      .map((conn) => {
+        // If both source and target are docked children of the same project, skip the edge
+        const sourceProject = dockedChildToProject.get(conn.source)
+        const targetProject = dockedChildToProject.get(conn.target)
+        if (sourceProject && targetProject && sourceProject === targetProject) return null
 
-      const sourceNode = nodeMap.get(conn.source)
-      const targetNode = nodeMap.get(conn.target)
-      const { sourceHandle, targetHandle } = getHandlePair(sourceNode, targetNode)
+        // Reroute edges to/from docked children to their project node
+        const source = sourceProject || conn.source
+        const target = targetProject || conn.target
 
-      return {
-        id: `edge-${conn.source}-${conn.target}`,
-        source: conn.source,
-        target: conn.target,
-        sourceHandle,
-        targetHandle,
-        animated: !isDead,
-        style: isDead
-          ? { stroke: '#ffffff20', strokeWidth: 1, strokeDasharray: '6 4' }
-          : { stroke: '#e94560', strokeWidth: 2 },
-        type: 'default'
-      }
-    })
-  }, [connections, cards, terminals, nodes])
+        // Skip edges that would be self-referential after rerouting (project → itself)
+        if (source === target) return null
+
+        const targetCard = cards[conn.target]
+        const targetTerminal = terminals[conn.target]
+        const isDead = (targetCard && (
+          targetCard.status === 'completed' ||
+          targetCard.status === 'error' ||
+          targetCard.status === 'stopped'
+        )) || (targetTerminal && targetTerminal.status === 'stopped')
+
+        const sourceNode = nodeMap.get(source)
+        const targetNode = nodeMap.get(target)
+        const { sourceHandle, targetHandle } = getHandlePair(sourceNode, targetNode)
+
+        return {
+          id: `edge-${conn.source}-${conn.target}`,
+          source,
+          target,
+          sourceHandle,
+          targetHandle,
+          animated: !isDead,
+          style: isDead
+            ? { stroke: 'var(--canvas-edge-inactive)', strokeWidth: 1, strokeDasharray: '6 4' }
+            : { stroke: 'var(--canvas-edge-active)', strokeWidth: 2 },
+          type: 'default'
+        }
+      })
+      .filter(Boolean) as Edge[]
+  }, [connections, cards, terminals, nodes, dockedChildToProject])
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     setNodes((nds) => applyNodeChanges(changes, nds))
@@ -272,9 +314,9 @@ function CanvasInner() {
       minZoom={0.2}
       maxZoom={2}
     >
-      <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#ffffff10" />
+      <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--canvas-dots)" />
       <Controls
-        className="!bg-surface-card !border-white/10 !shadow-none [&>button]:!bg-surface-card [&>button]:!border-white/10 [&>button]:!text-white/60"
+        className="!bg-surface-card !border-border !shadow-none [&>button]:!bg-surface-card [&>button]:!border-border [&>button]:!text-theme-tertiary"
       />
       <TutorialCanvasController />
     </ReactFlow>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
-import { monaco, getLanguageFromPath } from '../lib/monaco-setup'
+import { monaco, getLanguageFromPath, getCurrentMonacoThemeName } from '../lib/monaco-setup'
+import { useSettingsStore } from '../stores/settings-store'
 import type { EditorTab } from '../../shared/types'
 
 interface UseMonacoEditorOptions {
@@ -95,16 +96,17 @@ export function useMonacoEditor(options: UseMonacoEditorOptions) {
 
     // Create editor if it doesn't exist yet
     if (!editor) {
+      const editorSettings = useSettingsStore.getState().editor
       editor = monaco.editor.create(containerRef.current, {
-        theme: 'orbiter-dark',
-        minimap: { enabled: true, scale: 1 },
-        fontSize: 12,
-        fontFamily: "'Fira Code', 'Cascadia Code', Menlo, Monaco, 'Courier New', monospace",
+        theme: getCurrentMonacoThemeName(),
+        minimap: { enabled: editorSettings.minimap, scale: 1 },
+        fontSize: editorSettings.fontSize,
+        fontFamily: editorSettings.fontFamily,
         fontLigatures: true,
         scrollBeyondLastLine: false,
         automaticLayout: false,
-        tabSize: 2,
-        wordWrap: 'off',
+        tabSize: editorSettings.tabSize,
+        wordWrap: editorSettings.wordWrap ? 'on' : 'off',
         lineNumbers: 'on',
         renderWhitespace: 'selection',
         bracketPairColorization: { enabled: true },
@@ -150,6 +152,21 @@ export function useMonacoEditor(options: UseMonacoEditorOptions) {
         editorRef.current?.layout()
       })
       resizeObserver.observe(containerRef.current)
+
+      // Subscribe to settings changes and update editor options live
+      const unsubSettings = useSettingsStore.subscribe((state) => {
+        const ed = editorRef.current
+        if (!ed) return
+        ed.updateOptions({
+          fontSize: state.editor.fontSize,
+          fontFamily: state.editor.fontFamily,
+          tabSize: state.editor.tabSize,
+          wordWrap: state.editor.wordWrap ? 'on' : 'off',
+          minimap: { enabled: state.editor.minimap },
+        })
+      })
+      // Store unsub for cleanup
+      ;(editor as unknown as Record<string, unknown>)._settingsUnsub = unsubSettings
     }
 
     // Load the active file's model (skip image tabs — they don't use Monaco)

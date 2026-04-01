@@ -14,21 +14,21 @@ function EditorTabBar() {
 
   if (tabs.length === 0) {
     return (
-      <div className="flex items-center border-b border-white/10 min-h-[32px] px-3">
-        <span className="text-[11px] text-white/20">No files open</span>
+      <div className="flex items-center border-b border-border min-h-[32px] px-3">
+        <span className="text-[11px] text-theme-faint">No files open</span>
       </div>
     )
   }
 
   return (
-    <div className="flex items-center border-b border-white/10 min-h-[32px] overflow-x-auto scrollbar-none">
+    <div className="flex items-center border-b border-border min-h-[32px] overflow-x-auto scrollbar-none">
       {tabs.map((tab) => (
         <div
           key={tab.id}
-          className={`group/tab flex items-center gap-1 px-3 py-1.5 text-[11px] cursor-pointer border-r border-white/5 min-w-0 flex-shrink-0 transition ${
+          className={`group/tab flex items-center gap-1 px-3 py-1.5 text-[11px] cursor-pointer border-r border-border-subtle min-w-0 flex-shrink-0 transition ${
             tab.id === activeId
-              ? 'bg-surface-card text-white/90 border-b-2 border-b-accent'
-              : 'bg-transparent text-white/40 hover:text-white/60 hover:bg-white/5'
+              ? 'bg-surface-card text-theme-primary border-b-2 border-b-accent'
+              : 'bg-transparent text-theme-muted hover:text-theme-tertiary hover:bg-border-subtle'
           }`}
           onClick={() => useOrbiterStore.getState().setFocusModeActiveTab(tab.id)}
         >
@@ -38,7 +38,7 @@ function EditorTabBar() {
               e.stopPropagation()
               useOrbiterStore.getState().closeFocusModeTab(tab.id)
             }}
-            className="ml-0.5 opacity-0 group-hover/tab:opacity-100 text-white/30 hover:text-white/70 transition flex-shrink-0"
+            className="ml-0.5 opacity-0 group-hover/tab:opacity-100 text-theme-muted hover:text-theme-tertiary transition flex-shrink-0"
           >
             &#10005;
           </button>
@@ -56,30 +56,30 @@ function BottomTabBar() {
   const collapsed = useOrbiterStore((s) => s.focusModeBottomCollapsed)
 
   return (
-    <div className="flex items-center border-t border-white/10 min-h-[32px] bg-surface-card">
+    <div className="flex items-center border-t border-border min-h-[32px] bg-surface-card">
       <div className="flex-1 flex items-center overflow-x-auto scrollbar-none">
         {tabs.length === 0 ? (
-          <span className="px-3 text-[11px] text-white/20">No panels</span>
+          <span className="px-3 text-[11px] text-theme-faint">No panels</span>
         ) : (
           tabs.map((tab) => (
             <div
               key={tab.id}
-              className={`group/tab flex items-center gap-1 px-3 py-1.5 text-[11px] cursor-pointer border-r border-white/5 min-w-0 flex-shrink-0 transition ${
+              className={`group/tab flex items-center gap-1 px-3 py-1.5 text-[11px] cursor-pointer border-r border-border-subtle min-w-0 flex-shrink-0 transition ${
                 tab.id === activeId
-                  ? 'text-white/90 border-b-2 border-b-accent'
-                  : 'text-white/40 hover:text-white/60 hover:bg-white/5'
+                  ? 'text-theme-primary border-b-2 border-b-accent'
+                  : 'text-theme-muted hover:text-theme-tertiary hover:bg-border-subtle'
               }`}
               onClick={() => useOrbiterStore.getState().setFocusModeActiveBottomTab(tab.id)}
             >
-              {tab.type === 'terminal' && <span className="text-[9px] text-green-400/60 font-mono flex-shrink-0">&gt;_</span>}
-              {tab.type === 'claude' && <span className="h-1.5 w-1.5 rounded-full bg-green-400 flex-shrink-0" />}
+              {tab.type === 'terminal' && <span className="text-[9px] text-status-running/60 font-mono flex-shrink-0">&gt;_</span>}
+              {tab.type === 'claude' && <span className="h-1.5 w-1.5 rounded-full bg-status-running flex-shrink-0" />}
               <span className="truncate max-w-[120px]">{tab.label}</span>
               <button
                 onClick={(e) => {
                   e.stopPropagation()
                   useOrbiterStore.getState().closeFocusModeBottomTab(tab.id)
                 }}
-                className="ml-0.5 opacity-0 group-hover/tab:opacity-100 text-white/30 hover:text-white/70 transition flex-shrink-0"
+                className="ml-0.5 opacity-0 group-hover/tab:opacity-100 text-theme-muted hover:text-theme-tertiary transition flex-shrink-0"
               >
                 &#10005;
               </button>
@@ -89,7 +89,7 @@ function BottomTabBar() {
       </div>
       <button
         onClick={() => useOrbiterStore.getState().toggleFocusModeBottomPanel()}
-        className="px-2 py-1 text-white/30 hover:text-white/60 transition flex-shrink-0"
+        className="px-2 py-1 text-theme-muted hover:text-theme-tertiary transition flex-shrink-0"
         title={collapsed ? 'Expand panel' : 'Collapse panel'}
       >
         <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -129,7 +129,7 @@ function ResizeDivider() {
 
   return (
     <div
-      className="h-1 bg-white/5 hover:bg-accent/30 cursor-row-resize transition flex-shrink-0"
+      className="h-1 bg-border-subtle hover:bg-accent/30 cursor-row-resize transition flex-shrink-0"
       onMouseDown={handleMouseDown}
     />
   )
@@ -183,7 +183,7 @@ function FocusedEditor() {
           </button>
           <button
             onClick={() => resolveConflict('keep')}
-            className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 text-white/50 transition"
+            className="px-2 py-0.5 rounded bg-border-subtle hover:bg-border text-theme-muted transition"
           >
             Keep mine
           </button>
@@ -196,11 +196,11 @@ function FocusedEditor() {
       </div>
 
       {/* Status bar */}
-      <div className="flex items-center justify-between px-3 py-1 border-t border-white/5 text-[10px] text-white/30 flex-shrink-0">
+      <div className="flex items-center justify-between px-3 py-1 border-t border-border-subtle text-[10px] text-theme-muted flex-shrink-0">
         <div className="flex items-center gap-3">
           {activeTab && (
             <>
-              <span className="text-white/40">{activeTab.language}</span>
+              <span className="text-theme-muted">{activeTab.language}</span>
               <span>Ln {cursorPosition.line}, Col {cursorPosition.column}</span>
             </>
           )}
@@ -237,13 +237,13 @@ function FocusedTerminal({ terminalId }: { terminalId: string }) {
   })
 
   if (!terminal) {
-    return <div className="flex-1 flex items-center justify-center text-white/20 text-xs">Terminal not found</div>
+    return <div className="flex-1 flex items-center justify-center text-theme-faint text-xs">Terminal not found</div>
   }
 
   return (
     <div
       ref={termRef}
-      className="w-full h-full overflow-hidden bg-[#1a1a2e]"
+      className="w-full h-full overflow-hidden bg-surface-terminal"
     />
   )
 }
@@ -254,7 +254,7 @@ function FocusedClaude({ cardId }: { cardId: string }) {
   const card = useOrbiterStore((s) => s.cards[cardId])
 
   if (!card) {
-    return <div className="flex-1 flex items-center justify-center text-white/20 text-xs">Card not found</div>
+    return <div className="flex-1 flex items-center justify-center text-theme-faint text-xs">Card not found</div>
   }
 
   const isDead = card.status === 'completed' || card.status === 'error' || card.status === 'stopped'
@@ -309,7 +309,7 @@ export function FocusModeOverlay() {
           {hasEditorTabs && activeTab?.type === 'editor' ? (
             <FocusedEditor />
           ) : (
-            <div className="flex-1 flex items-center justify-center text-white/20 text-xs">
+            <div className="flex-1 flex items-center justify-center text-theme-faint text-xs">
               Click a file in the sidebar to open it
             </div>
           )}
@@ -331,7 +331,7 @@ export function FocusModeOverlay() {
               <FocusedClaude cardId={activeBottomTab.cardId} />
             )}
             {!activeBottomTab && (
-              <div className="flex items-center justify-center h-full text-white/20 text-xs">
+              <div className="flex items-center justify-center h-full text-theme-faint text-xs">
                 No panels open
               </div>
             )}

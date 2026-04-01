@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useCallback, useMemo, type ReactNode } fro
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
-import 'highlight.js/styles/github-dark-dimmed.css'
+// highlight.js theme is defined in styles.css using CSS variables
 import type { CardState, MessageContent } from '../../../shared/types'
 import { useOrbiterStore } from '../../stores/orbiter-store'
 
@@ -61,7 +61,7 @@ function SaveCmdButton({ text, projectPath, position }: { text: string; projectP
       <button
         onClick={handleSave}
         title="Save to Quick Commands"
-        className="absolute top-1.5 right-1.5 opacity-0 group-hover/code:opacity-100 transition-opacity rounded px-1.5 py-0.5 text-[9px] bg-white/10 hover:bg-accent/20 text-white/40 hover:text-accent border border-white/10 hover:border-accent/30"
+        className="absolute top-1.5 right-1.5 opacity-0 group-hover/code:opacity-100 transition-opacity rounded px-1.5 py-0.5 text-[9px] bg-border hover:bg-accent-subtle text-theme-muted hover:text-accent border border-border hover:border-accent"
       >
         {saved ? '\u2713 Saved' : '+ Cmd'}
       </button>
@@ -72,7 +72,7 @@ function SaveCmdButton({ text, projectPath, position }: { text: string; projectP
     <button
       onClick={handleSave}
       title="Save to Quick Commands"
-      className="inline-flex opacity-0 group-hover/inline:opacity-100 transition-opacity ml-0.5 align-middle rounded px-1 text-[8px] bg-white/5 hover:bg-accent/20 text-white/30 hover:text-accent border border-transparent hover:border-accent/30 leading-tight"
+      className="inline-flex opacity-0 group-hover/inline:opacity-100 transition-opacity ml-0.5 align-middle rounded px-1 text-[8px] bg-border-subtle hover:bg-accent-subtle text-theme-muted hover:text-accent border border-transparent hover:border-accent leading-tight"
     >
       {saved ? '\u2713' : '+'}
     </button>
@@ -130,11 +130,11 @@ function ThinkingIndicator() {
     : `${Math.floor(elapsed / 60)}m ${elapsed % 60}s`
 
   return (
-    <div className="mt-2 flex items-center gap-2 text-[11px] text-white/40">
+    <div className="mt-2 flex items-center gap-2 text-[11px] text-theme-muted">
       <span className="flex gap-[3px]">
-        <span className="inline-block w-1 h-1 rounded-full bg-accent/60 animate-bounce" style={{ animationDelay: '0ms' }} />
-        <span className="inline-block w-1 h-1 rounded-full bg-accent/60 animate-bounce" style={{ animationDelay: '150ms' }} />
-        <span className="inline-block w-1 h-1 rounded-full bg-accent/60 animate-bounce" style={{ animationDelay: '300ms' }} />
+        <span className="inline-block w-1 h-1 rounded-full bg-accent-muted animate-bounce" style={{ animationDelay: '0ms' }} />
+        <span className="inline-block w-1 h-1 rounded-full bg-accent-muted animate-bounce" style={{ animationDelay: '150ms' }} />
+        <span className="inline-block w-1 h-1 rounded-full bg-accent-muted animate-bounce" style={{ animationDelay: '300ms' }} />
       </span>
       <span>Thinking... {fmt}</span>
     </div>
@@ -171,7 +171,7 @@ export function CardBody({ card }: { card: CardState }) {
       className="flex-1 min-h-0 overflow-y-auto px-3 py-2 text-xs leading-relaxed"
     >
       {card.messages.length === 0 && !card.streamingText && !card.currentToolUse && (
-        <div className="flex h-full items-center justify-center text-white/30">
+        <div className="flex h-full items-center justify-center text-theme-muted">
           Ready - send a message to begin
         </div>
       )}
@@ -179,11 +179,11 @@ export function CardBody({ card }: { card: CardState }) {
       {card.messages.map((msg) => (
         <div key={msg.id} className={`mb-3 ${
           msg.role === 'user' && msg.content[0]?.type === 'text'
-            ? 'bg-white/[0.03] border-l-2 border-accent/30 pl-2.5 pr-2 py-1.5 -mx-1 rounded-r'
+            ? 'bg-border-subtle border-l-2 border-accent pl-2.5 pr-2 py-1.5 -mx-1 rounded-r'
             : ''
         }`}>
           {msg.role === 'user' && msg.content[0]?.type === 'text' && (
-            <div className="text-[9px] text-white/30 font-medium mb-0.5 uppercase tracking-wider">You</div>
+            <div className="text-[9px] text-theme-muted font-medium mb-0.5 uppercase tracking-wider">You</div>
           )}
           {msg.content.map((content, i) => (
             <ContentRenderer key={i} content={content} isUserMessage={msg.role === 'user' && msg.content[0]?.type === 'text'} cardId={card.id} projectPath={projectPath} />
@@ -256,11 +256,11 @@ function CurrentToolUseDisplay({ tool }: { tool: { id: string; name: string; inp
   // Interactive tools are handled in the message history — show a subtle waiting label
   if (tool.name === 'AskUserQuestion' || tool.name === 'ExitPlanMode') {
     return (
-      <div className="mt-2 rounded-md border border-accent/20 bg-accent/5 px-2.5 py-2">
+      <div className="mt-2 rounded-md border border-accent bg-accent/5 px-2.5 py-2">
         <div className="flex items-center gap-1.5">
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
           <span className="text-accent text-[11px] font-semibold">Waiting for your answer...</span>
-          {elapsed && <span className="text-[10px] text-white/20 ml-auto">{elapsed}</span>}
+          {elapsed && <span className="text-[10px] text-theme-faint ml-auto">{elapsed}</span>}
         </div>
       </div>
     )
@@ -269,14 +269,14 @@ function CurrentToolUseDisplay({ tool }: { tool: { id: string; name: string; inp
   const summary = getToolSummary(tool.name, tool.input)
 
   return (
-    <div className="mt-2 rounded-md border border-accent/20 bg-accent/5 px-2.5 py-2">
+    <div className="mt-2 rounded-md border border-accent bg-accent/5 px-2.5 py-2">
       <div className="flex items-center gap-1.5">
         <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
         <span className="text-accent text-[11px] font-semibold">{tool.name}</span>
-        {elapsed && <span className="text-[10px] text-white/20 ml-auto">{elapsed}</span>}
+        {elapsed && <span className="text-[10px] text-theme-faint ml-auto">{elapsed}</span>}
       </div>
       {summary && (
-        <pre className="mt-1 text-[10px] text-white/60 whitespace-pre-wrap break-all font-mono leading-tight max-h-[60px] overflow-hidden">
+        <pre className="mt-1 text-[10px] text-theme-tertiary whitespace-pre-wrap break-all font-mono leading-tight max-h-[60px] overflow-hidden">
           {summary}
         </pre>
       )}
@@ -340,13 +340,13 @@ function AskUserQuestionDisplay({ input, cardId }: { input: Record<string, unkno
   return (
     <div className="my-2 space-y-3">
       {questions.map((q, qi) => (
-        <div key={qi} className="rounded-lg border border-accent/20 bg-accent/5 p-2.5">
+        <div key={qi} className="rounded-lg border border-accent bg-accent/5 p-2.5">
           {q.header && (
-            <div className="text-[9px] text-accent/60 font-medium uppercase tracking-wider mb-1">
+            <div className="text-[9px] text-accent-muted font-medium uppercase tracking-wider mb-1">
               {q.header}
             </div>
           )}
-          <div className="text-[11px] text-white/80 mb-2">{q.question}</div>
+          <div className="text-[11px] text-theme-secondary mb-2">{q.question}</div>
           <div className="flex flex-wrap gap-1.5">
             {q.options.map((opt) => {
               const isSelected = q.multiSelect && multiSelections[qi]?.has(opt.label)
@@ -357,10 +357,10 @@ function AskUserQuestionDisplay({ input, cardId }: { input: Record<string, unkno
                   onClick={() => handleSelect(qi, opt.label, q.multiSelect)}
                   className={`px-2.5 py-1 rounded-md text-[11px] border transition ${
                     disabled
-                      ? 'border-white/5 text-white/20 cursor-default'
+                      ? 'border-border-subtle text-theme-faint cursor-default'
                       : isSelected
-                        ? 'border-accent bg-accent/20 text-accent'
-                        : 'border-white/10 text-white/60 hover:border-accent/40 hover:text-white/80 hover:bg-white/5'
+                        ? 'border-accent bg-accent-subtle text-accent'
+                        : 'border-border text-theme-tertiary hover:border-accent hover:text-theme-secondary hover:bg-border-subtle'
                   }`}
                   title={opt.description}
                 >
@@ -417,9 +417,9 @@ function PlanFileDisplay({ input, projectPath, cardId }: { input: Record<string,
   }), [projectPath])
 
   return (
-    <div className="my-2 rounded-lg border border-accent/20 bg-accent/5">
+    <div className="my-2 rounded-lg border border-accent bg-accent/5">
       <div
-        className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-white/5 transition"
+        className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-border-subtle transition"
         onClick={() => setCollapsed(!collapsed)}
       >
         <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5 text-accent flex-shrink-0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -427,20 +427,20 @@ function PlanFileDisplay({ input, projectPath, cardId }: { input: Record<string,
           <path d="M5 5h6M5 8h6M5 11h3" />
         </svg>
         <span className="text-accent text-[11px] font-semibold">Plan</span>
-        <span className="text-[9px] text-white/30 truncate">{fileName}</span>
+        <span className="text-[9px] text-theme-muted truncate">{fileName}</span>
         {projectId && (
           <button
             onClick={handleOpenInEditor}
-            className="text-[9px] text-accent/60 hover:text-accent transition ml-auto flex-shrink-0"
+            className="text-[9px] text-accent-muted hover:text-accent transition ml-auto flex-shrink-0"
             title="Open plan in editor"
           >
             Open in Editor
           </button>
         )}
-        <span className="text-[9px] text-white/20">{collapsed ? '\u25BC' : '\u25B2'}</span>
+        <span className="text-[9px] text-theme-faint">{collapsed ? '\u25BC' : '\u25B2'}</span>
       </div>
       {!collapsed && (
-        <div className="px-3 pb-3 border-t border-accent/10 pt-2 markdown-body text-[11px]">
+        <div className="px-3 pb-3 border-t border-accent pt-2 markdown-body text-[11px]">
           <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={markdownComponents}>
             {fileContent}
           </ReactMarkdown>
@@ -466,16 +466,16 @@ function ExitPlanModeDisplay({ cardId }: { cardId: string }) {
   }
 
   return (
-    <div className="my-2 rounded-lg border border-accent/20 bg-accent/5 p-2.5">
-      <div className="text-[11px] text-white/80 mb-2">Exit plan mode and start implementing?</div>
+    <div className="my-2 rounded-lg border border-accent bg-accent/5 p-2.5">
+      <div className="text-[11px] text-theme-secondary mb-2">Exit plan mode and start implementing?</div>
       <div className="flex gap-1.5">
         <button
           disabled={disabled}
           onClick={() => handleConfirm('yes')}
           className={`px-3 py-1 rounded-md text-[11px] border transition ${
             disabled
-              ? 'border-white/5 text-white/20 cursor-default'
-              : 'border-accent/30 text-accent hover:bg-accent/20'
+              ? 'border-border-subtle text-theme-faint cursor-default'
+              : 'border-accent text-accent hover:bg-accent-subtle'
           }`}
         >
           Yes, implement
@@ -485,8 +485,8 @@ function ExitPlanModeDisplay({ cardId }: { cardId: string }) {
           onClick={() => handleConfirm('no')}
           className={`px-3 py-1 rounded-md text-[11px] border transition ${
             disabled
-              ? 'border-white/5 text-white/20 cursor-default'
-              : 'border-white/10 text-white/60 hover:bg-white/5'
+              ? 'border-border-subtle text-theme-faint cursor-default'
+              : 'border-border text-theme-tertiary hover:bg-border-subtle'
           }`}
         >
           Stay in plan mode
@@ -512,7 +512,7 @@ function ContentRenderer({ content, isUserMessage, cardId, projectPath }: { cont
   switch (content.type) {
     case 'text':
       return (
-        <div className={`markdown-body ${isUserMessage ? 'text-white/60' : ''}`}>
+        <div className={`markdown-body ${isUserMessage ? 'text-theme-tertiary' : ''}`}>
           <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={markdownComponents}>
             {content.text}
           </ReactMarkdown>
@@ -521,10 +521,10 @@ function ContentRenderer({ content, isUserMessage, cardId, projectPath }: { cont
     case 'thinking':
       return (
         <details className="mt-1 mb-1">
-          <summary className="cursor-pointer text-[10px] text-white/30 hover:text-white/50">
+          <summary className="cursor-pointer text-[10px] text-theme-muted hover:text-theme-tertiary">
             Thinking...
           </summary>
-          <p className="mt-1 text-white/40 whitespace-pre-wrap text-[10px]">{content.thinking}</p>
+          <p className="mt-1 text-theme-muted whitespace-pre-wrap text-[10px]">{content.thinking}</p>
         </details>
       )
     case 'tool_use':
@@ -552,18 +552,18 @@ function ToolUseDisplay({ name, input }: { name: string; input: Record<string, u
 
   return (
     <div
-      className="my-1.5 rounded border border-white/10 bg-white/5 cursor-pointer hover:bg-white/[0.07] transition"
+      className="my-1.5 rounded border border-border bg-border-subtle cursor-pointer hover:bg-border-subtle transition"
       onClick={() => setExpanded(!expanded)}
     >
       <div className="flex items-center gap-1.5 px-2 py-1">
         <span className="text-accent text-[10px] font-semibold">{name}</span>
         {summary && !expanded && (
-          <span className="text-[10px] text-white/40 truncate flex-1">{summary}</span>
+          <span className="text-[10px] text-theme-muted truncate flex-1">{summary}</span>
         )}
-        <span className="text-[9px] text-white/20 ml-auto">{expanded ? '\u25B2' : '\u25BC'}</span>
+        <span className="text-[9px] text-theme-faint ml-auto">{expanded ? '\u25B2' : '\u25BC'}</span>
       </div>
       {expanded && summary && (
-        <pre className="px-2 pb-1.5 text-[10px] text-white/50 whitespace-pre-wrap break-all font-mono leading-tight border-t border-white/5 pt-1.5">
+        <pre className="px-2 pb-1.5 text-[10px] text-theme-tertiary whitespace-pre-wrap break-all font-mono leading-tight border-t border-border-subtle pt-1.5">
           {name === 'Bash' ? `$ ${summary}` : summary}
         </pre>
       )}
@@ -582,17 +582,17 @@ function ToolResultDisplay({ content, isError }: { content: string; isError?: bo
     <div
       className={`my-1 rounded border px-2 py-1.5 text-[10px] cursor-pointer transition ${
         isError
-          ? 'border-red-400/20 bg-red-400/5 text-red-300 hover:bg-red-400/10'
-          : 'border-green-400/10 bg-green-400/5 text-white/50 hover:bg-green-400/[0.07]'
+          ? 'border-status-error/20 bg-status-error/5 text-red-300 hover:bg-status-error/10'
+          : 'border-accent-success/10 bg-accent-success/5 text-theme-tertiary hover:bg-accent-success/[0.07]'
       }`}
       onClick={() => setExpanded(!expanded)}
     >
       <div className="flex items-center gap-1 mb-0.5">
-        <span className={`text-[9px] font-medium ${isError ? 'text-red-400' : 'text-green-400/70'}`}>
+        <span className={`text-[9px] font-medium ${isError ? 'text-status-error' : 'text-accent-success/70'}`}>
           {isError ? 'Error' : 'Result'}
         </span>
         {truncated && (
-          <span className="text-[9px] text-white/20 ml-auto">{expanded ? '\u25B2' : '\u25BC'}</span>
+          <span className="text-[9px] text-theme-faint ml-auto">{expanded ? '\u25B2' : '\u25BC'}</span>
         )}
       </div>
       <pre className="whitespace-pre-wrap break-all font-mono leading-tight max-h-[120px] overflow-y-auto">

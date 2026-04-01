@@ -24,18 +24,64 @@ A desktop application for visual orchestration of Claude Code CLI instances. Spa
 - Zoom-to-fit individual cards or the full workspace (`F` key)
 - Collapse/expand cards to manage screen space
 - Smart positioning — new projects spawn adjacent to existing content
+- **Project dock/undock** — collapse all child cards into a compact summary card, drag it around, then undock to restore children at their relative positions
+
+**Dynamic Theme System**
+- 5 built-in themes: Orbiter Dark, Orbiter Light, High Contrast, Dark (Colorblind), Light (Colorblind)
+- 70+ CSS custom property tokens driving all UI colors
+- Live theme switching — Monaco editor, xterm.js terminals, and all cards update instantly
+- Colorblind-safe themes using the Okabe-Ito palette for status indicators
+- Theme-aware terminal chrome with scoped CSS variable overrides
+
+**Command Palette**
+- VS Code-style command palette (`Ctrl+Shift+P` / `Cmd+Shift+P`)
+- 30+ commands across categories: navigation, projects, appearance, accessibility
+- Fuzzy-match search with scoring and category grouping
+- Keyboard navigation with arrow keys and Enter to execute
+
+**Settings Panel**
+- VS Code-inspired flat-list settings UI (`Ctrl+,` / `Cmd+,`)
+- Categorized sections: Appearance, Editor, Terminal, Claude Defaults, Accessibility, Shortcuts
+- Live search/filter across all settings
+- Settings persist to `settings.json`, separate from session data
+- **CLAUDE.md template management** — create, edit, delete, and set a default template for new projects
+
+**Accessibility**
+- ARIA roles and landmarks throughout (tree, toolbar, live regions)
+- Full keyboard navigation for sidebar, file tree, command palette, and settings
+- Configurable focus indicators (keyboard-only or always visible)
+- Reduced motion setting (on / off / follow OS `prefers-reduced-motion`)
+- Status indicator styles: color-only, color + icon, or color + label
+- OpenDyslexic font toggle for the application UI
+- Screen reader announcements via ARIA live regions
+
+**Per-Card Font Scaling**
+- A−/A+ zoom controls on every card header
+- Global font scale slider in settings (0.5×–2×)
+- Zoom CSS property with dimension compensation so cards don't grow
+
+**Project Creation Dialog**
+- Template selection: Empty, React, Next.js, Node.js, Python
+- Package manager picker (npm / yarn / pnpm)
+- Model and permission mode selectors with defaults from settings
+- CLAUDE.md template injection from saved templates
+- Git init and terminal spawn toggles
+- Initial prompt field
+- Directory collision detection with "Open existing" option
 
 **Integrated Terminals**
-- Regular shell terminals (bash/zsh)
+- Regular shell terminals (bash/zsh) with configurable default shell
 - Claude-powered terminals for direct CLI interaction
 - Scrollback persistence across sessions
 - Auto-detects localhost URLs and opens a browser card
+- Configurable cursor style, font size, and scrollback limit
 
 **Code Editor**
 - Monaco Editor with syntax highlighting for 30+ languages
 - Multi-tab editing with dirty state tracking
 - Image viewer with zoom/pan for PNG, JPG, SVG, etc.
 - Git diff viewing
+- Configurable font size, font family, tab size, word wrap, and minimap
 
 **Browser Preview**
 - Embedded webview for previewing localhost dev servers
@@ -49,6 +95,7 @@ A desktop application for visual orchestration of Claude Code CLI instances. Spa
 - File watching for live updates
 - Quick commands panel with named commands, inline editing, and multi-line support
 - Dismiss projects with full cleanup of child resources
+- Dock/undock buttons in sidebar per project and "Dock All" toggle
 
 **Focus Mode**
 - Distraction-free split view: editor on top, terminal/agent on bottom
@@ -65,6 +112,21 @@ A desktop application for visual orchestration of Claude Code CLI instances. Spa
 **Session Persistence**
 - Full workspace state saved automatically (cards, positions, connections, conversations)
 - Named sessions with save/load/delete
+- Settings persisted separately from session data
+
+**Keyboard Shortcuts**
+| Shortcut | Action |
+|----------|--------|
+| `Ctrl+Shift+P` | Command palette |
+| `Ctrl+,` | Settings |
+| `Ctrl+N` | New project |
+| `Ctrl+O` | Open project |
+| `Ctrl+Shift+N` | New Claude card |
+| `Ctrl+Shift+F` | New terminal |
+| `Ctrl+=` / `Ctrl+-` | Zoom in / out |
+| `Ctrl+0` | Reset zoom |
+| `F` | Zoom to fit |
+| `Escape` | Close overlay / exit focus mode |
 
 ## Prerequisites
 
@@ -104,26 +166,38 @@ pnpm dev
 ```
 Claude Orbiter
 ├── Main Process (Electron)
-│   ├── claude-process.ts       — Spawns claude CLI, parses streaming JSON
+│   ├── claude-process.ts        — Spawns claude CLI, parses streaming JSON
 │   ├── claude-process-manager.ts — Manages multiple process lifecycles
-│   ├── sub-agent-detector.ts   — Detects Agent tool use and task events
-│   ├── stream-parser.ts        — Parses newline-delimited JSON from CLI
-│   ├── terminal-manager.ts     — PTY management via node-pty
-│   ├── file-server.ts          — Express server for local file preview
-│   ├── session-manager.ts      — Workspace save/load
-│   └── ipc-handlers.ts         — IPC channel registration
+│   ├── sub-agent-detector.ts    — Detects Agent tool use and task events
+│   ├── stream-parser.ts         — Parses newline-delimited JSON from CLI
+│   ├── terminal-manager.ts      — PTY management via node-pty
+│   ├── file-server.ts           — HTTP static file server for browser preview
+│   ├── settings-manager.ts      — Read/write settings.json with defaults
+│   ├── session-manager.ts       — Workspace save/load
+│   └── ipc-handlers.ts          — IPC channel registration
 │
 ├── Preload
-│   └── index.ts                — contextBridge API exposed to renderer
+│   └── index.ts                 — contextBridge API exposed to renderer
 │
 └── Renderer (React + Zustand)
-    ├── stores/orbiter-store.ts — Central state (cards, projects, terminals, editors, browsers)
+    ├── stores/
+    │   ├── orbiter-store.ts     — Workspace state (cards, projects, dock, focus, themes)
+    │   └── settings-store.ts    — Persistent user preferences (AppSettings)
+    ├── lib/
+    │   ├── theme-engine.ts      — 5 themes, 70+ CSS tokens, Monaco/xterm builders
+    │   ├── constants.ts         — Model list, permission modes
+    │   ├── project-templates.ts — Project scaffolding templates
+    │   └── monaco-setup.ts      — Dynamic Monaco theme integration
     ├── components/
-    │   ├── Card/               — ClaudeCard, ProjectCard, TerminalCard, EditorCard, BrowserCard
-    │   ├── Layout/             — Canvas, Sidebar, FocusMode
-    │   ├── FileTree/           — File browser with context menu
-    │   └── Tutorial/           — WelcomeModal, TutorialOverlay, step definitions, mock data
-    └── hooks/                  — useMonacoEditor, useTerminal, useResizable
+    │   ├── Card/                — ClaudeCard, ProjectCard, TerminalCard, EditorCard, BrowserCard, FontScaleControl
+    │   ├── Layout/              — Canvas, Sidebar, FocusMode, StatusBar
+    │   ├── FileTree/            — File browser with context menu
+    │   ├── CommandPalette/      — VS Code-style command palette with fuzzy search
+    │   ├── Settings/            — Settings panel with 6 sections and shared controls
+    │   ├── StatusIndicator.tsx  — Accessible status dots (color/icon/label modes)
+    │   ├── CreateProjectDialog.tsx — Full project creation wizard
+    │   └── Tutorial/            — WelcomeModal, TutorialOverlay, step definitions
+    └── hooks/                   — useMonacoEditor, useTerminal, useResizable
 ```
 
 **Data flow:** User action → Zustand store → IPC to main process → `claude -p "msg" --output-format stream-json --resume <sessionId>` → StreamParser → events back to renderer via IPC → store update → React re-render.

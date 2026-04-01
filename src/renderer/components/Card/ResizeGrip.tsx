@@ -20,7 +20,7 @@ export function ResizeGrip({ onMouseDown }: { onMouseDown: (e: React.MouseEvent,
           >
             <svg
               viewBox="0 0 16 16"
-              className={`w-full h-full text-white/15 group-hover:text-white/40 transition ${s.rotate}`}
+              className={`w-full h-full text-theme-faint group-hover:text-theme-muted transition ${s.rotate}`}
             >
               <path d="M14 14L14 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
               <path d="M14 14L8 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />

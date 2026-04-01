@@ -1,18 +1,8 @@
 import { useState } from 'react'
 import { useOrbiterStore } from '../stores/orbiter-store'
+import { useSettingsStore } from '../stores/settings-store'
+import { CLAUDE_MODELS, PERMISSION_MODES } from '../lib/constants'
 import type { PermissionMode } from '../../shared/types'
-
-const MODELS = [
-  { value: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' },
-  { value: 'claude-opus-4-6', label: 'Claude Opus 4.6' },
-  { value: 'claude-haiku-4-5-20251001', label: 'Claude Haiku 4.5' },
-]
-
-const PERMISSION_MODES = [
-  { value: 'default', label: 'Default', description: 'Asks for approval on risky operations' },
-  { value: 'acceptEdits', label: 'Accept Edits', description: 'Auto-approves file edits, asks for bash' },
-  { value: 'bypassPermissions', label: 'Bypass Permissions', description: 'No approval needed (use in trusted projects)' },
-] as const
 
 interface Props {
   onClose: () => void
@@ -20,8 +10,9 @@ interface Props {
 
 export function OpenProjectDialog({ onClose }: Props) {
   const [dirPath, setDirPath] = useState<string | null>(null)
-  const [model, setModel] = useState(MODELS[0].value)
-  const [permissionMode, setPermissionMode] = useState<PermissionMode>('bypassPermissions')
+  const claudeDefaults = useSettingsStore((s) => s.claude)
+  const [model, setModel] = useState(claudeDefaults.defaultModel)
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>(claudeDefaults.defaultPermissionMode)
   const openProject = useOrbiterStore((s) => s.openProject)
 
   const handleSelectDir = async () => {
@@ -36,31 +27,31 @@ export function OpenProjectDialog({ onClose }: Props) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--surface-overlay)]" onClick={onClose}>
       <div
-        className="w-[420px] rounded-xl border border-white/10 bg-surface-card p-5 shadow-2xl"
+        className="w-[420px] rounded-xl border border-border bg-surface-card p-5 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 className="text-base font-semibold text-white/90 mb-4">Open Project</h2>
+        <h2 className="text-base font-semibold text-theme-primary mb-4">Open Project</h2>
 
         <div className="mb-4">
-          <label className="block text-xs text-white/50 mb-1.5">Project Directory</label>
+          <label className="block text-xs text-theme-muted mb-1.5">Project Directory</label>
           <button
             onClick={handleSelectDir}
-            className="w-full rounded-md border border-white/10 bg-white/5 px-3 py-2 text-left text-sm text-white/80 hover:bg-white/[0.07] transition"
+            className="w-full rounded-md border border-border bg-border-subtle px-3 py-2 text-left text-sm text-theme-secondary hover:bg-border-subtle transition"
           >
             {dirPath || 'Select a directory...'}
           </button>
         </div>
 
         <div className="mb-4">
-          <label className="block text-xs text-white/50 mb-1.5">Model</label>
+          <label className="block text-xs text-theme-muted mb-1.5">Model</label>
           <select
             value={model}
             onChange={(e) => setModel(e.target.value)}
-            className="w-full rounded-md border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/80 outline-none focus:border-accent/50"
+            className="w-full rounded-md border border-border bg-border-subtle px-3 py-2 text-sm text-theme-secondary outline-none focus:border-accent"
           >
-            {MODELS.map((m) => (
+            {CLAUDE_MODELS.map((m) => (
               <option key={m.value} value={m.value} className="bg-surface-card text-white">
                 {m.label}
               </option>
@@ -69,11 +60,11 @@ export function OpenProjectDialog({ onClose }: Props) {
         </div>
 
         <div className="mb-6">
-          <label className="block text-xs text-white/50 mb-1.5">Permissions</label>
+          <label className="block text-xs text-theme-muted mb-1.5">Permissions</label>
           <select
             value={permissionMode}
             onChange={(e) => setPermissionMode(e.target.value as typeof permissionMode)}
-            className="w-full rounded-md border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/80 outline-none focus:border-accent/50"
+            className="w-full rounded-md border border-border bg-border-subtle px-3 py-2 text-sm text-theme-secondary outline-none focus:border-accent"
           >
             {PERMISSION_MODES.map((m) => (
               <option key={m.value} value={m.value} className="bg-surface-card text-white">
@@ -81,7 +72,7 @@ export function OpenProjectDialog({ onClose }: Props) {
               </option>
             ))}
           </select>
-          <p className="mt-1 text-[10px] text-white/30">
+          <p className="mt-1 text-[10px] text-theme-muted">
             {PERMISSION_MODES.find((m) => m.value === permissionMode)?.description}
           </p>
         </div>
@@ -89,7 +80,7 @@ export function OpenProjectDialog({ onClose }: Props) {
         <div className="flex justify-end gap-2">
           <button
             onClick={onClose}
-            className="rounded-md px-4 py-2 text-sm text-white/50 hover:text-white/80 hover:bg-white/5 transition"
+            className="rounded-md px-4 py-2 text-sm text-theme-muted hover:text-theme-secondary hover:bg-border-subtle transition"
           >
             Cancel
           </button>

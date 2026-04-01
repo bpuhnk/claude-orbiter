@@ -351,6 +351,19 @@ export interface OrbiterAPI {
   // File Server
   startFileServer: (rootDir: string) => Promise<{ port: number; serverId: string }>
   stopFileServer: (serverId: string) => Promise<void>
+  // Git
+  gitInit: (cwd: string) => Promise<{ success: boolean; error?: string }>
+  // Filesystem
+  stat: (filePath: string) => Promise<{ exists: boolean; isDirectory: boolean }>
+  // Zoom
+  getZoomFactor: () => number
+  setZoomFactor: (factor: number) => void
+  // Theme
+  setNativeTheme: (themeType: 'dark' | 'light') => void
+  // Settings
+  getSettings: () => Promise<import('./settings-types').AppSettings>
+  updateSettings: (partial: Record<string, unknown>) => Promise<import('./settings-types').AppSettings>
+  resetSettings: () => Promise<import('./settings-types').AppSettings>
 }
 
 export interface SubAgentCompletedInfo {
@@ -406,6 +419,9 @@ export interface SessionData {
   editors?: SerializedEditor[]
   browsers?: SerializedBrowser[]
   connections: SerializedConnection[]
+  globalFontScale?: number
+  fontScales?: Record<string, number>
+  activeThemeName?: string
 }
 
 export interface SerializedCard {
@@ -443,6 +459,8 @@ export interface SerializedProject {
   path: string
   position?: { x: number; y: number }
   size?: { width: number; height: number }
+  docked?: boolean
+  dockedChildOffsets?: Record<string, { x: number; y: number }>
 }
 
 export interface SerializedTerminal {

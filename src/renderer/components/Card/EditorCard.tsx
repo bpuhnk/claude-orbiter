@@ -5,6 +5,7 @@ import { useResizable } from '../../hooks/useResizable'
 import { useMonacoEditor } from '../../hooks/useMonacoEditor'
 import { CardHandles } from './CardHandles'
 import { ResizeGrip } from './ResizeGrip'
+import { FontScaleControl, useNodeZoom } from './FontScaleControl'
 import type { EditorTab } from '../../../shared/types'
 
 function ChevronIcon({ collapsed, className }: { collapsed: boolean; className?: string }) {
@@ -88,7 +89,7 @@ function ImageViewer({ filePath }: { filePath: string }) {
 
   if (error) {
     return (
-      <div className="flex-1 flex items-center justify-center text-white/30 text-xs">
+      <div className="flex-1 flex items-center justify-center text-theme-muted text-xs">
         {error}
       </div>
     )
@@ -96,7 +97,7 @@ function ImageViewer({ filePath }: { filePath: string }) {
 
   if (!dataUrl) {
     return (
-      <div className="flex-1 flex items-center justify-center text-white/30 text-xs">
+      <div className="flex-1 flex items-center justify-center text-theme-muted text-xs">
         Loading...
       </div>
     )
@@ -105,29 +106,32 @@ function ImageViewer({ filePath }: { filePath: string }) {
   return (
     <div className="nodrag nowheel flex-1 min-h-0 flex flex-col">
       {/* Toolbar */}
-      <div className="flex items-center gap-1 px-2 py-1 border-b border-white/5 flex-shrink-0">
+      <div className="flex items-center gap-1 px-2 py-1 border-b border-border-subtle flex-shrink-0">
         <button
           onClick={() => setZoom((z) => Math.min(z * 1.25, 20))}
-          className="px-1.5 py-0.5 rounded text-[10px] text-white/40 hover:text-white/70 hover:bg-white/10 transition"
+          className="px-1.5 py-0.5 rounded text-[10px] text-theme-muted hover:text-theme-secondary hover:bg-border transition"
           title="Zoom in"
+          aria-label="Zoom in"
         >
           +
         </button>
         <button
           onClick={() => setZoom((z) => Math.max(z * 0.8, 0.1))}
-          className="px-1.5 py-0.5 rounded text-[10px] text-white/40 hover:text-white/70 hover:bg-white/10 transition"
+          className="px-1.5 py-0.5 rounded text-[10px] text-theme-muted hover:text-theme-secondary hover:bg-border transition"
           title="Zoom out"
+          aria-label="Zoom out"
         >
           &minus;
         </button>
         <button
           onClick={resetView}
-          className="px-1.5 py-0.5 rounded text-[10px] text-white/40 hover:text-white/70 hover:bg-white/10 transition"
+          className="px-1.5 py-0.5 rounded text-[10px] text-theme-muted hover:text-theme-secondary hover:bg-border transition"
           title="Reset view"
+          aria-label="Reset view"
         >
           Fit
         </button>
-        <span className="text-[10px] text-white/20 ml-1">{Math.round(zoom * 100)}%</span>
+        <span className="text-[10px] text-theme-faint ml-1">{Math.round(zoom * 100)}%</span>
       </div>
 
       {/* Image canvas */}
@@ -192,7 +196,7 @@ function EditorContent({ editorId, tabs, activeTabIndex, onDirtyChange }: {
           </button>
           <button
             onClick={() => resolveConflict('keep')}
-            className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 text-white/50 transition"
+            className="px-2 py-0.5 rounded bg-border-subtle hover:bg-border text-theme-tertiary transition"
           >
             Keep mine
           </button>
@@ -208,11 +212,11 @@ function EditorContent({ editorId, tabs, activeTabIndex, onDirtyChange }: {
       </div>
 
       {/* Status bar */}
-      <div className="nodrag flex items-center justify-between px-3 py-1 border-t border-white/5 text-[10px] text-white/30">
+      <div className="nodrag flex items-center justify-between px-3 py-1 border-t border-border-subtle text-[10px] text-theme-muted">
         <div className="flex items-center gap-3">
           {activeTab && (
             <>
-              <span className="text-white/40">{activeTab.language}</span>
+              <span className="text-theme-muted">{activeTab.language}</span>
               <span>Ln {cursorPosition.line}, Col {cursorPosition.column}</span>
             </>
           )}
@@ -237,28 +241,32 @@ export function EditorCard({ id }: NodeProps) {
     useOrbiterStore.getState().markEditorDirty(id, filePath, dirty)
   }, [id])
 
+  const zoom = useNodeZoom(id)
+
   if (!editor) return null
 
   return (
     <div
+      role="region"
+      aria-label="Editor"
       className={`relative rounded-xl border bg-surface-card shadow-2xl shadow-black/30 flex flex-col overflow-hidden ${
-        isActive ? 'border-accent/40' : 'border-white/10'
+        isActive ? 'border-accent' : 'border-border'
       }`}
-      style={{ width: size.width, height: collapsed ? 'auto' : size.height }}
+      style={{ width: size.width / zoom, height: collapsed ? 'auto' : size.height / zoom, zoom }}
       onMouseDown={() => { if (!isActive) useOrbiterStore.getState().setActiveEditor(id) }}
     >
       <CardHandles />
 
       {/* Header with tabs */}
-      <div className="drag-handle__editor flex items-center border-b border-white/10 cursor-grab active:cursor-grabbing min-h-[32px]">
+      <div className="drag-handle__editor flex items-center border-b border-border cursor-grab active:cursor-grabbing min-h-[32px]">
         <div className="flex-1 flex items-center min-w-0 overflow-x-auto scrollbar-none">
           {editor.tabs.map((tab, i) => (
             <div
               key={tab.filePath}
-              className={`nodrag group/tab flex items-center gap-1 px-3 py-1.5 text-[11px] cursor-pointer border-r border-white/5 min-w-0 flex-shrink-0 transition ${
+              className={`nodrag group/tab flex items-center gap-1 px-3 py-1.5 text-[11px] cursor-pointer border-r border-border-subtle min-w-0 flex-shrink-0 transition ${
                 i === editor.activeTabIndex
-                  ? 'bg-surface-card text-white/90 border-b-2 border-b-accent'
-                  : 'bg-transparent text-white/40 hover:text-white/60 hover:bg-white/5'
+                  ? 'bg-surface-card text-theme-primary border-b-2 border-b-accent'
+                  : 'bg-transparent text-theme-muted hover:text-theme-tertiary hover:bg-border-subtle'
               }`}
               onClick={() => useOrbiterStore.getState().setActiveTab(id, i)}
             >
@@ -271,7 +279,8 @@ export function EditorCard({ id }: NodeProps) {
                   e.stopPropagation()
                   useOrbiterStore.getState().closeEditorTab(id, i)
                 }}
-                className="ml-0.5 opacity-0 group-hover/tab:opacity-100 text-white/30 hover:text-white/70 transition flex-shrink-0"
+                className="ml-0.5 opacity-0 group-hover/tab:opacity-100 text-theme-muted hover:text-theme-secondary transition flex-shrink-0"
+                aria-label={`Close ${tab.fileName}`}
               >
                 &#10005;
               </button>
@@ -279,10 +288,12 @@ export function EditorCard({ id }: NodeProps) {
           ))}
         </div>
         <div className="flex items-center gap-1 nodrag flex-shrink-0 px-1.5">
+          <FontScaleControl nodeId={id} />
           <button
             onClick={() => useOrbiterStore.getState().zoomToNode(id)}
-            className="rounded p-0.5 text-white/30 hover:text-white/60 hover:bg-white/10 transition"
+            className="rounded p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             title="Zoom to fit"
+            aria-label="Zoom to fit"
           >
             <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="8" cy="8" r="6" />
@@ -292,14 +303,16 @@ export function EditorCard({ id }: NodeProps) {
           </button>
           <button
             onClick={() => setCollapsed(!collapsed)}
-            className="rounded p-0.5 text-white/30 hover:text-white/60 hover:bg-white/10 transition"
+            className="rounded p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             title={collapsed ? 'Expand' : 'Collapse'}
+            aria-label={collapsed ? 'Expand' : 'Collapse'}
           >
             <ChevronIcon collapsed={collapsed} className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={() => useOrbiterStore.getState().dismissEditor(id)}
-            className="rounded px-1.5 py-0.5 text-[10px] text-white/30 hover:text-white/60 hover:bg-white/10 transition"
+            className="rounded px-1.5 py-0.5 text-[10px] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
+            aria-label="Close"
           >
             &#10005;
           </button>
@@ -310,18 +323,18 @@ export function EditorCard({ id }: NodeProps) {
         <>
           {editor.isTutorial ? (
             <div className="nodrag nowheel flex-1 min-h-0 flex flex-col">
-              <div className="flex-1 min-h-0 bg-[#1e1e2e] p-4 font-mono text-xs text-white/70 overflow-hidden">
-                <div className="text-blue-400/60">import</div>
-                <div><span className="text-blue-400/60">{'  '}</span><span className="text-yellow-300/60">{'{ createApp }'}</span> <span className="text-blue-400/60">from</span> <span className="text-green-400/60">'./app'</span></div>
-                <div className="text-blue-400/60">import</div>
-                <div><span className="text-blue-400/60">{'  '}</span><span className="text-yellow-300/60">{'{ router }'}</span> <span className="text-blue-400/60">from</span> <span className="text-green-400/60">'./routes'</span></div>
-                <div className="mt-2"><span className="text-blue-400/60">const</span> <span className="text-white/80">app</span> = <span className="text-yellow-300/60">createApp</span>()</div>
-                <div><span className="text-white/80">app</span>.<span className="text-yellow-300/60">use</span>(<span className="text-white/80">router</span>)</div>
-                <div><span className="text-white/80">app</span>.<span className="text-yellow-300/60">listen</span>(<span className="text-orange-300/60">3000</span>)</div>
+              <div className="flex-1 min-h-0 bg-surface-terminal p-4 font-mono text-xs text-theme-secondary overflow-hidden">
+                <div className="text-accent-info/60">import</div>
+                <div><span className="text-accent-info/60">{'  '}</span><span className="text-yellow-300/60">{'{ createApp }'}</span> <span className="text-accent-info/60">from</span> <span className="text-status-running/60">'./app'</span></div>
+                <div className="text-accent-info/60">import</div>
+                <div><span className="text-accent-info/60">{'  '}</span><span className="text-yellow-300/60">{'{ router }'}</span> <span className="text-accent-info/60">from</span> <span className="text-status-running/60">'./routes'</span></div>
+                <div className="mt-2"><span className="text-accent-info/60">const</span> <span className="text-theme-secondary">app</span> = <span className="text-yellow-300/60">createApp</span>()</div>
+                <div><span className="text-theme-secondary">app</span>.<span className="text-yellow-300/60">use</span>(<span className="text-theme-secondary">router</span>)</div>
+                <div><span className="text-theme-secondary">app</span>.<span className="text-yellow-300/60">listen</span>(<span className="text-status-modified">3000</span>)</div>
               </div>
-              <div className="nodrag flex items-center justify-between px-3 py-1 border-t border-white/5 text-[10px] text-white/30">
+              <div className="nodrag flex items-center justify-between px-3 py-1 border-t border-border-subtle text-[10px] text-theme-muted">
                 <div className="flex items-center gap-3">
-                  <span className="text-white/40">typescript</span>
+                  <span className="text-theme-muted">typescript</span>
                   <span>Ln 7, Col 1</span>
                 </div>
                 <span>UTF-8</span>
@@ -330,7 +343,7 @@ export function EditorCard({ id }: NodeProps) {
           ) : (
             <>
               {inFocusMode && (
-                <div className="absolute inset-0 top-[32px] z-10 flex items-center justify-center bg-surface-card text-white/20 text-xs">
+                <div className="absolute inset-0 top-[32px] z-10 flex items-center justify-center bg-surface-card text-theme-faint text-xs">
                   Viewing in Focus Mode
                 </div>
               )}

@@ -1,9 +1,39 @@
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, shell, nativeTheme } from 'electron'
 import { join } from 'path'
+import { readFileSync } from 'fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { registerIpcHandlers } from './ipc-handlers'
+import { loadSettingsSync } from './settings-manager'
+
+// Theme background colors for BrowserWindow — must match theme-engine.ts
+const THEME_BACKGROUNDS: Record<string, { bg: string; type: 'dark' | 'light' }> = {
+  'Orbiter Dark': { bg: '#1a1a2e', type: 'dark' },
+  'Orbiter Light': { bg: '#f5f5f7', type: 'light' },
+  'Orbiter High Contrast': { bg: '#000000', type: 'dark' },
+  'Orbiter Dark (Colorblind)': { bg: '#1a1a2e', type: 'dark' },
+  'Orbiter Light (Colorblind)': { bg: '#f5f5f7', type: 'light' },
+}
+
+function getStartupTheme(): { bg: string; type: 'dark' | 'light' } {
+  const settings = loadSettingsSync()
+  let themeName = settings.appearance.theme
+
+  // Handle 'system' preference
+  if (themeName === 'system') {
+    // nativeTheme.shouldUseDarkColors is available before app.whenReady()
+    themeName = nativeTheme.shouldUseDarkColors ? 'Orbiter Dark' : 'Orbiter Light'
+  }
+
+  if (THEME_BACKGROUNDS[themeName]) {
+    return THEME_BACKGROUNDS[themeName]
+  }
+  return THEME_BACKGROUNDS['Orbiter Dark']
+}
 
 function createWindow(): BrowserWindow {
+  const startupTheme = getStartupTheme()
+  nativeTheme.themeSource = startupTheme.type
+
   const mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
@@ -14,7 +44,7 @@ function createWindow(): BrowserWindow {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false
     },
-    backgroundColor: '#1a1a2e',
+    backgroundColor: startupTheme.bg,
     show: false
   })
 

@@ -140,7 +140,7 @@ export function ContextMenu({
   return (
     <div
       ref={ref}
-      className="absolute z-[100] min-w-[160px] rounded-lg border border-white/10 bg-surface-elevated shadow-xl py-1 text-xs"
+      className="absolute z-[100] min-w-[160px] rounded-lg border border-border bg-surface-elevated shadow-xl py-1 text-xs"
       style={{ left: menu.x, top: menu.y }}
     >
       {menu.entry && (
@@ -148,7 +148,7 @@ export function ContextMenu({
           {onAddToContext && (
             <button
               onClick={() => { onAddToContext(menu.entry!); onClose() }}
-              className="w-full px-3 py-1.5 text-left text-accent/90 hover:bg-accent/10 transition"
+              className="w-full px-3 py-1.5 text-left text-accent hover:bg-accent/10 transition"
             >
               Add to context
             </button>
@@ -156,7 +156,7 @@ export function ContextMenu({
           {onOpenInNewWindow && !menu.entry.isDirectory && (
             <button
               onClick={() => { onOpenInNewWindow(menu.entry!); onClose() }}
-              className="w-full px-3 py-1.5 text-left text-white/70 hover:bg-white/10 transition"
+              className="w-full px-3 py-1.5 text-left text-theme-tertiary hover:bg-border transition"
             >
               Open in new window
             </button>
@@ -164,38 +164,38 @@ export function ContextMenu({
           {onServe && !menu.entry.isDirectory && /\.html?$/i.test(menu.entry.name) && (
             <button
               onClick={() => { onServe(menu.entry!); onClose() }}
-              className="w-full px-3 py-1.5 text-left text-blue-400/90 hover:bg-blue-400/10 transition"
+              className="w-full px-3 py-1.5 text-left text-accent-info hover:bg-accent-info/10 transition"
             >
               Open with Server
             </button>
           )}
-          <div className="my-1 border-t border-white/5" />
+          <div className="my-1 border-t border-border-subtle" />
         </>
       )}
       <button
         onClick={() => { onNewFile(targetDir); onClose() }}
-        className="w-full px-3 py-1.5 text-left text-white/70 hover:bg-white/10 transition"
+        className="w-full px-3 py-1.5 text-left text-theme-tertiary hover:bg-border transition"
       >
         New File
       </button>
       <button
         onClick={() => { onNewFolder(targetDir); onClose() }}
-        className="w-full px-3 py-1.5 text-left text-white/70 hover:bg-white/10 transition"
+        className="w-full px-3 py-1.5 text-left text-theme-tertiary hover:bg-border transition"
       >
         New Folder
       </button>
       {menu.entry && (
         <>
-          <div className="my-1 border-t border-white/5" />
+          <div className="my-1 border-t border-border-subtle" />
           <button
             onClick={() => { onRename(menu.entry!); onClose() }}
-            className="w-full px-3 py-1.5 text-left text-white/70 hover:bg-white/10 transition"
+            className="w-full px-3 py-1.5 text-left text-theme-tertiary hover:bg-border transition"
           >
             Rename
           </button>
           <button
             onClick={() => { onDelete(menu.entry!); onClose() }}
-            className="w-full px-3 py-1.5 text-left text-red-400/80 hover:bg-red-400/10 transition"
+            className="w-full px-3 py-1.5 text-left text-status-error hover:bg-red-400/10 transition"
           >
             Delete
           </button>
@@ -241,7 +241,7 @@ export function InlineInput({
         defaultValue={defaultValue}
         onKeyDown={handleKeyDown}
         onBlur={onCancel}
-        className="flex-1 bg-white/10 border border-accent/50 rounded px-1 py-0.5 text-xs text-white outline-none font-mono"
+        className="flex-1 bg-border border border-accent rounded px-1 py-0.5 text-xs text-theme-primary outline-none font-mono"
       />
     </div>
   )
@@ -304,7 +304,7 @@ function FileTreeNode({
   return (
     <div>
       <div
-        className={`group flex items-center gap-1 py-0.5 rounded hover:bg-white/5 transition cursor-pointer`}
+        className={`group flex items-center gap-1 py-0.5 rounded hover:bg-border-subtle transition cursor-pointer`}
         style={{ paddingLeft: `${depth * 12 + 4}px` }}
         onClick={entry.isDirectory ? () => setOpen(!open) : () => onFileClick(entry.path)}
         onContextMenu={(e) => onContextMenu(e, entry, dirname(entry.path))}
@@ -315,16 +315,16 @@ function FileTreeNode({
       >
         {entry.isDirectory ? (
           <>
-            <span className="text-[10px] text-white/30 w-3 text-center">{open ? '\u25BC' : '\u25B6'}</span>
-            <span className="text-amber-400/70">&#128193;</span>
+            <span className="text-[10px] text-theme-muted w-3 text-center">{open ? '\u25BC' : '\u25B6'}</span>
+            <span className="text-status-spawning">&#128193;</span>
           </>
         ) : (
           <>
             <span className="w-3" />
-            <span className="text-white/30">&#128196;</span>
+            <span className="text-theme-muted">&#128196;</span>
           </>
         )}
-        <span className={`truncate ${entry.isDirectory ? 'text-white/70' : 'text-white/50'}`}>
+        <span className={`truncate ${entry.isDirectory ? 'text-theme-tertiary' : 'text-theme-muted'}`}>
           {entry.name}
         </span>
         {entry.isDirectory && onFolderTerminal && (
@@ -333,7 +333,7 @@ function FileTreeNode({
               e.stopPropagation()
               onFolderTerminal(entry.path)
             }}
-            className="opacity-0 group-hover:opacity-100 ml-auto px-1 text-[10px] text-white/20 hover:text-accent font-mono transition"
+            className="opacity-0 group-hover:opacity-100 ml-auto px-1 text-[10px] text-theme-faint hover:text-accent font-mono transition"
             title="Open terminal here"
           >
             &gt;_

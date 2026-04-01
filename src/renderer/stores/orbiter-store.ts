@@ -25,6 +25,8 @@ import type {
   PermissionMode
 } from '../../shared/types'
 import { incRef, decRef } from '../hooks/useMonacoEditor'
+import { applyTheme, getThemeByName, DARK_THEME, type ThemeDefinition } from '../lib/theme-engine'
+import { applyMonacoTheme } from '../lib/monaco-setup'
 
 interface Connection {
   source: string
@@ -39,6 +41,8 @@ interface ProjectState {
   position?: { x: number; y: number }
   size?: { width: number; height: number }
   isTutorial?: boolean
+  docked?: boolean
+  dockedChildOffsets?: Record<string, { x: number; y: number }>
 }
 
 interface QuickCommandsState {
@@ -53,6 +57,18 @@ interface QuickCommandsState {
 interface PendingResume {
   cardId: string
   sessionId: string | null
+}
+
+export interface CreateProjectConfig {
+  name: string
+  destination: string
+  model: string
+  permissionMode: PermissionMode
+  templateId: string
+  packageManager: string
+  gitInit: boolean
+  initialPrompt?: string
+  spawnTerminal: boolean
 }
 
 interface OrbiterStore {
@@ -77,6 +93,11 @@ interface OrbiterStore {
   focusModeBottomCollapsed: boolean
   _focusModeProtectedPaths: string[]
   sessionName: string
+  globalFontScale: number
+  fontScales: Record<string, number>  // nodeId → per-card font scale override
+  activeThemeName: string
+  settingsModeActive: boolean
+  settingsCategory: string
   _pendingResume: PendingResume | null
   // Tutorial
   tutorialActive: boolean
@@ -96,7 +117,8 @@ interface OrbiterStore {
   setFocusModeActiveBottomTab: (tabId: string) => void
   setFocusModeBottomPanelHeight: (height: number) => void
   toggleFocusModeBottomPanel: () => void
-  openProject: (dirPath: string, model: string, permissionMode?: PermissionMode) => void
+  openProject: (dirPath: string, model: string, permissionMode?: PermissionMode, prompt?: string) => void
+  createProject: (config: CreateProjectConfig) => Promise<void>
   openTerminal: (cwd: string, parentProjectId: string, shell?: string, model?: string) => Promise<void>
   openQuickCommands: (parentProjectId?: string) => void
   dismissQuickCommands: (id: string) => void
@@ -117,6 +139,10 @@ interface OrbiterStore {
   handleSubAgentSpawned: (info: SubAgentInfo) => void
   handleSubAgentCompleted: (info: SubAgentCompletedInfo) => void
   dismissProject: (projectId: string) => void
+  dockProject: (projectId: string) => void
+  undockProject: (projectId: string) => void
+  dockAll: () => void
+  undockAll: () => void
   dismissCard: (cardId: string) => void
   togglePlanMode: (cardId: string) => void
   setCardPermissionMode: (cardId: string, mode: PermissionMode) => void
@@ -128,6 +154,12 @@ interface OrbiterStore {
   updateNodePosition: (nodeId: string, position: { x: number; y: number }) => void
   updateNodeSize: (nodeId: string, size: { width: number; height: number }) => void
   renameNode: (nodeId: string, label: string) => void
+  setGlobalFontScale: (scale: number) => void
+  setNodeFontScale: (nodeId: string, scale: number | null) => void
+  getNodeFontScale: (nodeId: string) => number
+  setTheme: (themeName: string) => void
+  enterSettings: (category?: string) => void
+  exitSettings: () => void
   saveSession: () => Promise<void>
   restoreSession: (name?: string) => Promise<boolean>
   // Tutorial
@@ -139,7 +171,7 @@ interface OrbiterStore {
 
 let cardCounter = 0
 
-const DEFAULT_PROJECT_WIDTH = 320
+const DEFAULT_PROJECT_WIDTH = 400
 const NODE_GAP = 40
 
 /** Find the rightmost edge (x + width) across all positioned nodes in the store. */
@@ -222,6 +254,11 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
   focusModeBottomCollapsed: false,
   _focusModeProtectedPaths: [],
   sessionName: 'default',
+  globalFontScale: 1,
+  fontScales: {},
+  activeThemeName: 'Orbiter Dark',
+  settingsModeActive: false,
+  settingsCategory: 'appearance',
   _pendingResume: null,
   tutorialActive: false,
   tutorialStep: 0,
@@ -373,7 +410,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
 
   toggleFocusModeBottomPanel: () => set((s) => ({ focusModeBottomCollapsed: !s.focusModeBottomCollapsed })),
 
-  openProject: (dirPath, model, permissionMode) => {
+  openProject: (dirPath, model, permissionMode, prompt) => {
     const projectId = `project-${++cardCounter}`
     const dirName = dirPath.split('/').filter(Boolean).pop() || dirPath
 
@@ -399,8 +436,73 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       cwd: dirPath,
       model,
       permissionMode,
-      parentCardId: projectId
+      parentCardId: projectId,
+      prompt,
     })
+  },
+
+  createProject: async (config) => {
+    const projectPath = `${config.destination}/${config.name}`
+
+    // Create project directory
+    const mkdirResult = await window.api.createFolder(projectPath)
+    if (!mkdirResult.success) {
+      throw new Error(mkdirResult.error || 'Failed to create project directory')
+    }
+
+    // Write template files
+    const { PROJECT_TEMPLATES } = await import('../lib/project-templates')
+    const template = PROJECT_TEMPLATES.find((t) => t.id === config.templateId)
+    if (template) {
+      const pm = config.packageManager as any
+      const files = template.files(pm)
+      for (const file of files) {
+        // Replace placeholder project name in package.json
+        const content = file.path === 'package.json'
+          ? file.content.replace(/"name": "my-app"/, `"name": "${config.name}"`)
+          : file.content
+        await window.api.writeFile(`${projectPath}/${file.path}`, content)
+      }
+
+      // Write quick command .sh files
+      for (const cmd of template.commands) {
+        await window.api.writeFile(
+          `${projectPath}/.orbiter/commands/${cmd.name}.sh`,
+          cmd.command(pm)
+        )
+      }
+    }
+
+    // Git init
+    if (config.gitInit) {
+      await window.api.gitInit(projectPath)
+    }
+
+    // Build the initial prompt
+    let prompt = config.initialPrompt
+    if (!prompt && template && config.templateId !== 'empty') {
+      prompt = `I just created this ${template.label} project called "${config.name}". Read the project files and create a CLAUDE.md with project context. Then briefly introduce yourself and what you can help with.`
+    }
+
+    // Open the project (creates project card + Claude card)
+    get().openProject(projectPath, config.model, config.permissionMode, prompt)
+
+    // Find the newly created project ID (it's the last one added)
+    // Small delay to let the project be added to the store
+    await new Promise((r) => setTimeout(r, 100))
+    const state = get()
+    const projectId = Object.values(state.projects).find((p) => p.path === projectPath)?.id
+    if (!projectId) return
+
+    // Open quick commands (if template has commands)
+    if (template && template.commands.length > 0) {
+      get().openQuickCommands(projectId)
+    }
+
+    // Optionally spawn terminal
+    if (config.spawnTerminal) {
+      get().openTerminal(projectPath, projectId)
+    }
   },
 
   openTerminal: async (cwd, parentProjectId, shell, model) => {
@@ -900,6 +1002,9 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
   },
 
   handleTurnComplete: (processId, code) => {
+    const prevState = get()
+    const prevCard = findCardByProcessId(prevState.cards, processId)
+
     set((state) => {
       const card = findCardByProcessId(state.cards, processId)
       if (!card) return state
@@ -916,6 +1021,11 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
         }
       }
     })
+
+    // Announce to screen readers
+    if (prevCard) {
+      announceToScreenReader(`${prevCard.label} ${code === 0 ? 'completed' : 'encountered an error'}`)
+    }
   },
 
   handleSubAgentSpawned: (info) => {
@@ -1103,6 +1213,110 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
         focusModeActiveBottomTabId: newBottomActive,
       }
     })
+  },
+
+  dockProject: (projectId) => {
+    const state = get()
+    if (state.focusModeProjectId) return // disabled during focus mode
+    const project = state.projects[projectId]
+    if (!project || project.docked) return
+
+    // Collect all child IDs
+    const childIds = new Set<string>()
+    const collectChildren = (parentId: string) => {
+      for (const conn of state.connections) {
+        if (conn.source === parentId && !childIds.has(conn.target)) {
+          childIds.add(conn.target)
+          collectChildren(conn.target)
+        }
+      }
+    }
+    collectChildren(projectId)
+
+    // Compute project center
+    const px = (project.position?.x || 100) + 160
+    const py = (project.position?.y || 100) + 190
+
+    // Calculate offsets for each child
+    const offsets: Record<string, { x: number; y: number }> = {}
+    for (const childId of childIds) {
+      const child = state.cards[childId] || state.terminals[childId] || state.editors[childId]
+        || state.quickCommands[childId] || state.browsers[childId]
+      if (child?.position) {
+        offsets[childId] = {
+          x: child.position.x - px,
+          y: child.position.y - py,
+        }
+      }
+    }
+
+    set((state) => ({
+      projects: {
+        ...state.projects,
+        [projectId]: { ...state.projects[projectId], docked: true, dockedChildOffsets: offsets }
+      }
+    }))
+  },
+
+  undockProject: (projectId) => {
+    const state = get()
+    if (state.focusModeProjectId) return
+    const project = state.projects[projectId]
+    if (!project || !project.docked) return
+
+    const offsets = project.dockedChildOffsets || {}
+    const px = (project.position?.x || 100) + 160
+    const py = (project.position?.y || 100) + 190
+
+    // Restore child positions
+    set((state) => {
+      const newCards = { ...state.cards }
+      const newTerminals = { ...state.terminals }
+      const newEditors = { ...state.editors }
+      const newQuickCommands = { ...state.quickCommands }
+      const newBrowsers = { ...state.browsers }
+
+      for (const [childId, offset] of Object.entries(offsets)) {
+        const pos = { x: px + offset.x, y: py + offset.y }
+        if (newCards[childId]) newCards[childId] = { ...newCards[childId], position: pos }
+        if (newTerminals[childId]) newTerminals[childId] = { ...newTerminals[childId], position: pos }
+        if (newEditors[childId]) newEditors[childId] = { ...newEditors[childId], position: pos }
+        if (newQuickCommands[childId]) newQuickCommands[childId] = { ...newQuickCommands[childId], position: pos }
+        if (newBrowsers[childId]) newBrowsers[childId] = { ...newBrowsers[childId], position: pos }
+      }
+
+      return {
+        projects: {
+          ...state.projects,
+          [projectId]: { ...state.projects[projectId], docked: false, dockedChildOffsets: undefined }
+        },
+        cards: newCards,
+        terminals: newTerminals,
+        editors: newEditors,
+        quickCommands: newQuickCommands,
+        browsers: newBrowsers,
+      }
+    })
+  },
+
+  dockAll: () => {
+    const state = get()
+    if (state.focusModeProjectId) return
+    for (const project of Object.values(state.projects)) {
+      if (!project.docked && !project.isTutorial) {
+        get().dockProject(project.id)
+      }
+    }
+  },
+
+  undockAll: () => {
+    const state = get()
+    if (state.focusModeProjectId) return
+    for (const project of Object.values(state.projects)) {
+      if (project.docked) {
+        get().undockProject(project.id)
+      }
+    }
   },
 
   dismissCard: (cardId) => {
@@ -1332,6 +1546,46 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
     })
   },
 
+  setGlobalFontScale: (scale) => {
+    set({ globalFontScale: Math.max(0.5, Math.min(2, scale)) })
+  },
+
+  setNodeFontScale: (nodeId, scale) => {
+    set((state) => {
+      if (scale === null) {
+        const { [nodeId]: _, ...rest } = state.fontScales
+        return { fontScales: rest }
+      }
+      return { fontScales: { ...state.fontScales, [nodeId]: Math.max(0.5, Math.min(2, scale)) } }
+    })
+  },
+
+  getNodeFontScale: (nodeId) => {
+    const state = get()
+    return state.fontScales[nodeId] ?? state.globalFontScale
+  },
+
+  setTheme: (themeName) => {
+    const theme = getThemeByName(themeName)
+    if (!theme) return
+    applyTheme(theme)
+    applyMonacoTheme(theme)
+    // Update native theme for OS dialogs and title bar
+    if (typeof window !== 'undefined' && window.api) {
+      window.api.setNativeTheme(theme.type)
+    }
+    // xterm terminals pick up the new theme on next render via getCurrentXtermTheme()
+    set({ activeThemeName: themeName })
+  },
+
+  enterSettings: (category) => {
+    set({ settingsModeActive: true, settingsCategory: category || 'appearance' })
+  },
+
+  exitSettings: () => {
+    set({ settingsModeActive: false })
+  },
+
   saveSession: async () => {
     const state = get()
     // Skip tutorial mock data
@@ -1381,6 +1635,8 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       path: p.path,
       position: p.position,
       size: p.size,
+      docked: p.docked || undefined,
+      dockedChildOffsets: p.dockedChildOffsets || undefined,
     }))
 
     const serializedTerminals: SerializedTerminal[] = await Promise.all(
@@ -1450,6 +1706,9 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       editors: serializedEditors,
       browsers: serializedBrowsers,
       connections: serializedConnections,
+      globalFontScale: state.globalFontScale !== 1 ? state.globalFontScale : undefined,
+      fontScales: Object.keys(state.fontScales).length > 0 ? state.fontScales : undefined,
+      activeThemeName: state.activeThemeName !== 'Orbiter Dark' ? state.activeThemeName : undefined,
     }
 
     await window.api.saveSession(data)
@@ -1503,6 +1762,8 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
         path: sp.path,
         position: sp.position,
         size: sp.size,
+        docked: sp.docked,
+        dockedChildOffsets: sp.dockedChildOffsets,
       }
     }
 
@@ -1614,7 +1875,18 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       connections: data.connections,
       selectedCardId: null,
       sessionName: data.name || 'default',
+      globalFontScale: data.globalFontScale ?? 1,
+      fontScales: data.fontScales ?? {},
+      activeThemeName: data.activeThemeName ?? 'Orbiter Dark',
     })
+
+    // Apply restored theme
+    const themeName = data.activeThemeName ?? 'Orbiter Dark'
+    const theme = getThemeByName(themeName)
+    if (theme) {
+      applyTheme(theme)
+      applyMonacoTheme(theme)
+    }
 
     // Spawn new PTYs for restored terminals (async, non-blocking)
     for (const { id, config } of terminalSpawnPromises) {
@@ -1984,6 +2256,16 @@ const terminalBuffers = new Map<string, string>()
 const terminalAutoOpened = new Set<string>()
 const MAX_DETECT_BUFFER = 4096
 
+/** Announce a message to screen readers via the live region */
+function announceToScreenReader(message: string): void {
+  const el = document.getElementById('orbiter-status-announce')
+  if (el) {
+    el.textContent = message
+    // Clear after a short delay so the same message can be announced again
+    setTimeout(() => { el.textContent = '' }, 1000)
+  }
+}
+
 function detectLocalhostUrl(ptyId: string, data: string): void {
   // Don't re-trigger for terminals that already opened a browser
   if (terminalAutoOpened.has(ptyId)) return
@@ -2020,6 +2302,9 @@ let ipcInitialized = false
 export function initializeIpcListeners(): void {
   if (ipcInitialized || typeof window === 'undefined' || !window.api) return
   ipcInitialized = true
+
+  // Apply default theme immediately (settings store will override once initialized)
+  applyTheme(DARK_THEME)
 
   const store = useOrbiterStore
 

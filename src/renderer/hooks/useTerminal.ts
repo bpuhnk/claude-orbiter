@@ -3,6 +3,9 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import type { TerminalStatus } from '../../shared/types'
+import { buildXtermTheme, DARK_THEME, getThemeByName } from '../lib/theme-engine'
+import { useOrbiterStore } from '../stores/orbiter-store'
+import { useSettingsStore } from '../stores/settings-store'
 
 interface UseTerminalOptions {
   ptyId: string
@@ -10,29 +13,10 @@ interface UseTerminalOptions {
   scrollback?: string
 }
 
-const THEME = {
-  background: '#1a1a2e',
-  foreground: 'rgba(255, 255, 255, 0.8)',
-  cursor: '#e94560',
-  cursorAccent: '#1a1a2e',
-  selectionBackground: 'rgba(233, 69, 96, 0.3)',
-  selectionForeground: '#ffffff',
-  black: '#1a1a2e',
-  red: '#e94560',
-  green: '#4ecca3',
-  yellow: '#f0c040',
-  blue: '#4a9eff',
-  magenta: '#c678dd',
-  cyan: '#56b6c2',
-  white: '#e0e0e0',
-  brightBlack: '#666680',
-  brightRed: '#ff6b81',
-  brightGreen: '#7ee8b0',
-  brightYellow: '#ffe066',
-  brightBlue: '#82cfff',
-  brightMagenta: '#d8a0ef',
-  brightCyan: '#8ad8e0',
-  brightWhite: '#ffffff',
+function getCurrentXtermTheme(): Record<string, string> {
+  const themeName = useOrbiterStore.getState().activeThemeName
+  const theme = getThemeByName(themeName) || DARK_THEME
+  return buildXtermTheme(theme)
 }
 
 export function useTerminal({ ptyId, status, scrollback }: UseTerminalOptions) {
@@ -47,14 +31,15 @@ export function useTerminal({ ptyId, status, scrollback }: UseTerminalOptions) {
     const container = termRef.current
     if (!container) return
 
+    const termSettings = useSettingsStore.getState().terminal
     const terminal = new Terminal({
-      theme: THEME,
+      theme: getCurrentXtermTheme(),
       fontFamily: "'Fira Code', 'Cascadia Code', Menlo, Monaco, monospace",
-      fontSize: 13,
+      fontSize: termSettings.fontSize,
       lineHeight: 1.2,
       cursorBlink: true,
-      cursorStyle: 'block',
-      scrollback: 5000,
+      cursorStyle: termSettings.cursorStyle,
+      scrollback: termSettings.scrollbackLimit,
       allowProposedApi: true,
     })
 
@@ -85,9 +70,20 @@ export function useTerminal({ ptyId, status, scrollback }: UseTerminalOptions) {
     const handleClick = () => terminal.focus()
     container.addEventListener('mousedown', handleClick)
 
+    // Subscribe to theme changes and update terminal colors live
+    const unsubTheme = useOrbiterStore.subscribe(
+      (state) => state.activeThemeName,
+      () => {
+        const newTheme = getCurrentXtermTheme()
+        terminal.options.theme = newTheme
+        terminal.refresh(0, terminal.rows - 1)
+      }
+    )
+
     return () => {
       container.removeEventListener('mousedown', handleClick)
       resizeObserver.disconnect()
+      unsubTheme()
       cleanupRef.current?.()
       cleanupRef.current = null
       terminal.dispose()
