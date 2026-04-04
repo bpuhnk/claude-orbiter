@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useOrbiterStore } from '../../stores/orbiter-store'
+import { AuthSection } from './sections/AuthSection'
 import { AppearanceSection } from './sections/AppearanceSection'
 import { ClaudeDefaultsSection } from './sections/ClaudeDefaultsSection'
 import { ToolsSection } from './sections/ToolsSection'
@@ -11,6 +12,7 @@ import { AccessibilitySection } from './sections/AccessibilitySection'
 import { ShortcutsSection } from './sections/ShortcutsSection'
 
 const SECTION_TITLES: Record<string, string> = {
+  auth: 'Authentication',
   appearance: 'Appearance',
   claude: 'Claude Defaults',
   tools: 'Tools & Permissions',
@@ -71,6 +73,7 @@ export function SettingsContent() {
           {SECTION_TITLES[category] || category}
         </h2>
 
+        {category === 'auth' && <AuthSection search={search} />}
         {category === 'appearance' && <AppearanceSection search={search} />}
         {category === 'claude' && <ClaudeDefaultsSection search={search} />}
         {category === 'tools' && <ToolsSection search={search} />}

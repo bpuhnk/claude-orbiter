@@ -261,6 +261,145 @@ export function getCommands(): Command[] {
     action: () => state.enterSettings('mcp'),
   })
 
+  // ─── Agent Cards ───
+  commands.push({
+    id: 'agent-picker',
+    label: 'Agent: New Card...',
+    category: 'Agent',
+    keywords: 'create spawn template custom',
+    action: () => window.dispatchEvent(new CustomEvent('orbiter:open-agent-picker')),
+  })
+  if (state.selectedCardId && state.cards[state.selectedCardId]?.engineType === 'sdk') {
+    commands.push({
+      id: 'agent-save-as-template',
+      label: 'Agent: Save Active Card as Template',
+      category: 'Agent',
+      keywords: 'save template reuse capture',
+      action: () => {
+        const card = state.cards[state.selectedCardId!]
+        if (!card) return
+        window.dispatchEvent(new CustomEvent('orbiter:open-agent-editor', {
+          detail: {
+            name: card.label,
+            icon: card.icon || '\ud83e\udd16',
+            model: card.model,
+            tools: card.allowedTools,
+            permissionMode: card.permissionMode,
+            category: 'Custom',
+            description: '',
+          },
+        }))
+      },
+    })
+  }
+
+  commands.push({
+    id: 'agent-create-template',
+    label: 'Agent: Create Custom Template...',
+    category: 'Agent',
+    keywords: 'new template custom define',
+    action: () => window.dispatchEvent(new CustomEvent('orbiter:open-agent-editor')),
+  })
+
+  // Dynamic: one command per template
+  try {
+    const { useTemplateStore } = require('../../stores/template-store')
+    const templates = useTemplateStore.getState().templates
+    for (const template of templates) {
+      commands.push({
+        id: `agent:${template.id}`,
+        label: `Agent: New ${template.name}`,
+        category: 'Agent',
+        keywords: `${template.description} ${template.tools.join(' ')} ${template.category}`,
+        action: () => {
+          useOrbiterStore.getState().spawnAgentCard(template)
+        },
+      })
+    }
+  } catch { /* template store not loaded yet */ }
+
+  // ─── Prompt Library ───
+  commands.push({
+    id: 'prompt-library',
+    label: 'Prompt: Open Library',
+    category: 'Prompt',
+    keywords: 'saved templates reuse collection',
+    action: () => window.dispatchEvent(new CustomEvent('orbiter:open-prompt-library')),
+  })
+
+  // Dynamic: one command per saved prompt
+  try {
+    const { usePromptStore } = require('../../stores/prompt-store')
+    const prompts = usePromptStore.getState().prompts
+    for (const prompt of prompts) {
+      commands.push({
+        id: `prompt:${prompt.id}`,
+        label: `Prompt: Send "${prompt.name}"`,
+        category: 'Prompt',
+        keywords: `${prompt.category} ${prompt.tags.join(' ')}`,
+        action: () => {
+          const cardId = state.selectedCardId
+          if (cardId) {
+            state.addUserMessage(cardId, prompt.prompt)
+            state.sendCardMessage(cardId, prompt.prompt)
+          }
+        },
+      })
+    }
+  } catch { /* prompt store not loaded yet */ }
+
+  // ─── Plan Mode ───
+  if (state.selectedCardId) {
+    const selectedCard = state.cards[state.selectedCardId]
+    if (selectedCard?.engineType === 'sdk' && selectedCard.engineId) {
+      commands.push({
+        id: 'plan-mode-toggle',
+        label: selectedCard.planMode ? 'Plan Mode: Disable' : 'Plan Mode: Enable',
+        category: 'Agent',
+        keywords: 'plan read-only restrict tools',
+        action: () => {
+          const card = state.cards[state.selectedCardId!]
+          if (card?.engineId) {
+            const newMode = !card.planMode
+            window.api.sdkSetPlanMode(card.engineId, newMode)
+            useOrbiterStore.setState((s) => ({
+              cards: {
+                ...s.cards,
+                [card.id]: { ...s.cards[card.id], planMode: newMode },
+              },
+            }))
+          }
+        },
+      })
+    }
+  }
+
+  // ─── Handoff ───
+  if (state.selectedCardId) {
+    commands.push({
+      id: 'handoff-send',
+      label: 'Handoff: Send Output to Card...',
+      category: 'Handoff',
+      keywords: 'send forward pipe handoff transfer',
+      action: () => {
+        window.dispatchEvent(new CustomEvent('orbiter:handoff-send', {
+          detail: { sourceCardId: state.selectedCardId },
+        }))
+      },
+    })
+  }
+  commands.push({
+    id: 'handoff-setup',
+    label: 'Handoff: Set Up Connection...',
+    category: 'Handoff',
+    keywords: 'connect pipeline auto-forward',
+    action: () => {
+      window.dispatchEvent(new CustomEvent('orbiter:handoff-setup', {
+        detail: { sourceCardId: state.selectedCardId },
+      }))
+    },
+  })
+
   // ─── Card Navigation ───
   const allCards = Object.values(state.cards).filter((c) => !c.isTutorial)
   for (const card of allCards) {

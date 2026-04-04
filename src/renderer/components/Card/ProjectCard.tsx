@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { type NodeProps } from '@xyflow/react'
 import { useOrbiterStore } from '../../stores/orbiter-store'
 import { useResizable } from '../../hooks/useResizable'
@@ -53,7 +54,6 @@ function HeaderDropdown({
 
   useEffect(() => {
     if (!open) return
-    // Position the dropdown below the button using fixed positioning
     if (buttonRef.current) {
       const rect = buttonRef.current.getBoundingClientRect()
       setPos({ top: rect.bottom + 4, left: rect.left })
@@ -64,8 +64,16 @@ function HeaderDropdown({
         setOpen(false)
       }
     }
+    // Close on any scroll/wheel (canvas panning)
+    const dismiss = () => setOpen(false)
     document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
+    document.addEventListener('wheel', dismiss, true)
+    document.addEventListener('scroll', dismiss, true)
+    return () => {
+      document.removeEventListener('mousedown', handler)
+      document.removeEventListener('wheel', dismiss, true)
+      document.removeEventListener('scroll', dismiss, true)
+    }
   }, [open])
 
   return (
@@ -78,14 +86,15 @@ function HeaderDropdown({
       >
         {icon}
       </button>
-      {open && (
+      {open && createPortal(
         <div
           ref={dropdownRef}
           className="fixed z-[200] min-w-[160px] rounded-lg border border-border bg-surface-card shadow-xl shadow-black/40 py-1"
           style={{ top: pos.top, left: pos.left }}
         >
           {children(() => setOpen(false))}
-        </div>
+        </div>,
+        document.body
       )}
     </>
   )
@@ -554,6 +563,20 @@ export function ProjectCard({ id }: NodeProps) {
                   }
                   accent
                 />
+                <DropdownSeparator />
+                <DropdownItem
+                  onClick={() => { close(); useOrbiterStore.getState().createSdkChat(id) }}
+                  label="New Chat (SDK)"
+                  icon={<span className="text-[10px]">&#128172;</span>}
+                />
+                <DropdownItem
+                  onClick={() => {
+                    close()
+                    window.dispatchEvent(new CustomEvent('orbiter:open-agent-picker', { detail: { projectId: id } }))
+                  }}
+                  label="New Agent Card..."
+                  icon={<span className="text-[10px]">&#9679;</span>}
+                />
               </>
             )
           }}
@@ -698,6 +721,9 @@ export function ProjectCard({ id }: NodeProps) {
           onDelete={handleDelete}
           onAddToContext={handleAddToContext}
           onOpenInNewWindow={handleOpenInNewWindow}
+          onOpenPreview={(entry) => {
+            useOrbiterStore.getState().openFileInEditor(id, entry.path, { preview: true })
+          }}
           onServe={handleServeFile}
         />
       )}

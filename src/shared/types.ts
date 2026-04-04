@@ -148,14 +148,64 @@ export type CLIEvent =
   | CLIResultEvent
   | CLIRateLimitEvent
 
+// ─── SDK Card Events (from AgentEngine) ───
+
+export interface CardEvent {
+  type:
+    | 'text_delta'
+    | 'text_complete'
+    | 'thinking_delta'
+    | 'thinking_complete'
+    | 'status'
+    | 'usage'
+    | 'error'
+    | 'tool_use_start'
+    | 'tool_use_result'
+    | 'user_question'
+    | 'permission_request'
+    | 'permission_response'
+
+  text?: string
+  thinking?: string
+  status?: string
+  error?: string
+  usage?: {
+    inputTokens: number
+    outputTokens: number
+    cacheReadTokens?: number
+    cacheWriteTokens?: number
+    costUsd?: number
+  }
+  toolUseId?: string
+  toolName?: string
+  toolInput?: unknown
+  toolResult?: unknown
+  // Permission events
+  permissionContent?: {
+    title: string
+    toolName: string
+    risk?: string
+    riskReason?: string
+    filePath?: string
+    details: string
+    allowAlwaysAvailable: boolean
+    suggestedScope?: string
+  }
+  permissionDecision?: 'allow' | 'deny'
+}
+
 // ─── Card State ───
 
 export type CardStatus = 'spawning' | 'running' | 'idle' | 'completed' | 'error' | 'stopped'
 
 export type PermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions'
 
+export type EngineType = 'cli' | 'sdk'
+
 export interface CardState {
   id: string
+  engineType: EngineType
+  engineId: string | null      // SDK engine ID (null for CLI cards)
   processId: string
   sessionId: string | null
   parentCardId: string | null
@@ -165,6 +215,8 @@ export interface CardState {
   model: string
   cwd: string
   label: string
+  icon?: string                // template emoji icon
+  templateId?: string          // agent template ID this card was spawned from
   messages: ConversationMessage[]
   streamingText: string
   currentToolUse: ActiveToolUse | null
@@ -258,6 +310,7 @@ export interface EditorTab {
   isDirty: boolean
   language: string
   isImage?: boolean
+  isPreview?: boolean  // markdown preview mode
 }
 
 export interface EditorState {
@@ -300,6 +353,17 @@ export interface SerializedBrowser {
   parentProjectId: string | null
   linkedTerminalId: string | null
   fileServerId?: string
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+}
+
+// ─── DevTools ───
+
+export interface DevToolsState {
+  id: string
+  browserCardId: string
+  browserWebContentsId: number
+  label: string
   position?: { x: number; y: number }
   size?: { width: number; height: number }
 }
@@ -373,6 +437,34 @@ export interface OrbiterAPI {
     force: () => void
     onRequest: (callback: () => void) => () => void
   }
+  // DevTools
+  devtoolsAttach: (browserWebContentsId: number, devtoolsWebContentsId: number) => Promise<{ success: boolean; error?: string }>
+  devtoolsDetach: (browserWebContentsId: number) => Promise<{ success: boolean }>
+
+  // Agent Templates + Prompts
+  loadAgentTemplates: () => Promise<import('./agent-template-types').AgentTemplate[]>
+  saveAgentTemplates: (templates: import('./agent-template-types').AgentTemplate[]) => Promise<void>
+  loadSavedPrompts: () => Promise<import('./prompt-types').SavedPrompt[]>
+  saveSavedPrompts: (prompts: import('./prompt-types').SavedPrompt[]) => Promise<void>
+
+  // SDK Engine
+  sdkCreate: (config: {
+    model: string
+    systemPrompt?: string
+    cwd?: string
+    allowedTools?: string[]
+    permissionMode?: import('./types').PermissionMode
+    maxTurns?: number
+  }) => Promise<{ engineId: string }>
+  sdkSendMessage: (engineId: string, message: string) => Promise<{ success: boolean }>
+  sdkAbort: (engineId: string) => Promise<void>
+  sdkDestroy: (engineId: string) => Promise<void>
+  sdkRespondQuestion: (engineId: string, toolUseId: string, response: string) => Promise<void>
+  sdkSetPlanMode: (engineId: string, enabled: boolean) => Promise<void>
+  sdkPermissionResponse: (engineId: string, toolUseId: string, decision: string, scope?: string) => Promise<void>
+  sdkTestConnection: () => Promise<{ success: boolean; error?: string; model?: string }>
+  onSdkEvent: (engineId: string, callback: (event: CardEvent) => void) => () => void
+
   // Claude Settings (Claude Code's own settings files)
   claudeSettings: {
     readAll: (projectPath: string) => Promise<import('./claude-settings-types').ScopedClaudeSettings>
@@ -453,6 +545,7 @@ export interface SessionData {
 
 export interface SerializedCard {
   id: string
+  engineType?: EngineType       // 'cli' if missing (backwards compat)
   sessionId: string | null
   parentCardId: string | null
   parentToolUseId: string | null
@@ -485,6 +578,7 @@ export interface SerializedProject {
   id: string
   name: string
   path: string
+  model?: string
   position?: { x: number; y: number }
   size?: { width: number; height: number }
   docked?: boolean

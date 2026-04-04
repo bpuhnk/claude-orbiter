@@ -5,6 +5,7 @@ import { CreateProjectDialog } from '../CreateProjectDialog'
 import { FocusModeSidebar } from './FocusModeSidebar'
 import { SettingsSidebar } from '../Settings/SettingsSidebar'
 import { StatusIndicator } from '../StatusIndicator'
+import { useSettingsStore } from '../../stores/settings-store'
 import type { CardState } from '../../../shared/types'
 
 // ─── Types for the sidebar tree ───
@@ -254,9 +255,21 @@ function NormalSidebar() {
     useOrbiterStore.getState().focusNode(cardId)
   }
 
+  const authProvider = useSettingsStore((s) => s.auth?.provider)
+
   const handleSpawn = () => {
     window.api.spawnClaude({ cwd: '~' })
     setMenuOpen(false)
+  }
+
+  const handleNewChat = () => {
+    useOrbiterStore.getState().createSdkChat()
+    setMenuOpen(false)
+  }
+
+  const handleNewAgentCard = () => {
+    setMenuOpen(false)
+    window.dispatchEvent(new CustomEvent('orbiter:open-agent-picker'))
   }
 
   const handleOpenProject = () => {
@@ -270,7 +283,7 @@ function NormalSidebar() {
   }
 
   return (
-    <aside data-tour="sidebar" className="flex w-60 flex-col border-r border-border bg-surface-card">
+    <aside data-tour="sidebar" className="flex w-60 min-w-[200px] flex-shrink-0 flex-col border-r border-border bg-surface-card overflow-hidden">
       <div className="flex items-center justify-between border-b border-border p-3">
         <h1 className="text-sm font-semibold tracking-wide text-theme-secondary">
           Claude Orbiter
@@ -296,6 +309,26 @@ function NormalSidebar() {
               <span className="text-xs">&#9679;</span>
               New Claude
             </button>
+            {authProvider && authProvider !== 'none' && (
+              <>
+                <button
+                  onClick={handleNewChat}
+                  className="w-full px-3 py-2.5 text-left text-sm text-theme-secondary hover:bg-border transition flex items-center gap-2 border-t border-border-subtle"
+                >
+                  <span className="text-xs">&#128172;</span>
+                  New Chat
+                  <span className="ml-auto text-[9px] text-theme-faint">SDK</span>
+                </button>
+                <button
+                  onClick={handleNewAgentCard}
+                  className="w-full px-3 py-2.5 text-left text-sm text-theme-secondary hover:bg-border transition flex items-center gap-2 border-t border-border-subtle"
+                >
+                  <span className="text-xs">&#9679;</span>
+                  New Agent Card...
+                  <span className="ml-auto text-[9px] text-theme-faint">SDK</span>
+                </button>
+              </>
+            )}
             <button
               onClick={handleOpenProject}
               className="w-full px-3 py-2.5 text-left text-sm text-theme-secondary hover:bg-border transition flex items-center gap-2 border-t border-border-subtle"
@@ -501,19 +534,32 @@ function NormalSidebar() {
         )}
       </div>
 
-      {/* Footer: Settings + Tutorial */}
+      {/* Footer: Settings + Prompts + Tutorial */}
       <div className="border-t border-border-subtle p-3 flex items-center justify-between">
-        <button
-          onClick={() => useOrbiterStore.getState().enterSettings()}
-          className="flex items-center gap-1.5 text-[11px] text-theme-muted hover:text-theme-secondary transition"
-          title="Settings (Ctrl+,)"
-        >
-          <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="8" cy="8" r="3" />
-            <path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41" />
-          </svg>
-          Settings
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => useOrbiterStore.getState().enterSettings()}
+            className="flex items-center gap-1.5 text-[11px] text-theme-muted hover:text-theme-secondary transition"
+            title="Settings (Ctrl+,)"
+          >
+            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="8" cy="8" r="3" />
+              <path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41" />
+            </svg>
+            Settings
+          </button>
+          <button
+            onClick={() => window.dispatchEvent(new CustomEvent('orbiter:open-prompt-library'))}
+            className="flex items-center gap-1.5 text-[11px] text-theme-muted hover:text-theme-secondary transition"
+            title="Prompt Library"
+          >
+            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="2" y="2" width="12" height="12" rx="1" />
+              <path d="M5 5h6M5 8h6M5 11h3" />
+            </svg>
+            Prompts
+          </button>
+        </div>
         <button
           onClick={() => useOrbiterStore.getState().startTutorial()}
           className="w-full text-[11px] text-theme-faint hover:text-theme-muted transition text-center py-1"

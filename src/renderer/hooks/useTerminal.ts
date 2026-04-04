@@ -11,6 +11,7 @@ interface UseTerminalOptions {
   ptyId: string
   status: TerminalStatus
   scrollback?: string
+  zoom?: number
 }
 
 function getCurrentXtermTheme(): Record<string, string> {
@@ -19,7 +20,7 @@ function getCurrentXtermTheme(): Record<string, string> {
   return buildXtermTheme(theme)
 }
 
-export function useTerminal({ ptyId, status, scrollback }: UseTerminalOptions) {
+export function useTerminal({ ptyId, status, scrollback, zoom }: UseTerminalOptions) {
   const termRef = useRef<HTMLDivElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
   const fitAddonRef = useRef<FitAddon | null>(null)
@@ -32,10 +33,12 @@ export function useTerminal({ ptyId, status, scrollback }: UseTerminalOptions) {
     if (!container) return
 
     const termSettings = useSettingsStore.getState().terminal
+    // Apply zoom via font size (not CSS zoom) so xterm mouse coordinates stay correct
+    const effectiveFontSize = Math.round(termSettings.fontSize * (zoom || 1))
     const terminal = new Terminal({
       theme: getCurrentXtermTheme(),
       fontFamily: "'Fira Code', 'Cascadia Code', Menlo, Monaco, monospace",
-      fontSize: termSettings.fontSize,
+      fontSize: effectiveFontSize,
       lineHeight: 1.2,
       cursorBlink: true,
       cursorStyle: termSettings.cursorStyle,
@@ -48,6 +51,35 @@ export function useTerminal({ ptyId, status, scrollback }: UseTerminalOptions) {
     terminal.loadAddon(new WebLinksAddon())
 
     terminal.open(container)
+
+    // Enable Ctrl+Shift+C to copy selected text
+    terminal.attachCustomKeyEventHandler((e) => {
+      // Ctrl+Shift+C → copy selection
+      if (e.ctrlKey && e.shiftKey && e.key === 'C' && e.type === 'keydown') {
+        const selection = terminal.getSelection()
+        if (selection) {
+          navigator.clipboard.writeText(selection)
+        }
+        return false // prevent xterm from handling
+      }
+      // Ctrl+Shift+V → paste
+      if (e.ctrlKey && e.shiftKey && e.key === 'V' && e.type === 'keydown') {
+        navigator.clipboard.readText().then((text) => {
+          if (text) window.api.writeTerminal(connectedPtyRef.current, text)
+        })
+        return false
+      }
+      return true
+    })
+
+    // Right-click context menu for copy
+    container.addEventListener('contextmenu', (e) => {
+      e.preventDefault()
+      const selection = terminal.getSelection()
+      if (selection) {
+        navigator.clipboard.writeText(selection)
+      }
+    })
 
     requestAnimationFrame(() => {
       try { fitAddon.fit() } catch { /* not ready */ }

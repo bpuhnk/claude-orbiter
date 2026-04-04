@@ -2,6 +2,18 @@ import { useState, useRef, useEffect } from 'react'
 import type { CardState } from '../../../shared/types'
 import { FontScaleControl } from './FontScaleControl'
 import { StatusIndicator } from '../StatusIndicator'
+import { PipelineIndicator } from './PipelineIndicator'
+import { QueueIndicator } from './QueueIndicator'
+
+const MODEL_DISPLAY_NAMES: Record<string, string> = {
+  'claude-opus-4-6': 'Opus 4.6',
+  'claude-sonnet-4-6': 'Sonnet 4.6',
+  'claude-haiku-4-5-20251001': 'Haiku 4.5',
+}
+
+function formatModelName(model: string): string {
+  return MODEL_DISPLAY_NAMES[model] || model.replace('claude-', '').replace(/-/g, ' ')
+}
 
 function getStatusLabel(status: string): string | null {
   if (status === 'completed') return 'Done'
@@ -50,10 +62,12 @@ export function CardHeader({ card, collapsed, onToggleCollapse, onDismiss, onRen
   return (
     <div
       data-tour="claude-header"
-      className="flex items-center justify-between border-b border-border px-3 py-2 cursor-grab active:cursor-grabbing"
+      className="border-b border-border px-3 py-2 cursor-grab active:cursor-grabbing"
     >
-      <div className="flex items-center gap-2">
+    <div className="flex items-center justify-between">
+      <div className="flex items-center gap-2 min-w-0">
         <StatusIndicator status={card.status} />
+        {card.icon && <span className="text-xs flex-shrink-0">{card.icon}</span>}
         {editing ? (
           <input
             ref={inputRef}
@@ -93,7 +107,7 @@ export function CardHeader({ card, collapsed, onToggleCollapse, onDismiss, onRen
         {card.costUsd > 0 && (
           <span className="text-[10px] text-theme-muted">${card.costUsd.toFixed(4)}</span>
         )}
-        <span className="text-[10px] text-theme-muted">{card.model}</span>
+        <span className="text-[10px] text-theme-muted">{formatModelName(card.model)}</span>
         <FontScaleControl nodeId={card.id} />
         {card.status === 'running' && (
           <button
@@ -142,6 +156,34 @@ export function CardHeader({ card, collapsed, onToggleCollapse, onDismiss, onRen
           </button>
         )}
       </div>
+    </div>
+    {/* Tool pills for SDK agent cards */}
+    {card.engineType === 'sdk' && card.allowedTools.length > 0 && (
+      <div className="flex flex-wrap gap-1 mt-1">
+        {card.allowedTools.map((tool) => {
+          const isWrite = tool === 'Edit' || tool === 'Write' || tool === 'Bash'
+          return (
+            <span
+              key={tool}
+              className={`text-[8px] px-1.5 py-0.5 rounded-full ${
+                isWrite
+                  ? 'bg-accent-subtle text-accent'
+                  : 'bg-border-subtle text-theme-muted'
+              }`}
+            >
+              {tool === 'AskUserQuestion' ? 'Ask' : tool}
+            </span>
+          )
+        })}
+      </div>
+    )}
+    {card.engineType === 'sdk' && card.allowedTools.length === 0 && !card.templateId && (
+      <div className="mt-1">
+        <span className="text-[8px] text-theme-faint">No tools</span>
+      </div>
+    )}
+    <PipelineIndicator cardId={card.id} />
+    <QueueIndicator cardId={card.id} />
     </div>
   )
 }

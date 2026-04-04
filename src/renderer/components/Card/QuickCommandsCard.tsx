@@ -10,7 +10,49 @@ import { FontScaleControl, useNodeZoom } from './FontScaleControl'
 
 interface QuickCommand {
   name: string    // filename (without .sh)
-  command: string // file contents
+  command: string // file contents (without header comments)
+  url?: string    // parsed from "# url: ..." header
+}
+
+/** Parse command file — extract "# url: ..." header and the actual command */
+function parseCommandFile(raw: string): { command: string; url?: string } {
+  const lines = raw.split('\n')
+  let url: string | undefined
+  const commandLines: string[] = []
+
+  for (const line of lines) {
+    const urlMatch = line.match(/^#\s*url:\s*(.+)/i)
+    if (urlMatch) {
+      url = urlMatch[1].trim()
+    } else {
+      commandLines.push(line)
+    }
+  }
+
+  return { command: commandLines.join('\n').trim(), url }
+}
+
+/** Regex to detect localhost URLs in terminal output — strips ANSI codes first */
+const ANSI_REGEX = /\x1b\[[0-9;]*[a-zA-Z]|\x1b\].*?\x07/g
+const URL_PATTERN = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0):\d{2,5}/
+
+/** Probe a URL until it responds (or give up after maxAttempts) */
+async function waitForServer(url: string, maxAttempts = 10, intervalMs = 1000): Promise<boolean> {
+  // Normalize 127.0.0.1/0.0.0.0 to localhost for the browser
+  const normalizedUrl = url.replace(/127\.0\.0\.1|0\.0\.0\.0/, 'localhost')
+  for (let i = 0; i < maxAttempts; i++) {
+    try {
+      const response = await fetch(normalizedUrl, { method: 'HEAD', signal: AbortSignal.timeout(2000) })
+      if (response.ok || response.status < 500) return true
+    } catch { /* not ready yet */ }
+    await new Promise((r) => setTimeout(r, intervalMs))
+  }
+  return false
+}
+
+/** Normalize 127.0.0.1 / 0.0.0.0 to localhost for browser display */
+function normalizeLocalhostUrl(url: string): string {
+  return url.replace(/127\.0\.0\.1|0\.0\.0\.0/, 'localhost')
 }
 
 function commandsDir(projectPath: string): string {
@@ -28,7 +70,8 @@ async function loadProjectCommands(projectPath: string): Promise<QuickCommand[]>
     const read = await window.api.readFile(entry.path)
     if (read.success && read.content != null) {
       const name = entry.name.replace(/\.sh$/, '')
-      commands.push({ name, command: read.content.trim() })
+      const { command, url } = parseCommandFile(read.content.trim())
+      commands.push({ name, command, url })
     }
   }
   return commands.sort((a, b) => a.name.localeCompare(b.name))
@@ -70,6 +113,15 @@ function PlayIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 16 16" fill="currentColor" className={className}>
       <path d="M5 3.5v9l7-4.5-7-4.5z" />
+    </svg>
+  )
+}
+
+function GlobeIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className={className} stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="8" cy="8" r="6.5" />
+      <path d="M1.5 8h13M8 1.5c-2 2.5-2 9.5 0 13M8 1.5c2 2.5 2 9.5 0 13" />
     </svg>
   )
 }
@@ -176,6 +228,19 @@ export function QuickCommandsCard({ id }: NodeProps) {
 
   const zoom = useNodeZoom(id)
 
+  // These hooks must be before the early return to maintain hook order
+  const projectTerminals = useMemo(() => {
+    const state = useOrbiterStore.getState()
+    const projId = qcState?.parentProjectId
+    if (!projId) return []
+    return Object.values(state.terminals).filter(
+      (t) => t.parentProjectId === projId && t.status === 'running' && t.shell !== 'claude'
+    )
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qcState?.parentProjectId])
+
+  const cardRootRef = useRef<HTMLDivElement>(null)
+
   if (!qcState) return null
 
   const addCommand = async () => {
@@ -235,44 +300,104 @@ export function QuickCommandsCard({ id }: NodeProps) {
     setTimeout(() => setCopiedId((prev) => prev === cmd.name ? null : prev), 1500)
   }
 
-  // Get terminals belonging to this project
-  const projectTerminals = useMemo(() => {
-    const state = useOrbiterStore.getState()
-    const projId = qcState?.parentProjectId
-    if (!projId) return []
-    return Object.values(state.terminals).filter(
-      (t) => t.parentProjectId === projId && t.status === 'running' && t.shell !== 'claude'
-    )
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [qcState?.parentProjectId, termPickerCmd]) // re-derive when picker opens
-
   const runInTerminal = (cmd: QuickCommand, ptyId: string) => {
     setTermPickerCmd(null)
     window.api.writeTerminal(ptyId, cmd.command + '\n')
   }
 
-  const runInNewTerminal = (cmd: QuickCommand) => {
+  const runInNewTerminal = (cmd: QuickCommand, withBrowser = false) => {
     setTermPickerCmd(null)
     const state = useOrbiterStore.getState()
     const projId = qcState.parentProjectId
     const proj = projId ? state.projects[projId] : null
     if (!proj) return
 
+    const shouldWatchForUrl = withBrowser
+
     state.openTerminal(proj.path, proj.id).then(() => {
-      const terminals = useOrbiterStore.getState().terminals
-      const newest = Object.values(terminals).sort((a, b) => b.createdAt - a.createdAt)[0]
-      if (newest?.ptyId) {
+      // Wait a tick for the terminal to fully register in the store
+      setTimeout(() => {
+        const terminals = useOrbiterStore.getState().terminals
+        const newest = Object.values(terminals).sort((a, b) => b.createdAt - a.createdAt)[0]
+        if (!newest?.ptyId) return
+
+        const ptyId = newest.ptyId
+        let browserOpened = false
+        let commandSent = false
+        let outputBuffer = '' // accumulate output to handle split chunks
+
+        if (shouldWatchForUrl) {
+          // Listen for terminal output to detect URL
+          const cleanup = window.api.onTerminalData((dataId, data) => {
+            if (dataId !== ptyId || browserOpened || !commandSent) return
+
+            // Strip ANSI codes and accumulate
+            const clean = data.replace(ANSI_REGEX, '')
+            outputBuffer += clean
+
+            console.log('[QuickCmd] Terminal output:', JSON.stringify(clean.substring(0, 200)))
+
+            // Check accumulated buffer for URL
+            const urlMatch = outputBuffer.match(URL_PATTERN)
+            if (urlMatch) {
+              browserOpened = true
+              cleanup()
+              const finalUrl = normalizeLocalhostUrl(cmd.url || urlMatch[0])
+              console.log('[QuickCmd] URL detected, probing server:', finalUrl)
+              // Probe until server responds, then open browser
+              waitForServer(finalUrl).then(() => {
+                console.log('[QuickCmd] Server ready, opening browser:', finalUrl)
+                useOrbiterStore.getState().openBrowser(finalUrl, proj.id, newest.id)
+              })
+              return
+            }
+
+            // If we have a header URL, look for common "ready" signals
+            if (cmd.url) {
+              const readySignals = /ready|started|listening|compiled|built|running|available/i
+              if (readySignals.test(outputBuffer)) {
+                browserOpened = true
+                cleanup()
+                const finalUrl = normalizeLocalhostUrl(cmd.url)
+                console.log('[QuickCmd] Ready signal detected, probing server:', finalUrl)
+                waitForServer(finalUrl).then(() => {
+                  useOrbiterStore.getState().openBrowser(finalUrl, proj.id, newest.id)
+                })
+              }
+            }
+          })
+
+          // Fallback: if header URL exists and nothing detected in 5s, probe and open
+          if (cmd.url) {
+            setTimeout(() => {
+              if (!browserOpened) {
+                browserOpened = true
+                cleanup()
+                const finalUrl = normalizeLocalhostUrl(cmd.url!)
+                waitForServer(finalUrl).then(() => {
+                  useOrbiterStore.getState().openBrowser(finalUrl, proj.id, newest.id)
+                })
+              }
+            }, 5000)
+          }
+
+          // Give up watching after 30s
+          setTimeout(() => {
+            if (!browserOpened) cleanup()
+          }, 30_000)
+        }
+
+        // Write the command
         setTimeout(() => {
-          window.api.writeTerminal(newest.ptyId, cmd.command + '\n')
+          commandSent = true
+          window.api.writeTerminal(ptyId, cmd.command + '\n')
         }, 300)
-      }
+      }, 100) // small delay for terminal store registration
     })
   }
 
-  const cardRootRef = useRef<HTMLDivElement>(null)
-
   const handlePlayClick = (cmd: QuickCommand, e: React.MouseEvent) => {
-    // If there are existing terminals, show picker; otherwise run in new terminal directly
+    // Play = terminal only. If existing terminals, show picker; otherwise new terminal.
     const state = useOrbiterStore.getState()
     const projId = qcState.parentProjectId
     if (!projId) return
@@ -280,7 +405,7 @@ export function QuickCommandsCard({ id }: NodeProps) {
       (t) => t.parentProjectId === projId && t.status === 'running' && t.shell !== 'claude'
     )
     if (existing.length === 0) {
-      runInNewTerminal(cmd)
+      runInNewTerminal(cmd, false)
     } else {
       const btnRect = (e.currentTarget as HTMLElement).getBoundingClientRect()
       const cardRect = cardRootRef.current?.getBoundingClientRect()
@@ -292,6 +417,11 @@ export function QuickCommandsCard({ id }: NodeProps) {
       }
       setTermPickerCmd(termPickerCmd === cmd.name ? null : cmd.name)
     }
+  }
+
+  const handleGlobeClick = (cmd: QuickCommand) => {
+    // Globe = terminal + browser. Always new terminal.
+    runInNewTerminal(cmd, true)
   }
 
   const startRename = (cmd: QuickCommand) => {
@@ -518,10 +648,18 @@ export function QuickCommandsCard({ id }: NodeProps) {
                   <button
                     onClick={(e) => handlePlayClick(cmd, e)}
                     title="Run in terminal"
-                    aria-label="Run command"
+                    aria-label="Run command in terminal"
                     className="p-1 rounded text-accent-muted hover:text-accent hover:bg-accent/10 transition"
                   >
                     <PlayIcon className="w-3 h-3" />
+                  </button>
+                  <button
+                    onClick={() => handleGlobeClick(cmd)}
+                    title="Run in terminal + open browser"
+                    aria-label="Run command with browser"
+                    className="p-1 rounded text-accent-info/60 hover:text-accent-info hover:bg-accent-info/10 transition"
+                  >
+                    <GlobeIcon className="w-3 h-3" />
                   </button>
                   <button
                     onClick={() => removeCommand(cmd)}

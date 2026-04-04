@@ -83,6 +83,7 @@ export function useMonacoEditor(options: UseMonacoEditorOptions) {
   const activeFileRef = useRef<string | null>(null)
   const [cursorPosition, setCursorPosition] = useState<CursorPosition>({ line: 1, column: 1 })
   const [conflictFile, setConflictFile] = useState<string | null>(null)
+  const [savedFlash, setSavedFlash] = useState(false)
 
   const activeTab = tabs[activeTabIndex] || null
   const activeFilePath = activeTab?.filePath || null
@@ -143,6 +144,8 @@ export function useMonacoEditor(options: UseMonacoEditorOptions) {
             savedContentStore.set(filePath, content)
             onDirtyChange(filePath, false)
             if (editorRef.current) updateGitDiff(filePath, editorRef.current)
+            setSavedFlash(true)
+            setTimeout(() => setSavedFlash(false), 1500)
           }
         })
       })
@@ -324,7 +327,7 @@ export function useMonacoEditor(options: UseMonacoEditorOptions) {
     setConflictFile(null)
   }, [conflictFile, onDirtyChange])
 
-  return { containerRef, cursorPosition, conflictFile, resolveConflict }
+  return { containerRef, cursorPosition, conflictFile, resolveConflict, savedFlash }
 }
 
 function updateGitDiff(filePath: string, editor: monaco.editor.IStandaloneCodeEditor): void {

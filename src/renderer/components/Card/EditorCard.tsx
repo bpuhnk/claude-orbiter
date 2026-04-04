@@ -1,5 +1,8 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { type NodeProps } from '@xyflow/react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import rehypeHighlight from 'rehype-highlight'
 import { useOrbiterStore } from '../../stores/orbiter-store'
 import { useResizable } from '../../hooks/useResizable'
 import { useMonacoEditor } from '../../hooks/useMonacoEditor'
@@ -169,7 +172,7 @@ function EditorContent({ editorId, tabs, activeTabIndex, onDirtyChange }: {
   activeTabIndex: number
   onDirtyChange: (filePath: string, dirty: boolean) => void
 }) {
-  const { containerRef, cursorPosition, conflictFile, resolveConflict } = useMonacoEditor({
+  const { containerRef, cursorPosition, conflictFile, resolveConflict, savedFlash } = useMonacoEditor({
     editorId,
     tabs,
     activeTabIndex,
@@ -180,6 +183,18 @@ function EditorContent({ editorId, tabs, activeTabIndex, onDirtyChange }: {
 
   if (activeTab?.isImage) {
     return <ImageViewer filePath={activeTab.filePath} />
+  }
+
+  if (activeTab?.isPreview) {
+    return (
+      <>
+        <MarkdownPreview filePath={activeTab.filePath} />
+        <div className="nodrag flex items-center justify-between px-3 py-1 border-t border-border-subtle text-[10px] text-theme-muted">
+          <span>Preview: {activeTab.fileName}</span>
+          <span>Markdown</span>
+        </div>
+      </>
+    )
   }
 
   return (
@@ -221,7 +236,12 @@ function EditorContent({ editorId, tabs, activeTabIndex, onDirtyChange }: {
             </>
           )}
         </div>
-        <span>UTF-8</span>
+        <div className="flex items-center gap-2">
+          {savedFlash && (
+            <span className="text-status-success text-[10px]">Saved</span>
+          )}
+          <span>UTF-8</span>
+        </div>
       </div>
     </>
   )
@@ -234,6 +254,7 @@ export function EditorCard({ id }: NodeProps) {
     s.focusModeProjectId !== null && s.focusModeTabs.some((t) => t.cardId === id)
   )
   const [collapsed, setCollapsed] = useState(false)
+  const [tabContextMenu, setTabContextMenu] = useState<{ x: number; y: number; tabIndex: number; tab: EditorTab } | null>(null)
   const onResizeEnd = useCallback((s: { width: number; height: number }) => useOrbiterStore.getState().updateNodeSize(id, s), [id])
   const { size, onResizeStart } = useResizable({ defaultWidth: 600, defaultHeight: 450, minWidth: 300, minHeight: 200, initialSize: editor?.size, onResizeEnd })
 
@@ -262,14 +283,19 @@ export function EditorCard({ id }: NodeProps) {
         <div className="flex-1 flex items-center min-w-0 overflow-x-auto scrollbar-none">
           {editor.tabs.map((tab, i) => (
             <div
-              key={tab.filePath}
+              key={tab.filePath + (tab.isPreview ? '-preview' : '')}
               className={`nodrag group/tab flex items-center gap-1 px-3 py-1.5 text-[11px] cursor-pointer border-r border-border-subtle min-w-0 flex-shrink-0 transition ${
                 i === editor.activeTabIndex
                   ? 'bg-surface-card text-theme-primary border-b-2 border-b-accent'
                   : 'bg-transparent text-theme-muted hover:text-theme-tertiary hover:bg-border-subtle'
               }`}
               onClick={() => useOrbiterStore.getState().setActiveTab(id, i)}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                setTabContextMenu({ x: e.clientX, y: e.clientY, tabIndex: i, tab })
+              }}
             >
+              {tab.isPreview && <span className="text-[9px] text-accent flex-shrink-0">Preview</span>}
               {tab.isDirty && (
                 <span className="w-1.5 h-1.5 rounded-full bg-accent flex-shrink-0" />
               )}
@@ -359,6 +385,149 @@ export function EditorCard({ id }: NodeProps) {
       )}
 
       {!collapsed && <ResizeGrip onMouseDown={onResizeStart} />}
+
+      {/* Tab context menu */}
+      {tabContextMenu && (
+        <TabContextMenu
+          x={tabContextMenu.x}
+          y={tabContextMenu.y}
+          tab={tabContextMenu.tab}
+          tabIndex={tabContextMenu.tabIndex}
+          editorId={id}
+          totalTabs={editor.tabs.length}
+          onClose={() => setTabContextMenu(null)}
+        />
+      )}
+    </div>
+  )
+}
+
+// ─── Tab Context Menu ───
+
+function TabContextMenu({ x, y, tab, tabIndex, editorId, totalTabs, onClose }: {
+  x: number; y: number; tab: EditorTab; tabIndex: number; editorId: string; totalTabs: number; onClose: () => void
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const isMd = /\.md$/i.test(tab.filePath)
+
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
+    }
+    document.addEventListener('mousedown', handler, true)
+    return () => document.removeEventListener('mousedown', handler, true)
+  }, [onClose])
+
+  const store = useOrbiterStore.getState()
+  const editor = store.editors[editorId]
+  const projectId = editor?.parentProjectId
+
+  return (
+    <div
+      ref={ref}
+      className="fixed z-[100] min-w-[160px] rounded-lg border border-border bg-surface-elevated shadow-xl py-1 text-xs"
+      style={{ left: x, top: y }}
+    >
+      <button
+        onClick={() => { useOrbiterStore.getState().closeEditorTab(editorId, tabIndex); onClose() }}
+        className="w-full px-3 py-1.5 text-left text-theme-tertiary hover:bg-border transition"
+      >
+        Close
+      </button>
+      {totalTabs > 1 && (
+        <>
+          <button
+            onClick={() => {
+              const s = useOrbiterStore.getState()
+              const ed = s.editors[editorId]
+              if (!ed) return
+              for (let i = ed.tabs.length - 1; i >= 0; i--) {
+                if (i !== tabIndex) useOrbiterStore.getState().closeEditorTab(editorId, i > tabIndex ? i : i)
+              }
+              onClose()
+            }}
+            className="w-full px-3 py-1.5 text-left text-theme-tertiary hover:bg-border transition"
+          >
+            Close Others
+          </button>
+          <button
+            onClick={() => {
+              const ed = useOrbiterStore.getState().editors[editorId]
+              if (!ed) return
+              for (let i = ed.tabs.length - 1; i >= 0; i--) {
+                useOrbiterStore.getState().closeEditorTab(editorId, 0)
+              }
+              onClose()
+            }}
+            className="w-full px-3 py-1.5 text-left text-theme-tertiary hover:bg-border transition"
+          >
+            Close All
+          </button>
+        </>
+      )}
+      <div className="my-1 border-t border-border-subtle" />
+      <button
+        onClick={() => { navigator.clipboard.writeText(tab.filePath); onClose() }}
+        className="w-full px-3 py-1.5 text-left text-theme-tertiary hover:bg-border transition"
+      >
+        Copy Path
+      </button>
+      {isMd && !tab.isPreview && projectId && (
+        <button
+          onClick={() => {
+            useOrbiterStore.getState().openFileInEditor(projectId, tab.filePath, { preview: true })
+            onClose()
+          }}
+          className="w-full px-3 py-1.5 text-left text-accent hover:bg-accent/10 transition"
+        >
+          Open Preview
+        </button>
+      )}
+      {isMd && tab.isPreview && projectId && (
+        <button
+          onClick={() => {
+            useOrbiterStore.getState().openFileInEditor(projectId, tab.filePath)
+            onClose()
+          }}
+          className="w-full px-3 py-1.5 text-left text-theme-tertiary hover:bg-border transition"
+        >
+          Open Source
+        </button>
+      )}
+    </div>
+  )
+}
+
+// ─── Markdown Preview ───
+
+function MarkdownPreview({ filePath }: { filePath: string }) {
+  const [content, setContent] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    window.api.readFile(filePath).then((result) => {
+      if (result.success && result.content !== undefined) {
+        setContent(result.content)
+      } else {
+        setError(result.error || 'Failed to read file')
+      }
+    })
+  }, [filePath])
+
+  if (error) {
+    return <div className="p-4 text-xs text-status-error">{error}</div>
+  }
+  if (content === null) {
+    return <div className="p-4 text-xs text-theme-muted">Loading...</div>
+  }
+
+  return (
+    <div className="nodrag nowheel flex-1 min-h-0 overflow-y-auto px-6 py-4">
+      <div className="markdown-body max-w-[700px]">
+        <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
+          {content}
+        </ReactMarkdown>
+      </div>
     </div>
   )
 }

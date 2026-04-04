@@ -125,7 +125,7 @@ export function FocusModeSidebar({ projectId }: { projectId: string }) {
   if (!project) return null
 
   return (
-    <aside ref={sidebarRef} data-tour="focus-sidebar" className="relative flex w-60 flex-col border-r border-border bg-surface-card">
+    <aside ref={sidebarRef} data-tour="focus-sidebar" className="relative flex w-60 min-w-[200px] flex-shrink-0 flex-col border-r border-border bg-surface-card overflow-hidden">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-border p-3">
         <div className="flex items-center gap-2 min-w-0">
@@ -207,6 +207,9 @@ export function FocusModeSidebar({ projectId }: { projectId: string }) {
           onNewFolder={handleNewFolder}
           onRename={(entry) => setRenaming(entry)}
           onDelete={handleDelete}
+          onOpenPreview={(entry) => {
+            useOrbiterStore.getState().openFileInEditor(projectId, entry.path, { preview: true })
+          }}
         />
       )}
     </aside>

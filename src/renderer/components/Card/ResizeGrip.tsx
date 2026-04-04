@@ -16,7 +16,7 @@ export function ResizeGrip({ onMouseDown }: { onMouseDown: (e: React.MouseEvent,
           <div
             key={corner}
             onMouseDown={(e) => onMouseDown(e, corner)}
-            className={`nodrag absolute ${s.position} w-4 h-4 ${s.cursor} z-10 group`}
+            className={`nodrag absolute ${s.position} w-5 h-5 ${s.cursor} z-[50] group`}
           >
             <svg
               viewBox="0 0 16 16"

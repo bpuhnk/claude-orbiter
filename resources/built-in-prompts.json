@@ -1,0 +1,82 @@
+[
+  {
+    "id": "security-review",
+    "name": "Security Review",
+    "prompt": "Review this codebase for security vulnerabilities. Focus on OWASP Top 10, secrets exposure, input validation, and authentication flaws. Report findings with file:line references and severity ratings.",
+    "category": "Review",
+    "tags": ["security", "audit", "owasp"],
+    "isBuiltIn": true
+  },
+  {
+    "id": "write-tests",
+    "name": "Write Tests",
+    "prompt": "Write comprehensive tests for the code I'm about to describe. Include unit tests, edge cases, and error scenarios. Follow the project's existing test framework and patterns.",
+    "category": "Coding",
+    "tags": ["testing", "unit-tests"],
+    "isBuiltIn": true
+  },
+  {
+    "id": "code-review",
+    "name": "Code Review",
+    "prompt": "Review the recent changes in this project. Check for bugs, performance issues, code quality, and maintainability. Suggest improvements where appropriate.",
+    "category": "Review",
+    "tags": ["review", "quality"],
+    "isBuiltIn": true
+  },
+  {
+    "id": "explain-code",
+    "name": "Explain This Code",
+    "prompt": "Read and explain the codebase structure. What does it do? How is it organized? What are the key components and their responsibilities?",
+    "category": "Analysis",
+    "tags": ["explain", "understand"],
+    "isBuiltIn": true
+  },
+  {
+    "id": "refactor",
+    "name": "Refactor for Readability",
+    "prompt": "Review the code I'm about to describe and suggest refactoring opportunities. Focus on readability, reducing complexity, and following SOLID principles. Don't over-engineer \u2014 keep changes practical.",
+    "category": "Coding",
+    "tags": ["refactor", "clean-code"],
+    "isBuiltIn": true
+  },
+  {
+    "id": "setup-cicd",
+    "name": "Set Up CI/CD",
+    "prompt": "Set up a CI/CD pipeline for this project. Detect the project type and recommend appropriate tools. Include: linting, type-checking, tests, and build steps. Use GitHub Actions unless I specify otherwise.",
+    "category": "Setup",
+    "tags": ["ci", "cd", "pipeline", "github-actions"],
+    "isBuiltIn": true
+  },
+  {
+    "id": "debug-error",
+    "name": "Debug This Error",
+    "prompt": "I'm encountering an error. I'll describe it below. Help me find the root cause by reading the relevant code and suggesting targeted debugging steps. Don't guess \u2014 gather evidence first.",
+    "category": "Debug",
+    "tags": ["debug", "error", "troubleshoot"],
+    "isBuiltIn": true
+  },
+  {
+    "id": "document-code",
+    "name": "Document This Code",
+    "prompt": "Write documentation for this project. Include: architecture overview, setup instructions, API documentation (if applicable), and key concepts. Follow the project's existing documentation style.",
+    "category": "Coding",
+    "tags": ["docs", "documentation", "readme"],
+    "isBuiltIn": true
+  },
+  {
+    "id": "performance-review",
+    "name": "Performance Review",
+    "prompt": "Analyze this codebase for performance issues. Look for: N+1 queries, unnecessary re-renders, memory leaks, large bundle sizes, slow algorithms, and missing caching opportunities.",
+    "category": "Review",
+    "tags": ["performance", "optimization"],
+    "isBuiltIn": true
+  },
+  {
+    "id": "accessibility-audit",
+    "name": "Accessibility Audit",
+    "prompt": "Audit the UI code for accessibility issues. Check for: missing ARIA labels, keyboard navigation gaps, color contrast violations, missing alt text, focus management issues, and screen reader compatibility.",
+    "category": "Review",
+    "tags": ["accessibility", "a11y", "wcag"],
+    "isBuiltIn": true
+  }
+]

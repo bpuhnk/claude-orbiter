@@ -5,6 +5,7 @@ import rehypeHighlight from 'rehype-highlight'
 // highlight.js theme is defined in styles.css using CSS variables
 import type { CardState, MessageContent } from '../../../shared/types'
 import { useOrbiterStore } from '../../stores/orbiter-store'
+import { PermissionDialog } from './PermissionDialog'
 
 const remarkPlugins = [remarkGfm]
 const rehypePlugins = [rehypeHighlight]
@@ -61,7 +62,7 @@ function SaveCmdButton({ text, projectPath, position }: { text: string; projectP
       <button
         onClick={handleSave}
         title="Save to Quick Commands"
-        className="absolute top-1.5 right-1.5 opacity-0 group-hover/code:opacity-100 transition-opacity rounded px-1.5 py-0.5 text-[9px] bg-border hover:bg-accent-subtle text-theme-muted hover:text-accent border border-border hover:border-accent"
+        className="opacity-0 group-hover/code:opacity-100 transition-opacity rounded px-1.5 py-0.5 text-[9px] bg-border hover:bg-accent-subtle text-theme-muted hover:text-accent border border-border hover:border-accent"
       >
         {saved ? '\u2713 Saved' : '+ Cmd'}
       </button>
@@ -79,13 +80,49 @@ function SaveCmdButton({ text, projectPath, position }: { text: string; projectP
   )
 }
 
+function CopyButton({ text, position }: { text: string; position: 'block' | 'inline' }) {
+  const [copied, setCopied] = useState(false)
+
+  const handleCopy = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    navigator.clipboard.writeText(text.trim())
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
+
+  if (position === 'block') {
+    return (
+      <button
+        onClick={handleCopy}
+        title="Copy to clipboard"
+        className="opacity-0 group-hover/code:opacity-100 transition-opacity rounded px-1.5 py-0.5 text-[9px] bg-border hover:bg-accent-subtle text-theme-muted hover:text-accent border border-border hover:border-accent"
+      >
+        {copied ? '\u2713 Copied' : 'Copy'}
+      </button>
+    )
+  }
+
+  return (
+    <button
+      onClick={handleCopy}
+      title="Copy to clipboard"
+      className="inline-flex opacity-0 group-hover/inline:opacity-100 transition-opacity ml-0.5 align-middle rounded px-1 text-[8px] bg-border-subtle hover:bg-accent-subtle text-theme-muted hover:text-accent border border-transparent hover:border-accent leading-tight"
+    >
+      {copied ? '\u2713' : '\u2398'}
+    </button>
+  )
+}
+
 function CodeBlockWrapper({ children, projectPath }: { children: ReactNode; projectPath: string | null }) {
   const text = extractText(children)
   return (
     <div className="relative group/code">
       <pre>{children}</pre>
-      {projectPath && text.trim() && (
-        <SaveCmdButton text={text} projectPath={projectPath} position="block" />
+      {text.trim() && (
+        <div className="absolute top-1.5 right-1.5 flex gap-1">
+          <CopyButton text={text} position="block" />
+          {projectPath && <SaveCmdButton text={text} projectPath={projectPath} position="block" />}
+        </div>
       )}
     </div>
   )
@@ -103,6 +140,7 @@ function InlineCodeWrapper({ children, projectPath }: { children: ReactNode; pro
   return (
     <span className="group/inline inline-flex items-baseline">
       <code>{children}</code>
+      <CopyButton text={text} position="inline" />
       <SaveCmdButton text={text} projectPath={projectPath} position="inline" />
     </span>
   )
@@ -168,7 +206,7 @@ export function CardBody({ card }: { card: CardState }) {
   return (
     <div
       ref={scrollRef}
-      className="flex-1 min-h-0 overflow-y-auto px-3 py-2 text-xs leading-relaxed"
+      className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-3 py-2 text-xs leading-relaxed"
     >
       {card.messages.length === 0 && !card.streamingText && !card.currentToolUse && (
         <div className="flex h-full items-center justify-center text-theme-muted">
@@ -177,31 +215,93 @@ export function CardBody({ card }: { card: CardState }) {
       )}
 
       {card.messages.map((msg) => (
-        <div key={msg.id} className={`mb-3 ${
+        <div key={msg.id} className={`mb-3 group/msg ${
           msg.role === 'user' && msg.content[0]?.type === 'text'
             ? 'bg-border-subtle border-l-2 border-accent pl-2.5 pr-2 py-1.5 -mx-1 rounded-r'
             : ''
         }`}>
           {msg.role === 'user' && msg.content[0]?.type === 'text' && (
-            <div className="text-[9px] text-theme-muted font-medium mb-0.5 uppercase tracking-wider">You</div>
+            <div className="flex items-center justify-between">
+              <div className="text-[9px] text-theme-muted font-medium mb-0.5 uppercase tracking-wider">You</div>
+              <button
+                onClick={() => {
+                  const text = msg.content.filter((c) => c.type === 'text').map((c) => (c as { text: string }).text).join('\n')
+                  window.dispatchEvent(new CustomEvent('orbiter:save-as-prompt', { detail: { prompt: text } }))
+                }}
+                className="rounded border border-border px-2 py-0.5 text-[9px] text-theme-muted hover:text-accent hover:border-accent transition opacity-0 group-hover:opacity-100"
+              >
+                Save as prompt
+              </button>
+            </div>
           )}
           {msg.content.map((content, i) => (
             <ContentRenderer key={i} content={content} isUserMessage={msg.role === 'user' && msg.content[0]?.type === 'text'} cardId={card.id} projectPath={projectPath} />
           ))}
+          {msg.role === 'assistant' && msg.content.some((c) => c.type === 'text') && (
+            <div className="mt-2 flex gap-1.5 opacity-0 group-hover/msg:opacity-100 transition">
+              <button
+                onClick={() => {
+                  const text = msg.content.filter((c) => c.type === 'text').map((c) => (c as { text: string }).text).join('\n\n')
+                  navigator.clipboard.writeText(text)
+                }}
+                className="rounded border border-border px-2 py-0.5 text-[9px] text-theme-muted hover:text-accent hover:border-accent transition"
+              >
+                Copy
+              </button>
+              <button
+                onClick={(e) => {
+                  const text = msg.content.filter((c) => c.type === 'text').map((c) => (c as { text: string }).text).join('\n\n')
+                  window.dispatchEvent(new CustomEvent('orbiter:handoff-context-menu', {
+                    detail: { sourceCardId: card.id, message: text, x: e.clientX, y: e.clientY },
+                  }))
+                }}
+                className="rounded border border-border px-2 py-0.5 text-[9px] text-theme-muted hover:text-accent hover:border-accent transition"
+              >
+                Send to card
+              </button>
+              <button
+                onClick={async () => {
+                  const text = msg.content.filter((c) => c.type === 'text').map((c) => (c as { text: string }).text).join('\n\n')
+                  const state = useOrbiterStore.getState()
+                  const conn = state.connections.find((c) => c.target === card.id)
+                  const projectPath = conn ? state.projects[conn.source]?.path : null
+                  const defaultDir = projectPath ? `${projectPath}/plans` : null
+                  const filename = prompt('Save to file:', defaultDir ? `${defaultDir}/plan.md` : 'plan.md')
+                  if (!filename) return
+                  const result = await window.api.writeFile(filename, text)
+                  if (result.success && projectPath) {
+                    useOrbiterStore.getState().openFileInEditor(conn!.source, filename)
+                  }
+                }}
+                className="rounded border border-border px-2 py-0.5 text-[9px] text-theme-muted hover:text-accent hover:border-accent transition"
+              >
+                Save to file
+              </button>
+              <button
+                onClick={() => {
+                  const text = msg.content.filter((c) => c.type === 'text').map((c) => (c as { text: string }).text).join('\n')
+                  window.dispatchEvent(new CustomEvent('orbiter:save-as-prompt', { detail: { prompt: text } }))
+                }}
+                className="rounded border border-border px-2 py-0.5 text-[9px] text-theme-muted hover:text-accent hover:border-accent transition"
+              >
+                Save as prompt
+              </button>
+            </div>
+          )}
         </div>
       ))}
 
       {card.streamingText && (
-        <div className="mb-3 markdown-body">
-          <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={markdownComponents}>
+        <div className="mb-3">
+          <pre className="whitespace-pre-wrap break-words font-mono text-xs text-theme-secondary leading-relaxed">
             {card.streamingText}
-          </ReactMarkdown>
-          <span className="animate-pulse text-accent">|</span>
+            <span className="animate-pulse text-accent">|</span>
+          </pre>
         </div>
       )}
 
       {card.currentToolUse && (
-        <CurrentToolUseDisplay tool={card.currentToolUse} />
+        <CurrentToolUseDisplay tool={card.currentToolUse} cardId={card.id} />
       )}
 
       {isThinking && <ThinkingIndicator />}
@@ -250,10 +350,133 @@ function useElapsed(startedAt: number) {
     : `${Math.floor(elapsed / 60)}m ${elapsed % 60}s`
 }
 
-function CurrentToolUseDisplay({ tool }: { tool: { id: string; name: string; input: Record<string, unknown>; startedAt: number } }) {
+/** Parse inline A) B) C) options from question text if no options array provided */
+function parseInlineOptions(questionText: string): { question: string; options: string[] } | null {
+  // Match patterns like "A) ...", "A. ...", "1) ...", "1. ..." on their own lines or inline
+  const optionRegex = /(?:^|\s)([A-Z])\)\s*\*{0,2}(.+?)(?=(?:\s[A-Z]\)\s)|\s*$)/gs
+  const matches: string[] = []
+  let match: RegExpExecArray | null
+  const text = questionText
+
+  while ((match = optionRegex.exec(text)) !== null) {
+    const label = match[1]
+    const content = match[2].replace(/\*{1,2}/g, '').trim()
+    matches.push(`${label}) ${content}`)
+  }
+
+  if (matches.length >= 2) {
+    // Extract the question part (everything before the first option)
+    const firstOptionIdx = text.search(/\s[A-Z]\)\s/)
+    const questionPart = firstOptionIdx > 0 ? text.substring(0, firstOptionIdx).trim() : text
+    return { question: questionPart, options: matches }
+  }
+  return null
+}
+
+function SdkAskUserDisplay({ tool, cardId }: { tool: { id: string; input: Record<string, unknown>; startedAt: number }; cardId: string }) {
+  const elapsed = useElapsed(tool.startedAt)
+  const [response, setResponse] = useState('')
+  const [submitted, setSubmitted] = useState(false)
+  const rawQuestion = tool.input.question as string || 'Claude is asking a question...'
+  const rawOptions = tool.input.options as string[] | undefined
+
+  // Parse inline options if none provided explicitly
+  const parsed = !rawOptions?.length ? parseInlineOptions(rawQuestion) : null
+  const question = parsed?.question || rawQuestion
+  const options = rawOptions?.length ? rawOptions : parsed?.options
+
+  const card = useOrbiterStore((s) => s.cards[cardId])
+
+  const handleSubmit = (answer: string) => {
+    if (!answer.trim() || submitted) return
+    setSubmitted(true)
+    setResponse(answer)
+    // Resolve the pending question in the engine via IPC — NOT sendCardMessage
+    const engineId = card?.engineId
+    if (engineId) {
+      window.api.sdkRespondQuestion(engineId, tool.id, answer)
+    }
+  }
+
+  if (submitted) {
+    return (
+      <div className="mt-2 rounded-md border border-border-subtle bg-surface-elevated/50 px-2.5 py-2 text-[10px] text-theme-muted">
+        Q: {question} <span className="text-accent">&rarr; {response || 'answered'}</span>
+      </div>
+    )
+  }
+
+  return (
+    <div className="mt-2 rounded-lg border border-accent bg-accent/5 p-3 space-y-2">
+      <div className="flex items-center gap-1.5">
+        <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
+        <span className="text-accent text-[11px] font-semibold">Question</span>
+        {elapsed && <span className="text-[10px] text-theme-faint ml-auto">{elapsed}</span>}
+      </div>
+      <p className="text-xs text-theme-primary">{question}</p>
+      {options && options.length > 0 ? (
+        <div className="space-y-1.5">
+          {options.map((opt) => (
+            <button
+              key={opt}
+              onClick={() => handleSubmit(opt)}
+              className="w-full text-left rounded border border-border hover:border-accent text-theme-secondary hover:text-accent px-2.5 py-1.5 text-[11px] hover:bg-accent-subtle transition"
+            >
+              {opt}
+            </button>
+          ))}
+          {/* Freeform input for custom answer */}
+          <div className="flex gap-1.5 pt-1">
+            <input
+              type="text"
+              value={response}
+              onChange={(e) => setResponse(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && response.trim() && handleSubmit(response)}
+              placeholder="Or type your own answer..."
+              className="flex-1 rounded border border-border bg-surface-elevated px-2 py-1 text-[11px] text-theme-primary placeholder-theme-muted outline-none focus:border-accent"
+            />
+            <button
+              onClick={() => handleSubmit(response)}
+              disabled={!response.trim()}
+              className="rounded bg-accent px-2.5 py-1 text-[11px] text-white hover:bg-accent/80 disabled:opacity-50 transition"
+            >
+              Submit
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex gap-1.5">
+          <input
+            type="text"
+            value={response}
+            onChange={(e) => setResponse(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && response.trim() && handleSubmit(response)}
+            placeholder="Type your answer..."
+            className="flex-1 rounded border border-border bg-surface-elevated px-2 py-1 text-xs text-theme-primary placeholder-theme-muted outline-none focus:border-accent"
+            autoFocus
+          />
+          <button
+            onClick={() => handleSubmit(response)}
+            disabled={!response.trim()}
+            className="rounded bg-accent px-3 py-1 text-xs text-white hover:bg-accent/80 disabled:opacity-50 transition"
+          >
+            Submit
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function CurrentToolUseDisplay({ tool, cardId }: { tool: { id: string; name: string; input: Record<string, unknown>; startedAt: number }; cardId: string }) {
   const elapsed = useElapsed(tool.startedAt)
 
-  // Interactive tools are handled in the message history — show a subtle waiting label
+  // SDK AskUserQuestion — show the question with response UI
+  if (tool.name === 'AskUserQuestion' && tool.input.question) {
+    return <SdkAskUserDisplay tool={tool} cardId={cardId} />
+  }
+
+  // CLI AskUserQuestion / ExitPlanMode — show waiting label
   if (tool.name === 'AskUserQuestion' || tool.name === 'ExitPlanMode') {
     return (
       <div className="mt-2 rounded-md border border-accent bg-accent/5 px-2.5 py-2">
@@ -528,6 +751,29 @@ function ContentRenderer({ content, isUserMessage, cardId, projectPath }: { cont
         </details>
       )
     case 'tool_use':
+      if (content.name.startsWith('__permission_')) {
+        const permContent = content.input?.__permissionContent as {
+          title: string; toolName: string; risk?: string; riskReason?: string;
+          filePath?: string; details: string; allowAlwaysAvailable: boolean; suggestedScope?: string;
+        } | undefined
+        if (permContent) {
+          return (
+            <PermissionDialog
+              title={permContent.title}
+              toolName={permContent.toolName}
+              risk={permContent.risk}
+              riskReason={permContent.riskReason}
+              filePath={permContent.filePath}
+              details={permContent.details}
+              allowAlwaysAvailable={permContent.allowAlwaysAvailable}
+              suggestedScope={permContent.suggestedScope}
+              engineId={(content.input?.__engineId as string) || ''}
+              toolUseId={(content.input?.__toolUseId as string) || ''}
+              onRespond={() => {}}
+            />
+          )
+        }
+      }
       if (content.name === 'AskUserQuestion') {
         return <AskUserQuestionDisplay input={content.input} cardId={cardId} />
       }

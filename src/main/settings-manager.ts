@@ -40,10 +40,12 @@ export function updateSettings(partial: Record<string, unknown>): AppSettings {
     ...current,
     ...partial,
     // Handle nested objects
+    auth: { ...current.auth, ...(partial.auth as object || {}) },
     appearance: { ...current.appearance, ...(partial.appearance as object || {}) },
     editor: { ...current.editor, ...(partial.editor as object || {}) },
     terminal: { ...current.terminal, ...(partial.terminal as object || {}) },
     claude: { ...current.claude, ...(partial.claude as object || {}) },
+    sdk: { ...current.sdk, ...(partial.sdk as object || {}) },
     accessibility: { ...current.accessibility, ...(partial.accessibility as object || {}) },
   })
 

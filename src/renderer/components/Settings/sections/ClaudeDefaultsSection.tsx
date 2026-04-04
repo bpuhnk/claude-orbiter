@@ -225,6 +225,91 @@ export function ClaudeDefaultsSection({ search = '' }: { search?: string }) {
           </div>
         </SettingItem>
       )}
+      {/* SDK Engine Settings */}
+      {matchesSearch(search, 'sandbox', 'security', 'path', 'restriction', 'classifier', 'thinking', 'compaction') && (
+        <SdkSettingsSection search={search} />
+      )}
     </div>
+  )
+}
+
+function SdkSettingsSection({ search = '' }: { search?: string }) {
+  const sdk = useSettingsStore((s) => s.sdk)
+  const updateSettings = useSettingsStore((s) => s.update)
+  const updateSdk = (partial: Record<string, unknown>) => updateSettings({ sdk: partial } as any)
+
+  return (
+    <>
+      {matchesSearch(search, 'sandbox', 'security', 'path') && (
+        <SettingItem category="SDK Engine" label="Sandbox Mode" description="Controls file path restrictions for SDK card tools.">
+          <SettingSelect
+            value={sdk?.sandboxMode || 'permissive'}
+            onChange={(v) => updateSdk({ sandboxMode: v })}
+            options={[
+              { value: 'disabled', label: 'Disabled — no restrictions' },
+              { value: 'permissive', label: 'Permissive — project + home read, project write' },
+              { value: 'strict', label: 'Strict — project + temp only' },
+            ]}
+          />
+        </SettingItem>
+      )}
+
+      {matchesSearch(search, 'classifier', 'auto', 'approve', 'haiku') && (
+        <SettingItem category="SDK Engine" label="Permission Classifier" description="Use Haiku to auto-approve safe tool calls. Adds ~0.5s latency per classified call.">
+          <label className="flex items-center gap-2 text-xs text-theme-secondary cursor-pointer mt-1">
+            <input
+              type="checkbox"
+              checked={sdk?.classifierEnabled || false}
+              onChange={(e) => updateSdk({ classifierEnabled: e.target.checked })}
+              className="accent-accent"
+            />
+            Enable AI-based auto-approve
+          </label>
+        </SettingItem>
+      )}
+
+      {matchesSearch(search, 'thinking', 'extended', 'reasoning') && (
+        <SettingItem category="SDK Engine" label="Extended Thinking" description="Enable Claude's extended thinking for more thorough reasoning.">
+          <label className="flex items-center gap-2 text-xs text-theme-secondary cursor-pointer mt-1">
+            <input
+              type="checkbox"
+              checked={sdk?.extendedThinking || false}
+              onChange={(e) => updateSdk({ extendedThinking: e.target.checked })}
+              className="accent-accent"
+            />
+            Enable extended thinking
+          </label>
+          {sdk?.extendedThinking && (
+            <div className="flex items-center gap-2 mt-2">
+              <span className="text-xs text-theme-muted">Budget:</span>
+              <input
+                type="number"
+                value={sdk?.thinkingBudget || 10000}
+                onChange={(e) => updateSdk({ thinkingBudget: parseInt(e.target.value) || 10000 })}
+                className="w-24 rounded border border-border bg-surface-elevated px-2 py-1 text-xs text-theme-primary outline-none focus:border-accent"
+                min={1000}
+                max={100000}
+                step={1000}
+              />
+              <span className="text-[10px] text-theme-faint">tokens</span>
+            </div>
+          )}
+        </SettingItem>
+      )}
+
+      {matchesSearch(search, 'compaction', 'context', 'model') && (
+        <SettingItem category="SDK Engine" label="Compaction Model" description="Model used for context summarization. Leave blank to use the card's model.">
+          <SettingSelect
+            value={sdk?.compactionModel || ''}
+            onChange={(v) => updateSdk({ compactionModel: v })}
+            options={[
+              { value: '', label: 'Same as card model' },
+              { value: 'claude-haiku-4-5-20251001', label: 'Haiku (cheaper)' },
+              { value: 'claude-sonnet-4-6', label: 'Sonnet' },
+            ]}
+          />
+        </SettingItem>
+      )}
+    </>
   )
 }

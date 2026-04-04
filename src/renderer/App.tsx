@@ -8,8 +8,16 @@ import { TutorialOverlay } from './components/Tutorial/TutorialOverlay'
 import { CommandPalette } from './components/CommandPalette/CommandPalette'
 import { SettingsContent } from './components/Settings/SettingsContent'
 import { CostDashboard } from './components/CostDashboard'
+import { SetupWizard } from './components/SetupWizard'
+import { AgentTemplatePicker } from './components/AgentCards/AgentTemplatePicker'
+import { AgentEditor } from './components/AgentCards/AgentEditor'
+import { PromptLibrary } from './components/PromptLibrary/PromptLibrary'
+import { PromptEditor } from './components/PromptLibrary/PromptEditor'
+import { HandoffContextMenu } from './components/Card/HandoffContextMenu'
 import { initializeIpcListeners, useOrbiterStore } from './stores/orbiter-store'
 import { useSettingsStore } from './stores/settings-store'
+import { useTemplateStore } from './stores/template-store'
+import { usePromptStore } from './stores/prompt-store'
 
 function buildSessionData(state: ReturnType<typeof useOrbiterStore.getState>): import('../shared/types').SessionData | null {
   const cards = Object.values(state.cards).filter((c) => !c.isTutorial)
@@ -21,7 +29,7 @@ function buildSessionData(state: ReturnType<typeof useOrbiterStore.getState>): i
     name: state.sessionName || 'autosave',
     savedAt: Date.now(),
     cards: cards.map((c) => ({
-      id: c.id, sessionId: c.sessionId, parentCardId: c.parentCardId,
+      id: c.id, engineType: c.engineType, sessionId: c.sessionId, parentCardId: c.parentCardId,
       parentToolUseId: c.parentToolUseId, taskId: c.taskId, status: c.status,
       model: c.model, cwd: c.cwd, label: c.label, messages: c.messages,
       costUsd: c.costUsd, tokenUsage: c.tokenUsage, startedAt: c.startedAt,
@@ -31,7 +39,7 @@ function buildSessionData(state: ReturnType<typeof useOrbiterStore.getState>): i
       permissionMode: c.permissionMode, allowedTools: c.allowedTools,
     })),
     projects: projects.map((p) => ({
-      id: p.id, name: p.name, path: p.path, position: p.position, size: p.size,
+      id: p.id, name: p.name, path: p.path, model: p.model, position: p.position, size: p.size,
       docked: p.docked, dockedChildOffsets: p.dockedChildOffsets,
     })),
     terminals: Object.values(state.terminals).map((t) => ({
@@ -79,12 +87,30 @@ export default function App() {
   const [costDashboardOpen, setCostDashboardOpen] = useState(false)
   const [showRecovery, setShowRecovery] = useState(false)
   const [recoverySavedAt, setRecoverySavedAt] = useState(0)
+  const [showSetupWizard, setShowSetupWizard] = useState(false)
+  const [showAgentPicker, setShowAgentPicker] = useState(false)
+  const [agentPickerProjectId, setAgentPickerProjectId] = useState<string | undefined>(undefined)
+  const [agentPickerHandoffMessage, setAgentPickerHandoffMessage] = useState<string | undefined>(undefined)
+  const [showAgentEditor, setShowAgentEditor] = useState(false)
+  const [agentEditorInitial, setAgentEditorInitial] = useState<Record<string, unknown> | undefined>(undefined)
+  const [showPromptLibrary, setShowPromptLibrary] = useState(false)
+  const [showPromptEditor, setShowPromptEditor] = useState(false)
+  const [promptEditorInitial, setPromptEditorInitial] = useState<{ prompt?: string } | undefined>(undefined)
+  const [handoffMenu, setHandoffMenu] = useState<{ sourceCardId: string; message: string; x: number; y: number } | null>(null)
+  const authProvider = useSettingsStore((s) => s.auth?.provider)
 
   const closePalette = useCallback(() => setPaletteOpen(false), [])
 
   useEffect(() => {
     initializeIpcListeners()
-    useSettingsStore.getState().initialize()
+    useTemplateStore.getState().initialize()
+    usePromptStore.getState().initialize()
+    useSettingsStore.getState().initialize().then(() => {
+      const authProvider = useSettingsStore.getState().auth?.provider
+      if (!authProvider || authProvider === 'none') {
+        setShowSetupWizard(true)
+      }
+    })
 
     // Save session on window close
     const handleBeforeUnload = () => {
@@ -93,6 +119,32 @@ export default function App() {
     window.addEventListener('beforeunload', handleBeforeUnload)
 
     const handleCostDashboard = () => setCostDashboardOpen(true)
+    const handleAgentPicker = (e: Event) => {
+      const detail = (e as CustomEvent).detail
+      setAgentPickerProjectId(detail?.projectId || undefined)
+      setAgentPickerHandoffMessage(detail?.handoffMessage || undefined)
+      setShowAgentPicker(true)
+    }
+    const handleAgentEditor = (e: Event) => {
+      const detail = (e as CustomEvent).detail
+      if (detail) setAgentEditorInitial(detail)
+      setShowAgentEditor(true)
+    }
+    const handlePromptLibrary = () => setShowPromptLibrary(true)
+    const handleSaveAsPrompt = (e: Event) => {
+      const detail = (e as CustomEvent).detail
+      if (detail?.prompt) setPromptEditorInitial({ prompt: detail.prompt })
+      setShowPromptEditor(true)
+    }
+    window.addEventListener('orbiter:open-agent-picker', handleAgentPicker)
+    window.addEventListener('orbiter:open-agent-editor', handleAgentEditor)
+    window.addEventListener('orbiter:open-prompt-library', handlePromptLibrary)
+    const handleHandoffContextMenu = (e: Event) => {
+      const detail = (e as CustomEvent).detail
+      if (detail) setHandoffMenu(detail)
+    }
+    window.addEventListener('orbiter:save-as-prompt', handleSaveAsPrompt)
+    window.addEventListener('orbiter:handoff-context-menu', handleHandoffContextMenu)
     window.addEventListener('orbiter:cost-dashboard', handleCostDashboard)
 
     // Auto-save: respond to main process requests for session data
@@ -124,6 +176,11 @@ export default function App() {
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload)
       window.removeEventListener('orbiter:cost-dashboard', handleCostDashboard)
+      window.removeEventListener('orbiter:open-agent-picker', handleAgentPicker)
+      window.removeEventListener('orbiter:open-agent-editor', handleAgentEditor)
+      window.removeEventListener('orbiter:open-prompt-library', handlePromptLibrary)
+      window.removeEventListener('orbiter:save-as-prompt', handleSaveAsPrompt)
+      window.removeEventListener('orbiter:handoff-context-menu', handleHandoffContextMenu)
       window.removeEventListener('blur', handleBlur)
       cleanupAutoSave()
     }
@@ -232,6 +289,75 @@ export default function App() {
       <TutorialOverlay />
       <CommandPalette open={paletteOpen} onClose={closePalette} />
       {costDashboardOpen && <CostDashboard onClose={() => setCostDashboardOpen(false)} />}
+      {showSetupWizard && (
+        <SetupWizard onComplete={() => setShowSetupWizard(false)} />
+      )}
+      {showAgentPicker && (
+        <AgentTemplatePicker
+          onSelect={(template) => {
+            const pendingMessage = agentPickerHandoffMessage
+            setShowAgentPicker(false)
+            setAgentPickerProjectId(undefined)
+            setAgentPickerHandoffMessage(undefined)
+            useOrbiterStore.getState().spawnAgentCard(template, agentPickerProjectId)
+            // If there's a handoff message, send it to the new card after a short delay
+            if (pendingMessage) {
+              setTimeout(() => {
+                const state = useOrbiterStore.getState()
+                // Find the most recently created agent card
+                const agentCards = Object.values(state.cards).filter((c) => c.engineType === 'sdk')
+                const newest = agentCards.sort((a, b) => b.startedAt - a.startedAt)[0]
+                if (newest) {
+                  state.addUserMessage(newest.id, pendingMessage)
+                  state.sendCardMessage(newest.id, pendingMessage)
+                }
+              }, 1000) // wait for engine to initialize
+            }
+          }}
+          onCreateCustom={() => {
+            setShowAgentPicker(false)
+            setShowAgentEditor(true)
+          }}
+          onClose={() => { setShowAgentPicker(false); setAgentPickerProjectId(undefined); setAgentPickerHandoffMessage(undefined) }}
+        />
+      )}
+      {showAgentEditor && (
+        <AgentEditor
+          initial={agentEditorInitial as any}
+          onSave={(template) => {
+            setShowAgentEditor(false)
+            setAgentEditorInitial(undefined)
+            useOrbiterStore.getState().spawnAgentCard(template)
+          }}
+          onClose={() => { setShowAgentEditor(false); setAgentEditorInitial(undefined) }}
+        />
+      )}
+      {showPromptLibrary && (
+        <PromptLibrary
+          onSend={(promptText) => {
+            const cardId = useOrbiterStore.getState().selectedCardId
+            if (cardId) {
+              useOrbiterStore.getState().addUserMessage(cardId, promptText)
+              useOrbiterStore.getState().sendCardMessage(cardId, promptText)
+            }
+          }}
+          onClose={() => setShowPromptLibrary(false)}
+        />
+      )}
+      {handoffMenu && (
+        <HandoffContextMenu
+          sourceCardId={handoffMenu.sourceCardId}
+          message={handoffMenu.message}
+          position={{ x: handoffMenu.x, y: handoffMenu.y }}
+          onClose={() => setHandoffMenu(null)}
+        />
+      )}
+      {showPromptEditor && (
+        <PromptEditor
+          initial={promptEditorInitial}
+          onClose={() => { setShowPromptEditor(false); setPromptEditorInitial(undefined) }}
+        />
+      )}
       {showRecovery && (
         <RecoveryBanner
           savedAt={recoverySavedAt}

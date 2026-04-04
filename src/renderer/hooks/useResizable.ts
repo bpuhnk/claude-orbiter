@@ -39,6 +39,10 @@ export function useResizable(options: ResizableOptions) {
     startPos.current = { x: e.clientX, y: e.clientY }
     startSize.current = { ...size }
 
+    // Disable pointer events on all iframes during resize — they swallow mouse events
+    const iframes = document.querySelectorAll('iframe')
+    iframes.forEach((f) => { (f as HTMLElement).style.pointerEvents = 'none' })
+
     const onMouseMove = (ev: MouseEvent) => {
       if (!dragging.current) return
       const dx = ev.clientX - startPos.current.x
@@ -58,6 +62,8 @@ export function useResizable(options: ResizableOptions) {
       dragging.current = false
       document.removeEventListener('mousemove', onMouseMove)
       document.removeEventListener('mouseup', onMouseUp)
+      // Re-enable iframe pointer events
+      iframes.forEach((f) => { (f as HTMLElement).style.pointerEvents = '' })
 
       // Report final size
       setSize((currentSize) => {
@@ -70,5 +76,10 @@ export function useResizable(options: ResizableOptions) {
     document.addEventListener('mouseup', onMouseUp)
   }, [size, minWidth, minHeight, maxWidth, maxHeight, onResizeEnd])
 
-  return { size, onResizeStart }
+  const setSize_ = useCallback((newSize: Size) => {
+    setSize(newSize)
+    onResizeEnd?.(newSize)
+  }, [onResizeEnd])
+
+  return { size, onResizeStart, setSize: setSize_ }
 }

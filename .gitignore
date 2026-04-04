@@ -6,3 +6,13 @@ dist/
 .orbiter/
 .claude/
 *.txt
+
+# Sensitive files
+.env
+.env.*
+*.key
+*.pem
+credentials.json
+settings.json
+agent-templates.json.bak
+saved-prompts.json.bak

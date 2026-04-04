@@ -34,6 +34,13 @@ body {
   background: var(--text-muted);
 }
 
+/* Enable text selection inside card content areas (React Flow disables it globally) */
+.nodrag {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
 /* Markdown body inside cards */
 .markdown-body {
   color: var(--text-secondary);

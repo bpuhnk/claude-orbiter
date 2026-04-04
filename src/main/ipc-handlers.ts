@@ -1,4 +1,4 @@
-import { ipcMain, app, dialog, shell, nativeTheme, type BrowserWindow } from 'electron'
+import { ipcMain, app, dialog, shell, nativeTheme, webContents, type BrowserWindow } from 'electron'
 import { readdir, readFile, writeFile, mkdir, rm, rename, stat } from 'fs/promises'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
@@ -7,6 +7,9 @@ import { join } from 'path'
 const execFileAsync = promisify(execFile)
 import { watch, type FSWatcher } from 'chokidar'
 import { ClaudeProcessManager } from './claude-process-manager'
+import { SdkEngine } from './engines/sdk-engine'
+import { resolveAuth, getCliLoginStatus, storeSecret, readSecret } from './auth-manager'
+import type { CardEvent } from '../shared/types'
 import { TerminalManager } from './terminal-manager'
 import { FileServerManager } from './file-server'
 import { ClaudeSettingsManager } from './claude-settings-manager'
@@ -16,6 +19,7 @@ import * as settingsManager from './settings-manager'
 import type { SpawnConfig, FileTreeEntry, SessionData, TerminalSpawnConfig } from '../shared/types'
 import type { SettingsScope, RuleType, HookEntry, McpServerConfig } from '../shared/claude-settings-types'
 
+const sdkEngines = new Map<string, SdkEngine>()
 let manager: ClaudeProcessManager | null = null
 let terminalManager: TerminalManager | null = null
 let fileServerManager: FileServerManager | null = null
@@ -399,6 +403,212 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     claudeSettingsManager!.unwatchProject(projectPath)
   })
 
+  // ─── Agent Templates + Prompts ───
+
+  const templatesPath = join(app.getPath('userData'), 'agent-templates.json')
+  const promptsPath = join(app.getPath('userData'), 'saved-prompts.json')
+
+  ipcMain.handle('templates:load', async () => {
+    // Load built-in templates
+    const builtInPath = join(__dirname, '../../resources/agent-templates.json')
+    let builtIn: unknown[] = []
+    try {
+      const raw = await readFile(builtInPath, 'utf-8')
+      builtIn = JSON.parse(raw)
+    } catch { /* bundled file missing in dev */ }
+
+    // Load custom templates
+    let custom: unknown[] = []
+    try {
+      const raw = await readFile(templatesPath, 'utf-8')
+      custom = JSON.parse(raw)
+    } catch { /* no custom templates yet */ }
+
+    return [...builtIn, ...custom]
+  })
+
+  ipcMain.handle('templates:save', async (_event, templates: unknown[]) => {
+    // Only save custom templates (isBuiltIn === false)
+    const custom = (templates as Array<{ isBuiltIn?: boolean }>).filter((t) => !t.isBuiltIn)
+    await writeFile(templatesPath, JSON.stringify(custom, null, 2), 'utf-8')
+  })
+
+  ipcMain.handle('prompts:load', async () => {
+    const builtInPath = join(__dirname, '../../resources/built-in-prompts.json')
+    let builtIn: unknown[] = []
+    try {
+      const raw = await readFile(builtInPath, 'utf-8')
+      builtIn = JSON.parse(raw).map((p: Record<string, unknown>) => ({
+        ...p,
+        createdAt: 0,
+        lastUsedAt: 0,
+        useCount: 0,
+      }))
+    } catch { /* bundled file missing in dev */ }
+
+    let custom: unknown[] = []
+    try {
+      const raw = await readFile(promptsPath, 'utf-8')
+      custom = JSON.parse(raw)
+    } catch { /* no custom prompts yet */ }
+
+    return [...builtIn, ...custom]
+  })
+
+  ipcMain.handle('prompts:save', async (_event, prompts: unknown[]) => {
+    const custom = (prompts as Array<{ isBuiltIn?: boolean }>).filter((p) => !p.isBuiltIn)
+    await writeFile(promptsPath, JSON.stringify(custom, null, 2), 'utf-8')
+  })
+
+  // ─── SDK Engine ───
+
+  ipcMain.handle('sdk:create', async (_event, config: {
+    model: string; systemPrompt?: string; cwd?: string;
+    allowedTools?: string[]; permissionMode?: string; maxTurns?: number
+  }) => {
+    const auth = await resolveAuth()
+    const engine = new SdkEngine({
+      auth,
+      model: config.model,
+      systemPrompt: config.systemPrompt,
+      cwd: config.cwd,
+      allowedTools: config.allowedTools,
+      permissionMode: (config.permissionMode as 'default' | 'acceptEdits' | 'bypassPermissions') || 'default',
+      maxTurns: config.maxTurns,
+    })
+    sdkEngines.set(engine.id, engine)
+    console.log(`[SDK] Created engine ${engine.id}`)
+    return { engineId: engine.id }
+  })
+
+  ipcMain.handle('sdk:send-message', async (_event, engineId: string, message: string) => {
+    console.log(`[SDK] send-message called for ${engineId}: "${message.substring(0, 100)}"`)
+    console.trace('[SDK] send-message call stack')
+    const engine = sdkEngines.get(engineId)
+    if (!engine) throw new Error(`SDK engine ${engineId} not found`)
+
+    for await (const cardEvent of engine.sendMessage(message)) {
+      if (!window.isDestroyed()) {
+        window.webContents.send(`sdk:event:${engineId}`, cardEvent)
+      }
+    }
+
+    return { success: true }
+  })
+
+  ipcMain.handle('sdk:abort', async (_event, engineId: string) => {
+    sdkEngines.get(engineId)?.abort()
+  })
+
+  ipcMain.handle('sdk:destroy', async (_event, engineId: string) => {
+    const engine = sdkEngines.get(engineId)
+    if (engine) {
+      engine.destroy()
+      sdkEngines.delete(engineId)
+      console.log(`[SDK] Destroyed engine ${engineId}`)
+    }
+  })
+
+  ipcMain.handle('sdk:test-connection', async () => {
+    console.log('[SDK] test-connection called')
+    try {
+      const auth = await resolveAuth()
+      const Anthropic = (await import('@anthropic-ai/sdk')).default
+      let client: InstanceType<typeof Anthropic>
+
+      if (auth.type === 'api-key') {
+        client = new Anthropic({ apiKey: auth.apiKey })
+      } else if (auth.type === 'cli') {
+        client = new Anthropic({
+          apiKey: auth.accessToken,
+        })
+      } else {
+        // For cloud providers, use the SdkEngine's buildClient logic
+        return { success: true, model: 'cloud-provider' }
+      }
+
+      const response = await client.messages.create({
+        model: 'claude-haiku-4-5-20251001',
+        max_tokens: 1,
+        messages: [{ role: 'user', content: 'hi' }],
+      })
+      return { success: true, model: response.model }
+    } catch (err: unknown) {
+      const error = err as Error
+      return { success: false, error: error.message }
+    }
+  })
+
+  ipcMain.handle('sdk:respond-question', async (_event, engineId: string, toolUseId: string, response: string) => {
+    const engine = sdkEngines.get(engineId)
+    if (!engine) throw new Error(`SDK engine ${engineId} not found`)
+    engine.resolveUserQuestion(toolUseId, response)
+  })
+
+  ipcMain.handle('sdk:add-permission-rule', async (_event, engineId: string, rule: { toolName: string; pattern?: string; decision: string; description: string }) => {
+    const engine = sdkEngines.get(engineId)
+    if (engine) {
+      (engine as any).ruleStore?.addRule(rule)
+    }
+  })
+
+  ipcMain.handle('sdk:refresh-mcp', async (_event, engineId: string) => {
+    const engine = sdkEngines.get(engineId)
+    if (engine) {
+      // Re-initialize MCP connections from settings
+      await (engine as any).initMcp?.()
+    }
+  })
+
+  ipcMain.handle('sdk:set-plan-mode', async (_event, engineId: string, enabled: boolean) => {
+    const engine = sdkEngines.get(engineId)
+    if (engine) engine.setPlanMode(enabled)
+  })
+
+  ipcMain.handle('sdk:permission-response', async (_event, engineId: string, toolUseId: string, decision: string, scope?: string) => {
+    const engine = sdkEngines.get(engineId)
+    if (!engine) throw new Error(`SDK engine ${engineId} not found`)
+    engine.resolvePermission(toolUseId, decision, scope)
+  })
+
+  ipcMain.handle('sdk:cli-login-status', async () => {
+    return getCliLoginStatus()
+  })
+
+  ipcMain.handle('sdk:store-secret', (_event, key: string, value: string) => {
+    storeSecret(key, value)
+    return { success: true }
+  })
+
+  // ─── DevTools ───
+
+  ipcMain.handle('devtools:attach', async (_event, browserWebContentsId: number, devtoolsWebContentsId: number) => {
+    try {
+      const browserWc = webContents.fromId(browserWebContentsId)
+      const devtoolsWc = webContents.fromId(devtoolsWebContentsId)
+      if (!browserWc || !devtoolsWc) {
+        return { success: false, error: 'WebContents not found' }
+      }
+      browserWc.setDevToolsWebContents(devtoolsWc)
+      browserWc.openDevTools({ mode: 'detach' })
+      return { success: true }
+    } catch (err: unknown) {
+      return { success: false, error: (err as Error).message }
+    }
+  })
+
+  ipcMain.handle('devtools:detach', async (_event, browserWebContentsId: number) => {
+    try {
+      const browserWc = webContents.fromId(browserWebContentsId)
+      if (browserWc?.isDevToolsOpened()) {
+        browserWc.closeDevTools()
+      }
+      return { success: true }
+    } catch {
+      return { success: false }
+    }
+  })
+
   // ─── Cleanup ───
 
   app.on('before-quit', () => {
@@ -408,6 +618,8 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     fileServerManager?.stopAll()
     claudeSettingsManager?.destroy()
     autoSaveManager?.destroy()
+    for (const engine of sdkEngines.values()) engine.destroy()
+    sdkEngines.clear()
     for (const w of watchers.values()) w.close()
     watchers.clear()
   })
@@ -423,6 +635,8 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     claudeSettingsManager = null
     autoSaveManager?.destroy()
     autoSaveManager = null
+    for (const engine of sdkEngines.values()) engine.destroy()
+    sdkEngines.clear()
     for (const w of watchers.values()) w.close()
     watchers.clear()
   })

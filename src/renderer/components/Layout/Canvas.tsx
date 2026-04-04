@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, useEffect, useRef } from 'react'
+import { useCallback, useMemo, useState, useEffect, useRef, useReducer } from 'react'
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -20,13 +20,27 @@ import { TerminalCard } from '../Card/TerminalCard'
 import { QuickCommandsCard } from '../Card/QuickCommandsCard'
 import { EditorCard } from '../Card/EditorCard'
 import { BrowserCard } from '../Card/BrowserCard'
+import { DevToolsCard } from '../Card/DevToolsCard'
+import { createSafeNode } from '../Card/SafeNode'
 import { TutorialCanvasController } from '../Tutorial/TutorialOverlay'
+import { HandoffEdge, HandoffArrowMarker } from '../Canvas/HandoffEdge'
+import { usePipelineStore } from '../../stores/pipeline-store'
 
-const nodeTypes = { claudeCard: ClaudeCard, projectCard: ProjectCard, terminalCard: TerminalCard, quickCommandsCard: QuickCommandsCard, editorCard: EditorCard, browserCard: BrowserCard }
+// Wrap all card types with SafeNode to prevent hooks violations on deletion
+const nodeTypes = {
+  claudeCard: createSafeNode(ClaudeCard, (s, id) => !!s.cards[id]),
+  projectCard: createSafeNode(ProjectCard, (s, id) => !!s.projects[id]),
+  terminalCard: createSafeNode(TerminalCard, (s, id) => !!s.terminals[id]),
+  quickCommandsCard: createSafeNode(QuickCommandsCard, (s, id) => !!s.quickCommands[id]),
+  editorCard: createSafeNode(EditorCard, (s, id) => !!s.editors[id]),
+  browserCard: createSafeNode(BrowserCard, (s, id) => !!s.browsers[id]),
+  devToolsCard: createSafeNode(DevToolsCard, (s, id) => !!s.devtools[id]),
+}
+const edgeTypes = { handoff: HandoffEdge }
 
 // Approximate card dimensions for center-point calculation
-const NODE_WIDTHS: Record<string, number> = { claudeCard: 380, projectCard: 400, terminalCard: 480, quickCommandsCard: 300, editorCard: 600, browserCard: 640 }
-const NODE_HEIGHTS: Record<string, number> = { claudeCard: 400, projectCard: 380, terminalCard: 320, quickCommandsCard: 320, editorCard: 450, browserCard: 480 }
+const NODE_WIDTHS: Record<string, number> = { claudeCard: 380, projectCard: 400, terminalCard: 480, quickCommandsCard: 300, editorCard: 600, browserCard: 640, devToolsCard: 700 }
+const NODE_HEIGHTS: Record<string, number> = { claudeCard: 400, projectCard: 380, terminalCard: 320, quickCommandsCard: 320, editorCard: 450, browserCard: 480, devToolsCard: 500 }
 
 function getHandlePair(
   sourceNode: Node | undefined,
@@ -75,6 +89,7 @@ function buildNodes(
   quickCommands: Record<string, { id: string; position?: { x: number; y: number } }>,
   editors: Record<string, { id: string; position?: { x: number; y: number } }>,
   browsers: Record<string, { id: string; position?: { x: number; y: number } }>,
+  devtools: Record<string, { id: string; position?: { x: number; y: number } }>,
   dockedChildIds?: Set<string>
 ): Node[] {
   const isHidden = (id: string) => dockedChildIds?.has(id) || false
@@ -138,16 +153,69 @@ function buildNodes(
     hidden: isHidden(browser.id)
   }))
 
-  return [...projectNodes, ...cardNodes, ...terminalNodes, ...quickCommandNodes, ...editorNodes, ...browserNodes]
+  const devtoolsNodes = Object.values(devtools).map((dt) => ({
+    id: dt.id,
+    type: 'devToolsCard',
+    position: dt.position || { x: 800, y: 100 },
+    data: {},
+    draggable: true,
+    dragHandle: '.drag-handle__devtools',
+  }))
+
+  return [...projectNodes, ...cardNodes, ...terminalNodes, ...quickCommandNodes, ...editorNodes, ...browserNodes, ...devtoolsNodes]
+}
+
+// Extract only structural data the canvas needs — avoids re-render on streamingText/messages changes
+type NodeLayout = { id: string; position?: { x: number; y: number } }
+
+function useCardLayouts(): Record<string, NodeLayout> {
+  const ref = useRef<Record<string, NodeLayout>>({})
+  const [, forceRender] = useReducer((x: number) => x + 1, 0)
+
+  useEffect(() => {
+    return useOrbiterStore.subscribe((state) => {
+      const cards = state.cards
+      let changed = false
+
+      // Check if any card was added, removed, or moved
+      const ids = Object.keys(cards)
+      const prevIds = Object.keys(ref.current)
+
+      if (ids.length !== prevIds.length) {
+        changed = true
+      } else {
+        for (const id of ids) {
+          const prev = ref.current[id]
+          const curr = cards[id]
+          if (!prev || prev.position?.x !== curr.position?.x || prev.position?.y !== curr.position?.y) {
+            changed = true
+            break
+          }
+        }
+      }
+
+      if (changed) {
+        const next: Record<string, NodeLayout> = {}
+        for (const [id, card] of Object.entries(cards)) {
+          next[id] = { id, position: card.position }
+        }
+        ref.current = next
+        forceRender()
+      }
+    })
+  }, [])
+
+  return ref.current
 }
 
 function CanvasInner() {
-  const cards = useOrbiterStore((s) => s.cards)
+  const cards = useCardLayouts()
   const projects = useOrbiterStore((s) => s.projects)
   const terminals = useOrbiterStore((s) => s.terminals)
   const quickCommands = useOrbiterStore((s) => s.quickCommands)
   const editors = useOrbiterStore((s) => s.editors)
   const browsers = useOrbiterStore((s) => s.browsers)
+  const devtools = useOrbiterStore((s) => s.devtools)
   const connections = useOrbiterStore((s) => s.connections)
   const focusNodeId = useOrbiterStore((s) => s.focusNodeId)
   const zoomToNodeId = useOrbiterStore((s) => s.zoomToNodeId)
@@ -178,9 +246,10 @@ function CanvasInner() {
   // Build a set of node IDs that match the canvas filter
   const filterMatchIds = useMemo(() => {
     if (!canvasFilter) return null
+    const allCards = useOrbiterStore.getState().cards
     const ids = new Set<string>()
     if (canvasFilter.status) {
-      for (const card of Object.values(cards)) {
+      for (const card of Object.values(allCards)) {
         if (card.status === canvasFilter.status) ids.add(card.id)
       }
     }
@@ -191,7 +260,7 @@ function CanvasInner() {
       }
     }
     if (canvasFilter.model) {
-      for (const card of Object.values(cards)) {
+      for (const card of Object.values(allCards)) {
         if (card.model === canvasFilter.model) ids.add(card.id)
       }
     }
@@ -200,12 +269,12 @@ function CanvasInner() {
     return ids
   }, [canvasFilter, cards, connections, projects])
 
-  const [nodes, setNodes] = useState<Node[]>(() => buildNodes(cards, projects, terminals, quickCommands, editors, browsers, dockedChildIds))
+  const [nodes, setNodes] = useState<Node[]>(() => buildNodes(cards, projects, terminals, quickCommands, editors, browsers, devtools, dockedChildIds))
   const knownIds = useRef<Set<string>>(new Set())
 
   // Sync new/removed nodes from store, preserve drag positions for existing nodes
   useEffect(() => {
-    const storeNodes = buildNodes(cards, projects, terminals, quickCommands, editors, browsers, dockedChildIds)
+    const storeNodes = buildNodes(cards, projects, terminals, quickCommands, editors, browsers, devtools, dockedChildIds)
     const newIds = new Set(storeNodes.map((n) => n.id))
 
     setNodes((prev) => {
@@ -224,7 +293,7 @@ function CanvasInner() {
       knownIds.current = newIds
       return merged
     })
-  }, [cards, projects, terminals, quickCommands, editors, browsers, dockedChildIds, filterMatchIds])
+  }, [cards, projects, terminals, quickCommands, editors, browsers, devtools, dockedChildIds, filterMatchIds])
 
   // Focus on a node when focusNodeId changes
   useEffect(() => {
@@ -263,47 +332,64 @@ function CanvasInner() {
   const edges: Edge[] = useMemo(() => {
     const nodeMap = new Map(nodes.map((n) => [n.id, n]))
 
-    return connections
-      .map((conn) => {
-        // If both source and target are docked children of the same project, skip the edge
-        const sourceProject = dockedChildToProject.get(conn.source)
-        const targetProject = dockedChildToProject.get(conn.target)
-        if (sourceProject && targetProject && sourceProject === targetProject) return null
+    const result: Edge[] = []
 
-        // Reroute edges to/from docked children to their project node
-        const source = sourceProject || conn.source
-        const target = targetProject || conn.target
+    for (const conn of connections) {
+      const sourceProject = dockedChildToProject.get(conn.source)
+      const targetProject = dockedChildToProject.get(conn.target)
+      if (sourceProject && targetProject && sourceProject === targetProject) continue
 
-        // Skip edges that would be self-referential after rerouting (project → itself)
-        if (source === target) return null
+      const source = sourceProject || conn.source
+      const target = targetProject || conn.target
+      if (source === target) continue
 
-        const targetCard = cards[conn.target]
-        const targetTerminal = terminals[conn.target]
-        const isDead = (targetCard && (
-          targetCard.status === 'completed' ||
-          targetCard.status === 'error' ||
-          targetCard.status === 'stopped'
-        )) || (targetTerminal && targetTerminal.status === 'stopped')
+      // Read status directly from store — avoids subscribing to full card objects
+      const targetCardStatus = useOrbiterStore.getState().cards[conn.target]?.status
+      const targetTerminal = terminals[conn.target]
+      const isDead = (targetCardStatus && (
+        targetCardStatus === 'completed' ||
+        targetCardStatus === 'error' ||
+        targetCardStatus === 'stopped'
+      )) || (targetTerminal && targetTerminal.status === 'stopped')
 
-        const sourceNode = nodeMap.get(source)
-        const targetNode = nodeMap.get(target)
-        const { sourceHandle, targetHandle } = getHandlePair(sourceNode, targetNode)
+      const sourceNode = nodeMap.get(source)
+      const targetNode = nodeMap.get(target)
+      const { sourceHandle, targetHandle } = getHandlePair(sourceNode, targetNode)
 
-        return {
-          id: `edge-${conn.source}-${conn.target}`,
-          source,
-          target,
-          sourceHandle,
-          targetHandle,
-          animated: !isDead,
-          style: isDead
-            ? { stroke: 'var(--canvas-edge-inactive)', strokeWidth: 1, strokeDasharray: '6 4' }
-            : { stroke: 'var(--canvas-edge-active)', strokeWidth: 2 },
-          type: 'default'
-        }
+      result.push({
+        id: `edge-${conn.source}-${conn.target}`,
+        source,
+        target,
+        sourceHandle,
+        targetHandle,
+        animated: !isDead,
+        style: isDead
+          ? { stroke: 'var(--canvas-edge-inactive)', strokeWidth: 1, strokeDasharray: '6 4' }
+          : { stroke: 'var(--canvas-edge-active)', strokeWidth: 2 },
+        type: 'default',
       })
-      .filter(Boolean) as Edge[]
-  }, [connections, cards, terminals, nodes, dockedChildToProject])
+    }
+
+    // Add handoff edges from pipeline store
+    const handoffConnections = usePipelineStore.getState().connections
+    for (const hc of handoffConnections) {
+      const sourceNode = nodeMap.get(hc.sourceCardId)
+      const targetNode = nodeMap.get(hc.targetCardId)
+      if (!sourceNode || !targetNode) continue
+      const { sourceHandle, targetHandle } = getHandlePair(sourceNode, targetNode)
+      result.push({
+        id: `handoff-${hc.id}`,
+        source: hc.sourceCardId,
+        target: hc.targetCardId,
+        sourceHandle,
+        targetHandle,
+        type: 'handoff',
+        data: { connectionId: hc.id },
+      })
+    }
+
+    return result
+  }, [connections, terminals, nodes, dockedChildToProject])
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     setNodes((nds) => applyNodeChanges(changes, nds))
@@ -356,10 +442,12 @@ function CanvasInner() {
           </button>
         </div>
       )}
+    <HandoffArrowMarker />
     <ReactFlow
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
       onNodesChange={onNodesChange}
       fitView
       fitViewOptions={{ padding: 0.3 }}

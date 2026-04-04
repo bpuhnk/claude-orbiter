@@ -19,8 +19,13 @@ export function ClaudeCard({ id }: NodeProps) {
   )
   const [expanded, setExpanded] = useState(false)
   const onResizeEnd = useCallback((s: { width: number; height: number }) => useOrbiterStore.getState().updateNodeSize(id, s), [id])
-  const { size, onResizeStart } = useResizable({ defaultWidth: 380, defaultHeight: 380, initialSize: card?.size, onResizeEnd })
+  const toolCount = card?.allowedTools?.length || 0
+  const defaultWidth = card?.engineType === 'sdk' && toolCount > 0
+    ? (toolCount > 6 ? 600 : 520)
+    : 380
+  const { size, onResizeStart } = useResizable({ defaultWidth, defaultHeight: 450, initialSize: card?.size, onResizeEnd })
   const wasDead = useRef(false)
+  const zoom = useNodeZoom(id)
 
   // Keep card expanded when it transitions from alive → dead (e.g. user clicks Stop)
   useEffect(() => {
@@ -37,20 +42,19 @@ export function ClaudeCard({ id }: NodeProps) {
   const isDead = terminalStatuses.has(card.status)
   const isSubAgent = card.parentCardId !== null
   const isCollapsed = isDead ? !expanded : expanded
-  const zoom = useNodeZoom(id)
 
   return (
     <div
       role="region"
       aria-label={`Claude card: ${card.label}`}
-      className={`relative rounded-xl border bg-surface-card shadow-2xl shadow-black/30 transition-opacity duration-300 ${
+      className={`relative rounded-xl border bg-surface-card shadow-2xl shadow-black/30 transition-opacity duration-300 flex flex-col ${
         isDead && !expanded ? 'opacity-50 border-border-subtle' : 'opacity-100 border-border'
       }`}
       style={{ width: size.width / zoom, height: isCollapsed ? 'auto' : size.height / zoom, zoom }}
     >
       <CardHandles />
 
-      <div className="drag-handle__claude">
+      <div className="drag-handle__claude flex-shrink-0">
         <CardHeader
           card={card}
           collapsed={isCollapsed}
@@ -61,7 +65,7 @@ export function ClaudeCard({ id }: NodeProps) {
           alwaysDismissable
         />
       </div>
-      <div className="nodrag nowheel flex flex-col overflow-hidden" style={{ height: isCollapsed ? 0 : `calc(100% - 41px)`, display: isCollapsed ? 'none' : undefined }}>
+      <div className="nodrag nowheel flex flex-col flex-1 min-h-0 overflow-hidden" style={{ display: isCollapsed ? 'none' : undefined }}>
         {inFocusMode ? (
           <div className="flex items-center justify-center h-full text-theme-faint text-xs">
             Viewing in Focus Mode

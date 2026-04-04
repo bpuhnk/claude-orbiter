@@ -110,6 +110,8 @@ export function createTutorialMockData(state: StoreSnapshot) {
   const cards: Record<string, CardState> = {
     'tutorial-claude-1': {
       id: 'tutorial-claude-1',
+      engineType: 'cli',
+      engineId: null,
       processId: 'tutorial-process-1',
       sessionId: null,
       parentCardId: null,

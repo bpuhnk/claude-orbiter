@@ -1,7 +1,9 @@
 import { create } from 'zustand'
 import type {
   CardState,
+  CardEvent,
   CLIEvent,
+  CLIRateLimitEvent,
   CLIAssistantEvent,
   CLIStreamEvent,
   CLIResultEvent,
@@ -18,6 +20,7 @@ import type {
   SerializedQuickCommands,
   SerializedEditor,
   BrowserState,
+  DevToolsState,
   EditorState,
   TerminalState,
   TerminalSpawnConfig,
@@ -38,6 +41,7 @@ interface ProjectState {
   id: string
   name: string
   path: string
+  model?: string
   position?: { x: number; y: number }
   size?: { width: number; height: number }
   isTutorial?: boolean
@@ -78,6 +82,7 @@ interface OrbiterStore {
   quickCommands: Record<string, QuickCommandsState>
   editors: Record<string, EditorState>
   browsers: Record<string, BrowserState>
+  devtools: Record<string, DevToolsState>
   connections: Connection[]
   selectedCardId: string | null
   focusNodeId: string | null
@@ -119,12 +124,15 @@ interface OrbiterStore {
   setFocusModeActiveBottomTab: (tabId: string) => void
   setFocusModeBottomPanelHeight: (height: number) => void
   toggleFocusModeBottomPanel: () => void
+  createSdkChat: (projectId?: string) => void
+  spawnAgentCard: (template: import('../../shared/agent-template-types').AgentTemplate, projectId?: string) => void
+  handleSdkEvent: (cardId: string, event: import('../../shared/types').CardEvent) => void
   openProject: (dirPath: string, model: string, permissionMode?: PermissionMode, prompt?: string) => void
   createProject: (config: CreateProjectConfig) => Promise<void>
   openTerminal: (cwd: string, parentProjectId: string, shell?: string, model?: string) => Promise<void>
   openQuickCommands: (parentProjectId?: string) => void
   dismissQuickCommands: (id: string) => void
-  openFileInEditor: (projectId: string, filePath: string) => void
+  openFileInEditor: (projectId: string, filePath: string, options?: { preview?: boolean }) => void
   openFileInNewEditor: (projectId: string, filePath: string) => void
   closeEditorTab: (editorId: string, tabIndex: number) => void
   setActiveTab: (editorId: string, tabIndex: number) => void
@@ -132,6 +140,8 @@ interface OrbiterStore {
   dismissEditor: (editorId: string) => void
   openBrowser: (url: string, parentProjectId: string, linkedTerminalId?: string, fileServerId?: string) => void
   updateBrowserUrl: (browserId: string, url: string) => void
+  openDevTools: (browserCardId: string, browserWebContentsId: number) => void
+  dismissDevTools: (devtoolsId: string) => void
   dismissBrowser: (browserId: string) => void
   handleTerminalExit: (ptyId: string) => void
   dismissTerminal: (terminalId: string) => void
@@ -180,25 +190,63 @@ let cardCounter = 0
 const DEFAULT_PROJECT_WIDTH = 400
 const NODE_GAP = 40
 
-// ─── Streaming Text Buffer (10fps throttle) ───
-// Accumulates delta text per card and flushes to state at ~100ms intervals
-// instead of triggering a React re-render on every single streaming chunk.
+// ─── Streaming Text Buffer (interaction-aware) ───
+// Accumulates delta text per card. Flushes are paused while the user is
+// interacting (dragging canvas, resizing nodes, pointer down) to keep
+// canvas interactions silky smooth. Buffer is flushed in one batch when
+// the interaction ends.
 
 const streamingBuffers = new Map<string, string>()
 let streamingFlushTimer: ReturnType<typeof setTimeout> | null = null
-const STREAMING_FLUSH_INTERVAL = 100 // ms (~10fps)
+let interactionActive = false
+const STREAMING_FLUSH_INTERVAL = 150 // ms — only used when idle
+
+// Track pointer state globally — any pointer down = interaction active
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerdown', () => {
+    interactionActive = true
+    // Pause any pending flush
+    if (streamingFlushTimer) {
+      clearTimeout(streamingFlushTimer)
+      streamingFlushTimer = null
+    }
+  }, true)
+
+  window.addEventListener('pointerup', () => {
+    interactionActive = false
+    // Flush anything that accumulated during the interaction
+    if (streamingBuffers.size > 0) {
+      scheduleFlush()
+    }
+  }, true)
+}
+
+function scheduleFlush(): void {
+  if (streamingFlushTimer) return
+  // Use requestAnimationFrame for the next paint, then flush
+  streamingFlushTimer = setTimeout(() => {
+    streamingFlushTimer = null
+    requestAnimationFrame(flushStreamingBuffers)
+  }, 16) // ~1 frame
+}
 
 function bufferStreamingText(cardId: string, text: string): void {
   const existing = streamingBuffers.get(cardId) || ''
   streamingBuffers.set(cardId, existing + text)
 
-  if (!streamingFlushTimer) {
-    streamingFlushTimer = setTimeout(flushStreamingBuffers, STREAMING_FLUSH_INTERVAL)
+  if (!interactionActive) {
+    // No interaction — schedule a normal throttled flush
+    if (!streamingFlushTimer) {
+      streamingFlushTimer = setTimeout(() => {
+        streamingFlushTimer = null
+        flushStreamingBuffers()
+      }, STREAMING_FLUSH_INTERVAL)
+    }
   }
+  // If interaction is active, buffer just accumulates — flushed on pointerup
 }
 
 function flushStreamingBuffers(): void {
-  streamingFlushTimer = null
   if (streamingBuffers.size === 0) return
 
   const buffered = new Map(streamingBuffers)
@@ -244,6 +292,9 @@ function getRightmostEdge(state: OrbiterStore): { x: number; y: number } | null 
   return maxRight === -Infinity ? null : { x: maxRight, y: bestY }
 }
 
+// Cleanup functions for SDK event listeners
+const sdkEventCleanups = new Map<string, () => void>()
+
 // Buffer for sub-agent events that arrive before the child card is created
 const pendingSubAgentEvents = new Map<string, { processId: string; event: CLIEvent }[]>()
 
@@ -286,6 +337,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
   quickCommands: {},
   editors: {},
   browsers: {},
+  devtools: {},
   connections: [],
   selectedCardId: null,
   focusNodeId: null,
@@ -457,6 +509,449 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
 
   toggleFocusModeBottomPanel: () => set((s) => ({ focusModeBottomCollapsed: !s.focusModeBottomCollapsed })),
 
+  createSdkChat: (projectId) => {
+    const cardId = `chat-${++cardCounter}`
+    const state = get()
+    const project = projectId ? state.projects[projectId] : null
+    const position = project
+      ? { x: (project.position?.x || 100) + 420, y: (project.position?.y || 100) + 200 }
+      : (() => { const edge = getRightmostEdge(state); return { x: edge ? edge.x + NODE_GAP : 100, y: edge ? edge.y : 100 } })()
+
+    const newCard: CardState = {
+      id: cardId,
+      engineType: 'sdk',
+      engineId: null,
+      processId: '',
+      sessionId: null,
+      parentCardId: null,
+      parentToolUseId: null,
+      taskId: null,
+      status: 'spawning',
+      model: project?.model || 'claude-sonnet-4-6',
+      cwd: project?.path || '~',
+      label: 'Chat',
+      messages: [],
+      streamingText: '',
+      currentToolUse: null,
+      costUsd: 0,
+      tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      startedAt: Date.now(),
+      completedAt: null,
+      childCardIds: [],
+      contextFiles: [],
+      pinnedFiles: [],
+      planMode: false,
+      permissionMode: 'default',
+      allowedTools: [],
+      position,
+    }
+
+    const newConnections = project
+      ? [...state.connections, { source: projectId!, target: cardId, toolUseId: `sdk-chat-${cardId}` }]
+      : state.connections
+
+    set((s) => ({
+      cards: { ...s.cards, [cardId]: newCard },
+      connections: newConnections,
+      selectedCardId: cardId,
+      zoomToNodeId: cardId,
+    }))
+
+    // Create the SDK engine in the main process
+    window.api.sdkCreate({ model: newCard.model, cwd: project?.path }).then(({ engineId }) => {
+      set((s) => {
+        const card = s.cards[cardId]
+        if (!card) return s
+        return {
+          cards: {
+            ...s.cards,
+            [cardId]: { ...card, engineId, status: 'idle' },
+          },
+        }
+      })
+
+      // Listen for SDK events
+      const cleanup = window.api.onSdkEvent(engineId, (event) => {
+        useOrbiterStore.getState().handleSdkEvent(cardId, event)
+      })
+
+      // Store cleanup function for later
+      sdkEventCleanups.set(cardId, cleanup)
+    }).catch((err: Error) => {
+      set((s) => {
+        const card = s.cards[cardId]
+        if (!card) return s
+        return {
+          cards: {
+            ...s.cards,
+            [cardId]: { ...card, status: 'error' },
+          },
+        }
+      })
+      console.error('[SDK] Failed to create engine:', err)
+    })
+  },
+
+  spawnAgentCard: (template, projectId) => {
+    const cardId = `agent-${++cardCounter}`
+    const state = get()
+    const project = projectId ? state.projects[projectId] : null
+    const position = project
+      ? { x: (project.position?.x || 100) + 420, y: (project.position?.y || 100) + 200 }
+      : (() => { const edge = getRightmostEdge(state); return { x: edge ? edge.x + NODE_GAP : 100, y: edge ? edge.y : 100 } })()
+
+    // Use the project's model if available, otherwise template default
+    const defaultModel = project?.model || template.model
+
+    const newCard: CardState = {
+      id: cardId,
+      engineType: 'sdk',
+      engineId: null,
+      processId: '',
+      sessionId: null,
+      parentCardId: null,
+      parentToolUseId: null,
+      taskId: null,
+      status: 'spawning',
+      model: defaultModel,
+      cwd: project?.path || '~',
+      label: template.name,
+      icon: template.icon,
+      templateId: template.id,
+      messages: [],
+      streamingText: '',
+      currentToolUse: null,
+      costUsd: 0,
+      tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      startedAt: Date.now(),
+      completedAt: null,
+      childCardIds: [],
+      contextFiles: [],
+      pinnedFiles: [],
+      planMode: false,
+      permissionMode: template.permissionMode,
+      allowedTools: template.tools,
+      position,
+    }
+
+    const newConnections = project
+      ? [...state.connections, { source: projectId!, target: cardId, toolUseId: `sdk-agent-${cardId}` }]
+      : state.connections
+
+    set((s) => ({
+      cards: { ...s.cards, [cardId]: newCard },
+      connections: newConnections,
+      selectedCardId: cardId,
+      zoomToNodeId: cardId,
+    }))
+
+    window.api.sdkCreate({
+      model: template.model,
+      systemPrompt: template.systemPrompt || undefined,
+      cwd: project?.path,
+      allowedTools: template.tools,
+      permissionMode: template.permissionMode,
+      maxTurns: template.maxTurns,
+    }).then(({ engineId }) => {
+      set((s) => {
+        const card = s.cards[cardId]
+        if (!card) return s
+        return {
+          cards: { ...s.cards, [cardId]: { ...card, engineId, status: 'idle' } },
+        }
+      })
+      const cleanup = window.api.onSdkEvent(engineId, (event) => {
+        useOrbiterStore.getState().handleSdkEvent(cardId, event)
+      })
+      sdkEventCleanups.set(cardId, cleanup)
+
+      // Auto-add scoped permission rules based on template
+      if (template.id === 'planner' && project) {
+        window.api.sdkAddPermissionRule(engineId, {
+          toolName: 'Write',
+          pattern: `${project.path}/plans/**`,
+          decision: 'allow',
+          description: 'Allow Write to plans/ directory',
+        })
+        window.api.sdkAddPermissionRule(engineId, {
+          toolName: 'Edit',
+          pattern: `${project.path}/plans/**`,
+          decision: 'allow',
+          description: 'Allow Edit in plans/ directory',
+        })
+      }
+    }).catch((err: Error) => {
+      console.error('[SDK] Failed to create agent engine:', err.message, err)
+      set((s) => {
+        const card = s.cards[cardId]
+        if (!card) return s
+        const errorMsg: ConversationMessage = {
+          id: `err-${Date.now()}`,
+          role: 'system',
+          content: [{ type: 'text', text: `Failed to create engine: ${err.message}` }],
+          timestamp: Date.now(),
+        }
+        return {
+          cards: { ...s.cards, [cardId]: { ...card, status: 'idle', messages: [errorMsg] } },
+        }
+      })
+    })
+
+    // Record usage in template store
+    import('../stores/template-store').then(({ useTemplateStore }) => {
+      useTemplateStore.getState().recordUse(template.id)
+    })
+  },
+
+  handleSdkEvent: (cardId, event) => {
+    const state = get()
+    const card = state.cards[cardId]
+    if (!card) return
+
+    switch (event.type) {
+      case 'text_delta':
+        if (event.text) {
+          bufferStreamingText(cardId, event.text)
+        }
+        break
+
+      case 'text_complete': {
+        // Flush any remaining buffered text
+        flushStreamingBuffers()
+        const currentCard = get().cards[cardId]
+        if (!currentCard) break
+        // Use event.text (full response from engine) as primary, fall back to streamingText
+        const fullText = event.text || currentCard.streamingText
+        if (!fullText) break
+        const newMessage: ConversationMessage = {
+          id: `msg-${Date.now()}`,
+          role: 'assistant',
+          content: [{ type: 'text', text: fullText }],
+          timestamp: Date.now(),
+        }
+        set((s) => {
+          const c = s.cards[cardId]
+          if (!c) return s
+          return {
+            cards: {
+              ...s.cards,
+              [cardId]: {
+                ...c,
+                messages: [...c.messages, newMessage],
+                streamingText: '',
+              },
+            },
+          }
+        })
+        break
+      }
+
+      case 'usage':
+        if (event.usage) {
+          set((s) => {
+            const c = s.cards[cardId]
+            if (!c) return s
+            return {
+              cards: {
+                ...s.cards,
+                [cardId]: {
+                  ...c,
+                  tokenUsage: {
+                    input: event.usage!.inputTokens,
+                    output: event.usage!.outputTokens,
+                    cacheRead: event.usage!.cacheReadTokens || 0,
+                    cacheWrite: event.usage!.cacheWriteTokens || 0,
+                  },
+                },
+              },
+            }
+          })
+        }
+        break
+
+      case 'status':
+        set((s) => {
+          const c = s.cards[cardId]
+          if (!c) return s
+          return {
+            cards: {
+              ...s.cards,
+              [cardId]: { ...c, status: (event.status as CardState['status']) || c.status },
+            },
+          }
+        })
+        // Trigger pipeline orchestration on completion
+        if (event.status === 'idle') {
+          import('../stores/pipeline-store').then(({ usePipelineStore }) => {
+            const pipelineStore = usePipelineStore.getState()
+            const cards = get().cards
+            const deliveries = pipelineStore.onCardCompleted(cardId, cards)
+            for (const { targetCardId, message } of deliveries) {
+              get().addUserMessage(targetCardId, message)
+              get().sendCardMessage(targetCardId, message)
+            }
+            // Check queued messages for this card
+            const queued = pipelineStore.dequeueFor(cardId)
+            if (queued) {
+              get().addUserMessage(cardId, queued.transformedMessage)
+              get().sendCardMessage(cardId, queued.transformedMessage)
+            }
+          })
+        }
+        break
+
+      case 'tool_use_start':
+        // Show active tool use indicator + add to message history
+        set((s) => {
+          const c = s.cards[cardId]
+          if (!c) return s
+          const toolMsg: ConversationMessage = {
+            id: `tool-${event.toolUseId || Date.now()}`,
+            role: 'assistant',
+            content: [{
+              type: 'tool_use',
+              id: event.toolUseId || '',
+              name: event.toolName || '',
+              input: (event.toolInput as Record<string, unknown>) || {},
+            }],
+            timestamp: Date.now(),
+          }
+          return {
+            cards: {
+              ...s.cards,
+              [cardId]: {
+                ...c,
+                messages: [...c.messages, toolMsg],
+                currentToolUse: {
+                  id: event.toolUseId || '',
+                  name: event.toolName || '',
+                  input: (event.toolInput as Record<string, unknown>) || {},
+                  startedAt: Date.now(),
+                },
+              },
+            },
+          }
+        })
+        break
+
+      case 'tool_use_result':
+        // Add tool result to messages, clear currentToolUse
+        set((s) => {
+          const c = s.cards[cardId]
+          if (!c) return s
+          const resultContent = event.toolResult as { content?: string; isError?: boolean } | string
+          const content = typeof resultContent === 'string'
+            ? resultContent
+            : resultContent?.content || ''
+          const isError = typeof resultContent === 'object' ? resultContent?.isError : false
+          const resultMsg: ConversationMessage = {
+            id: `result-${event.toolUseId || Date.now()}`,
+            role: 'system',
+            content: [{
+              type: 'tool_result',
+              toolUseId: event.toolUseId || '',
+              content,
+              isError,
+            }],
+            timestamp: Date.now(),
+          }
+          return {
+            cards: {
+              ...s.cards,
+              [cardId]: {
+                ...c,
+                messages: [...c.messages, resultMsg],
+                currentToolUse: null,
+              },
+            },
+          }
+        })
+        break
+
+      case 'permission_request':
+        console.log('[Store] permission_request received:', event.toolName, event.toolUseId, event.permissionContent?.title)
+        // Show permission dialog inline in the card
+        set((s) => {
+          const c = s.cards[cardId]
+          if (!c) return s
+          const permMsg: ConversationMessage = {
+            id: `perm-${event.toolUseId || Date.now()}`,
+            role: 'system',
+            content: [{
+              type: 'tool_use',
+              id: event.toolUseId || '',
+              name: `__permission_${event.toolName || ''}`,
+              input: {
+                ...((event.toolInput as Record<string, unknown>) || {}),
+                __permissionContent: event.permissionContent,
+                __engineId: c.engineId,
+                __toolUseId: event.toolUseId,
+              },
+            }],
+            timestamp: Date.now(),
+          }
+          return {
+            cards: {
+              ...s.cards,
+              [cardId]: {
+                ...c,
+                messages: [...c.messages, permMsg],
+                currentToolUse: {
+                  id: event.toolUseId || '',
+                  name: '__permission__', // Permission dialog renders in message history, not currentToolUse
+                  input: {},
+                  startedAt: Date.now(),
+                },
+              },
+            },
+          }
+        })
+        break
+
+      case 'permission_response':
+        // Clear currentToolUse after user responds to permission dialog
+        set((s) => {
+          const c = s.cards[cardId]
+          if (!c) return s
+          return {
+            cards: {
+              ...s.cards,
+              [cardId]: { ...c, currentToolUse: null },
+            },
+          }
+        })
+        break
+
+      case 'user_question':
+        // AskUserQuestion — rendered via the tool_use message already added by tool_use_start
+        // The card will show the question widget in its currentToolUse display
+        break
+
+      case 'error':
+        set((s) => {
+          const c = s.cards[cardId]
+          if (!c) return s
+          const errorMsg: ConversationMessage = {
+            id: `err-${Date.now()}`,
+            role: 'system',
+            content: [{ type: 'text', text: `Error: ${event.error}` }],
+            timestamp: Date.now(),
+          }
+          return {
+            cards: {
+              ...s.cards,
+              [cardId]: {
+                ...c,
+                messages: [...c.messages, errorMsg],
+                streamingText: '',
+              },
+            },
+          }
+        })
+        break
+    }
+  },
+
   openProject: (dirPath, model, permissionMode, prompt) => {
     const projectId = `project-${++cardCounter}`
     const dirName = dirPath.split('/').filter(Boolean).pop() || dirPath
@@ -471,6 +966,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       id: projectId,
       name: dirName,
       path: dirPath,
+      model,
       position
     }
 
@@ -634,12 +1130,13 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
     })
   },
 
-  openFileInEditor: (projectId, filePath) => {
+  openFileInEditor: (projectId, filePath, options) => {
     const state = get()
     const project = state.projects[projectId]
     if (!project) return
 
     const { fileName, language, isImage } = detectFileInfo(filePath)
+    const isPreview = options?.preview && /\.md$/i.test(filePath)
 
     // Prefer the active editor if it belongs to this project, otherwise fall back to any editor for this project
     const activeEditor = state.activeEditorId ? state.editors[state.activeEditorId] : null
@@ -662,7 +1159,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
         // Add new tab
         set((state) => {
           const editor = state.editors[existing.id]
-          const newTabs = [...editor.tabs, { filePath, fileName, isDirty: false, language, isImage }]
+          const newTabs = [...editor.tabs, { filePath, fileName, isDirty: false, language, isImage, isPreview }]
           return {
             activeEditorId: existing.id,
             editors: {
@@ -685,7 +1182,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
     const editor: EditorState = {
       id,
       parentProjectId: projectId,
-      tabs: [{ filePath, fileName, isDirty: false, language, isImage }],
+      tabs: [{ filePath, fileName, isDirty: false, language, isImage, isPreview }],
       activeTabIndex: 0,
       position,
     }
@@ -830,12 +1327,18 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       position,
     }
 
+    // Connect browser to its linked terminal (not the project — cascade handles cleanup)
+    const newConnections = [...state.connections]
+    if (linkedTerminalId) {
+      newConnections.push({ source: linkedTerminalId, target: id, toolUseId: `browser-${id}` })
+    } else {
+      // No terminal link — connect to project as fallback
+      newConnections.push({ source: parentProjectId, target: id, toolUseId: `browser-${id}` })
+    }
+
     set((state) => ({
       browsers: { ...state.browsers, [id]: browser },
-      connections: [
-        ...state.connections,
-        { source: parentProjectId, target: id, toolUseId: `browser-${id}` }
-      ],
+      connections: newConnections,
     }))
   },
 
@@ -849,19 +1352,75 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
     })
   },
 
+  openDevTools: (browserCardId, browserWebContentsId) => {
+    const state = get()
+    const browser = state.browsers[browserCardId]
+    if (!browser) return
+
+    // Check if devtools already open for this browser
+    const existing = Object.values(state.devtools).find((d) => d.browserCardId === browserCardId)
+    if (existing) return
+
+    const id = `devtools-${++cardCounter}`
+    const position = browser.position
+      ? { x: browser.position.x + (browser.size?.width || 640) + 40, y: browser.position.y }
+      : { x: 800, y: 100 }
+
+    const dt: DevToolsState = {
+      id,
+      browserCardId,
+      browserWebContentsId,
+      label: `DevTools: ${browser.label}`,
+      position,
+    }
+
+    set((s) => ({
+      devtools: { ...s.devtools, [id]: dt },
+      connections: [
+        ...s.connections,
+        { source: browserCardId, target: id, toolUseId: `devtools-${id}` },
+      ],
+    }))
+  },
+
+  dismissDevTools: (devtoolsId) => {
+    const dt = get().devtools[devtoolsId]
+    if (dt) {
+      window.api.devtoolsDetach(dt.browserWebContentsId).catch(() => {})
+    }
+    set((s) => {
+      const { [devtoolsId]: _, ...rest } = s.devtools
+      return {
+        devtools: rest,
+        connections: s.connections.filter((c) => c.source !== devtoolsId && c.target !== devtoolsId),
+      }
+    })
+  },
+
   dismissBrowser: (browserId) => {
     const state = get()
     const browser = state.browsers[browserId]
+    if (!browser) return
+
     // Stop associated file server if any
-    if (browser?.fileServerId) {
+    if (browser.fileServerId) {
       window.api.stopFileServer(browser.fileServerId).catch(() => {})
     }
-    set((state) => {
-      const newBrowsers = { ...state.browsers }
+
+    // Cascade: close DevTools linked to this browser
+    const linkedDevtools = Object.values(state.devtools)
+      .filter((d) => d.browserCardId === browserId)
+      .map((d) => d.id)
+    for (const dtId of linkedDevtools) {
+      get().dismissDevTools(dtId)
+    }
+
+    set((s) => {
+      const newBrowsers = { ...s.browsers }
       delete newBrowsers[browserId]
       return {
         browsers: newBrowsers,
-        connections: state.connections.filter(
+        connections: s.connections.filter(
           (c) => c.source !== browserId && c.target !== browserId
         ),
       }
@@ -882,28 +1441,36 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
   },
 
   dismissTerminal: (terminalId) => {
-    set((state) => {
-      const terminal = state.terminals[terminalId]
-      if (!terminal) return state
+    const state = get()
+    const terminal = state.terminals[terminalId]
+    if (!terminal) return
 
-      // Kill PTY if still running
-      if (terminal.status === 'running' && terminal.ptyId) {
-        window.api.killTerminal(terminal.ptyId)
-      }
+    // Kill PTY if still running
+    if (terminal.status === 'running' && terminal.ptyId) {
+      window.api.killTerminal(terminal.ptyId)
+    }
 
-      const newTerminals = { ...state.terminals }
+    // Cascade: close browsers linked to this terminal
+    const linkedBrowserIds = Object.values(state.browsers)
+      .filter((b) => b.linkedTerminalId === terminalId)
+      .map((b) => b.id)
+    for (const browserId of linkedBrowserIds) {
+      get().dismissBrowser(browserId)
+    }
+
+    set((s) => {
+      const newTerminals = { ...s.terminals }
       delete newTerminals[terminalId]
 
-      // Clean up focus mode bottom tabs
-      const newBottomTabs = state.focusModeBottomTabs.filter((t) => t.cardId !== terminalId)
-      let newBottomActive = state.focusModeActiveBottomTabId
+      const newBottomTabs = s.focusModeBottomTabs.filter((t) => t.cardId !== terminalId)
+      let newBottomActive = s.focusModeActiveBottomTabId
       if (newBottomActive && !newBottomTabs.find((t) => t.id === newBottomActive)) {
         newBottomActive = newBottomTabs[0]?.id || null
       }
 
       return {
         terminals: newTerminals,
-        connections: state.connections.filter(
+        connections: s.connections.filter(
           (c) => c.source !== terminalId && c.target !== terminalId
         ),
         focusModeBottomTabs: newBottomTabs,
@@ -945,6 +1512,8 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
 
     const card: CardState = {
       id,
+      engineType: 'cli',
+      engineId: null,
       processId,
       sessionId: null,
       parentCardId: parentProject ? null : (config.parentCardId || null),
@@ -1087,6 +1656,8 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
     const id = `card-${++cardCounter}`
     const childCard: CardState = {
       id,
+      engineType: 'cli',
+      engineId: null,
       processId: info.parentProcessId, // Same process, virtual card
       sessionId: null,
       parentCardId: parentCard.id,
@@ -1374,7 +1945,15 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
   dismissCard: (cardId) => {
     // Stop running process before removing
     const card = get().cards[cardId]
-    if (card?.processId && (card.status === 'running' || card.status === 'spawning')) {
+    if (card?.engineType === 'sdk' && card.engineId) {
+      window.api.sdkDestroy(card.engineId).catch(() => {})
+      const cleanup = sdkEventCleanups.get(cardId)
+      if (cleanup) { cleanup(); sdkEventCleanups.delete(cardId) }
+    } else if (card?.engineType === 'sdk') {
+      // SDK card without an engine ID (still spawning) — just clean up
+      const cleanup = sdkEventCleanups.get(cardId)
+      if (cleanup) { cleanup(); sdkEventCleanups.delete(cardId) }
+    } else if (card?.processId && (card.status === 'running' || card.status === 'spawning')) {
       window.api.stopClaude(card.processId)
     }
 
@@ -1547,8 +2126,18 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       }
     }
 
+    // SDK card — send via SDK engine
+    if (card.engineType === 'sdk' && card.engineId) {
+      // Set running status immediately (engine also sends status event, but IPC has latency)
+      set((s) => ({
+        cards: { ...s.cards, [cardId]: { ...s.cards[cardId], status: 'running' as const } },
+      }))
+      window.api.sdkSendMessage(card.engineId, fullMessage)
+      return
+    }
+
     if (card.processId) {
-      // Active process — send directly
+      // Active CLI process — send directly
       const extraArgs: string[] = []
       if (card.planMode) {
         extraArgs.push('--permission-mode', 'plan')
@@ -1817,8 +2406,11 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       terminals: serializedTerminals,
       quickCommands: serializedQuickCommands,
       editors: serializedEditors,
-      browsers: serializedBrowsers,
-      connections: serializedConnections,
+      browsers: [], // Browsers not persisted — no server running after restart
+      connections: serializedConnections.filter((c) =>
+        !c.source.startsWith('browser-') && !c.target.startsWith('browser-') &&
+        !c.source.startsWith('devtools-') && !c.target.startsWith('devtools-')
+      ),
       globalFontScale: state.globalFontScale !== 1 ? state.globalFontScale : undefined,
       fontScales: Object.keys(state.fontScales).length > 0 ? state.fontScales : undefined,
       activeThemeName: state.activeThemeName !== 'Orbiter Dark' ? state.activeThemeName : undefined,
@@ -1853,6 +2445,8 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
 
       cards[sc.id] = {
         ...sc,
+        engineType: sc.engineType || 'cli',
+        engineId: null, // SDK engines are not persisted — will reconnect on first message
         processId: '', // No active process — will be set on first message
         streamingText: '',
         currentToolUse: null,
@@ -1874,6 +2468,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
         id: sp.id,
         name: sp.name,
         path: sp.path,
+        model: sp.model,
         position: sp.position,
         size: sp.size,
         docked: sp.docked,

@@ -42,7 +42,8 @@ function createWindow(): BrowserWindow {
     title: 'Claude Orbiter',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: false,
+      webviewTag: true,
     },
     backgroundColor: startupTheme.bg,
     show: false

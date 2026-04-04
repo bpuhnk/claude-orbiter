@@ -19,8 +19,8 @@ function ChevronIcon({ collapsed, className }: { collapsed: boolean; className?:
 }
 
 // Extracted so useTerminal hook only runs when not in focus mode
-function TerminalContent({ ptyId, status, scrollback }: { ptyId: string; status: 'running' | 'stopped'; scrollback?: string }) {
-  const { termRef } = useTerminal({ ptyId, status, scrollback })
+function TerminalContent({ ptyId, status, scrollback, zoom }: { ptyId: string; status: 'running' | 'stopped'; scrollback?: string; zoom?: number }) {
+  const { termRef } = useTerminal({ ptyId, status, scrollback, zoom })
   return (
     <div
       ref={termRef}
@@ -69,7 +69,7 @@ export function TerminalCard({ id }: NodeProps) {
         isStopped ? 'border-border-subtle opacity-60' : 'border-border'
       }`}
       data-theme-type="dark"
-      style={{ width: size.width / zoom, height: collapsed ? 'auto' : size.height / zoom, zoom }}
+      style={{ width: size.width, height: collapsed ? 'auto' : size.height }}
     >
       <CardHandles />
 
@@ -159,6 +159,7 @@ export function TerminalCard({ id }: NodeProps) {
               ptyId={terminal.ptyId}
               status={terminal.status}
               scrollback={terminal.scrollback}
+              zoom={zoom}
             />
           )}
         </div>

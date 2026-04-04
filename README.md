@@ -1,6 +1,6 @@
 # Claude Orbiter
 
-A desktop application for visual orchestration of Claude Code CLI instances. Spawn, manage, and interconnect multiple Claude agents as draggable cards on an interactive canvas — alongside terminals, code editors, and file browsers.
+A desktop application for visual orchestration of Claude AI agents. Spawn, manage, and interconnect multiple AI agents as draggable cards on an interactive canvas — with both CLI and direct SDK engine support, alongside terminals, code editors, browser previews, and DevTools.
 
 ![Electron](https://img.shields.io/badge/Electron-35.2-47848F?logo=electron&logoColor=white)
 ![React](https://img.shields.io/badge/React-19.1-61DAFB?logo=react&logoColor=white)
@@ -8,172 +8,149 @@ A desktop application for visual orchestration of Claude Code CLI instances. Spa
 
 ## Features
 
+**Dual Engine Architecture**
+- **CLI Engine** — wraps Claude Code CLI with full agentic capabilities, sub-agent tree visualization
+- **SDK Engine** — direct Anthropic API access via `@anthropic-ai/sdk` with built-in tool execution
+- Both engines share the same card UI, streaming renderer, and canvas workspace
+- 5 auth providers: CLI OAuth, API Key, AWS Bedrock, Google Vertex AI, Azure Foundry
+- First-launch setup wizard for auth configuration
+
+**Agent Templates & Prompt Library**
+- 10 built-in agent templates: Chat, Planner, Implementer, Reviewer, Debugger, Documenter, Researcher, Security Auditor, Test Writer, Full Agent
+- Each template has a curated system prompt, tool set, model, and permission mode
+- Custom agent editor with icon picker, tool selector, model dropdown, and system prompt
+- "Save as Template" captures a running card's configuration for reuse
+- 10 built-in prompts with full prompt library (search, categories, send-to-card)
+- Save any conversation message as a reusable prompt
+
+**SDK Tool Execution**
+- 10 native tools: Read, Glob, Grep, Edit, Write, Bash, WebFetch, WebSearch, AskUserQuestion, Agent (sub-agents)
+- Agentic loop: API call → tool_use detection → local execution → tool_result → repeat
+- Concurrency partitioning: read-only tools run in parallel, write tools run serially
+- Bash security classifier: safe/normal/dangerous/blocked command classification
+- Atomic file writes (temp file → rename) for Edit and Write tools
+
+**Permission System**
+- 5-gate permission model: profile → read-only → security classification → session rules → mode
+- Three permission modes: Default (ask), Accept Edits (auto-allow writes), Bypass (auto-allow most)
+- Inline permission dialogs with diff preview, command preview, and scope editor
+- "Allow Always" with configurable scope patterns (e.g., `src/**`, `npm *`)
+- Dangerous commands always require explicit approval; blocked commands always denied
+- AI-based auto-approve classifier (Haiku, toggleable in settings)
+
+**Canvas Composition & Handoff**
+- Manual handoff: right-click message → "Send to card" with target picker
+- Auto-forward on completion or artifact detection (plans, reviews, test results)
+- Pipeline visualization with expanded/collapsed step view
+- Fan-out to multiple targets (max 5 concurrent, rest queued)
+- Feedback loops with iteration tracking and smart exit detection
+- Transform prompts per template (Planner wraps with "Implement this plan:")
+- Cross-engine handoff (CLI ↔ SDK cards interoperate)
+
+**Interactive Agent Workflows**
+- AskUserQuestion tool renders interactive buttons with multiple choice + freeform input
+- Planner template asks one question at a time, waits for answer before proceeding
+- Inline option parsing when Claude puts A/B/C/D options in text
+- Scoped write permissions (Planner auto-allowed for `plans/` directory)
+
+**MCP Integration**
+- Connect to MCP servers via stdio transport
+- MCP tools automatically wrapped as native tool definitions
+- Per-engine server lifecycle management
+- Dynamic add/remove via settings
+
+**Hooks Engine**
+- 15+ hook event types: PreToolUse, PostToolUse, SessionStart/End, SubagentStart/Stop, etc.
+- Reads hooks from Claude's own settings files (global + project scope)
+- Shell command execution with JSON stdin/stdout, exit code handling
+- PreToolUse hooks can block tool execution
+
+**Context Management**
+- CLAUDE.md loader: walks cwd→root, parses YAML frontmatter, merges into system prompt
+- Proactive context compaction at 80% of context window (js-tiktoken estimation)
+- Reactive compaction on API overflow errors
+- Configurable compaction model (same as card or Haiku for cost savings)
+- Extended thinking support with configurable token budget
+
+**Browser & DevTools Cards**
+- Embedded webview for localhost dev server previews
+- Viewport preset picker: 7 device presets + custom sizes + orientation toggle + save custom
+- Full Chrome DevTools in a separate canvas card (Elements, Console, Network, etc.)
+- Auto-retry on connection refused with server probing
+- CORS-compatible for Vite, Next.js, and other dev servers
+
+**Quick Commands**
+- File-based command management (`.orbiter/commands/*.sh`)
+- Play button (▶) runs command in terminal only
+- Globe button (🌐) runs command in terminal + opens browser when server is ready
+- URL detection with ANSI stripping, output accumulation, and server readiness probing
+- `# url:` header in command files for explicit URL targeting
+
 **Claude Agent Cards**
 - Spawn multiple Claude Code CLI instances with independent sessions
-- Real-time streaming of responses with markdown rendering (10fps throttled for performance)
-- Plan mode (`--permission-mode plan`) with interactive question UI
-- Per-card permission modes (Default / Accept Edits / Bypass) and granular allowed tools
+- Real-time streaming with plain-text rendering during stream, markdown on complete
+- Plan mode with interactive question UI
+- Per-card permission modes and granular allowed tools
 - Sub-agent detection — automatically creates child cards when Claude spawns agents
-- Token usage and cost tracking per session with cost dashboard
-- **Pinned files** — pin up to 10 files to a card; contents are prepended to every message automatically
-- Thinking indicator with elapsed timer, rate limit handling with retry countdown
-- Session resume across app restarts
+- Token usage and cost tracking with friendly model names (Opus 4.6, Sonnet 4.6)
+- Image paste support (screenshots as base64 context)
+- Code block copy button alongside "Save to Quick Commands"
+- Message action buttons: Copy, Send to card, Save to file, Save as prompt
+- Inline backtick highlighting in input field
 
 **Canvas Workspace**
 - Drag, resize, and arrange cards freely on a ReactFlow canvas
-- Visual connections between projects, agents, terminals, and editors
-- Zoom-to-fit individual cards or the full workspace (`F` key)
-- Collapse/expand cards to manage screen space
-- Smart positioning — new projects spawn adjacent to existing content
-- **Project dock/undock** — collapse all child cards into a compact summary card, drag it around, then undock to restore children at their relative positions
-- **Minimap** — color-coded bird's-eye view of all nodes (pannable, zoomable)
-- **Card search & filter** — filter canvas by status (running/idle/error), project, or model; non-matching cards dim to 20% opacity
-- **"Go to" navigation** — jump to any card from the command palette
+- Visual connections between projects, agents, terminals, browsers, and DevTools
+- Cascade close: terminal→browser→DevTools, project→everything
+- SafeNode wrapper prevents hooks violations on card deletion
+- Interaction-aware streaming buffer — zero re-renders during canvas drag
+- Canvas decoupled from card content (only re-renders on add/remove/move)
+- Smart positioning — new cards spawn adjacent to parent project
+- Project dock/undock, minimap, card search & filter
 
 **Dynamic Theme System**
 - 5 built-in themes: Orbiter Dark, Orbiter Light, High Contrast, Dark (Colorblind), Light (Colorblind)
 - 70+ CSS custom property tokens driving all UI colors
 - Live theme switching — Monaco editor, xterm.js terminals, and all cards update instantly
-- Colorblind-safe themes using the Okabe-Ito palette for status indicators
-- Theme-aware terminal chrome with scoped CSS variable overrides
 
 **Command Palette**
-- VS Code-style command palette (`Ctrl+Shift+P` / `Cmd+Shift+P`)
-- 70+ commands across categories: navigation, projects, tools, hooks, MCP, export, filters
-- Fuzzy-match search with scoring and category grouping
-- Dynamic commands: per-card navigation, per-project filters, per-model switching
-- Keyboard navigation with arrow keys and Enter to execute
+- VS Code-style command palette (`Ctrl+Shift+P`)
+- 90+ commands: navigation, projects, tools, agents, prompts, handoff, plan mode, filters, export
+- Dynamic commands per template, per prompt, per card
 
 **Settings Panel**
-- VS Code-inspired flat-list settings UI (`Ctrl+,` / `Cmd+,`)
-- Categorized sections: Appearance, Editor, Terminal, Claude Defaults, Tools & Permissions, Hooks, MCP Servers, Accessibility, Shortcuts
-- Live search/filter across all settings
-- Settings persist to `settings.json`, separate from session data
-- **CLAUDE.md template management** — create, edit, delete, and set a default template for new projects
-- **"Show Raw JSON"** toggle on Tools/Hooks/MCP sections for forward-compatibility
-
-**Accessibility**
-- ARIA roles and landmarks throughout (tree, toolbar, live regions)
-- Full keyboard navigation for sidebar, file tree, command palette, and settings
-- Configurable focus indicators (keyboard-only or always visible)
-- Reduced motion setting (on / off / follow OS `prefers-reduced-motion`)
-- Status indicator styles: color-only, color + icon, or color + label
-- OpenDyslexic font toggle for the application UI
-- Screen reader announcements via ARIA live regions
-
-**Tools & Permissions Management**
-- Visual tool browser with built-in and MCP tools listed with descriptions and categories
-- Toggle individual tools on/off per card (pre-approve for automatic execution)
-- Bypass mode shows all tools as checked and disabled with explanatory note
-- Visual permission rule editor: allow/deny/ask actions, tool + pattern selectors, scope badges
-- Rules saved to Claude Code's own settings files (user, project, or local scope)
-
-**Hook Management**
-- Visual hook builder with event dropdown (grouped by category), matcher, command/HTTP type
-- 8 pre-built hook templates (lint on save, format on write, block force push, etc.)
-- Per-hook scope badges (user/project/local) with edit/remove
-- "Disable all hooks" toggle
-- Claude CLI environment variables (`$CLAUDE_TOOL_NAME`, `$CLAUDE_FILE_PATH`) as autocomplete suggestions
-
-**MCP Server Management**
-- Server list with status dots (green=running, red=error, gray=unknown)
-- Add/configure server dialog: stdio or HTTP, comma-separated args, masked environment variables
-- Catalog of 10 popular MCP servers with pinned versions and one-click install
-- Scope warning when adding secrets to project scope (may be committed to git)
-- Environment variables auto-saved to local scope (gitignored)
-
-**Cost Dashboard**
-- Session total with breakdown by project (with per-card detail) and by model (with percentage bars)
-- Token usage grid: input, output, cache read, cache write
-- Opens via command palette (`View: Cost Dashboard`)
-
-**Conversation Export**
-- Export as Markdown (with model, date, cost, tool details) or JSON
-- Copy conversation to clipboard
-- Configurable: include/exclude thinking blocks and tool use details
-
-**Context File Pinning**
-- Pin up to 10 files to a Claude card — contents are re-read and prepended to every message
-- Click pinned file to open in editor, click ✕ to unpin
-- Persisted across sessions
-
-**Auto-Save Sessions**
-- Auto-saves every 60 seconds, on window blur, on visibility change, and before quit
-- Rolling backups (autosave, autosave-1, autosave-2)
-- Timestamp-based crash recovery — recovery banner on startup if auto-save is newer than last manual save
-
-**Per-Card Font Scaling**
-- A−/A+ zoom controls on every card header
-- Global font scale slider in settings (0.5×–2×)
-- Zoom CSS property with dimension compensation so cards don't grow
-
-**Project Creation Dialog**
-- Template selection: Empty, React, Next.js, Node.js, Python
-- Package manager picker (npm / yarn / pnpm)
-- Model and permission mode selectors with defaults from settings
-- CLAUDE.md template injection from saved templates
-- Git init and terminal spawn toggles
-- Initial prompt field
-- Directory collision detection with "Open existing" option
-
-**Integrated Terminals**
-- Regular shell terminals (bash/zsh) with configurable default shell
-- Claude-powered terminals for direct CLI interaction
-- Scrollback persistence across sessions
-- Auto-detects localhost URLs and opens a browser card
-- Configurable cursor style, font size, and scrollback limit
-
-**Code Editor**
-- Monaco Editor with syntax highlighting for 30+ languages
-- Multi-tab editing with dirty state tracking
-- Image viewer with zoom/pan for PNG, JPG, SVG, etc.
-- Git diff viewing
-- Configurable font size, font family, tab size, word wrap, and minimap
-
-**Browser Preview**
-- Embedded webview for previewing localhost dev servers
-- URL bar with back/forward/refresh navigation
-- Built-in file server for serving static HTML files
-- Auto-opens when a terminal prints a localhost URL
+- 10 sections: Authentication, Appearance, Claude Defaults, Tools & Permissions, Hooks, MCP Servers, Editor, Terminal, Accessibility, Shortcuts
+- SDK Engine settings: sandbox mode, permission classifier, extended thinking, compaction model
 
 **Project Management**
-- File tree browser with search filter and context menu (create, rename, delete)
-- Dotfiles toggle to show/hide hidden files
-- File watching for live updates
-- Quick commands panel with named commands, inline editing, and multi-line support
-- Dismiss projects with full cleanup of child resources
-- Dock/undock buttons in sidebar per project and "Dock All" toggle
+- Projects store their default model — inherited by all SDK cards spawned from them
+- File tree browser with context menu including "Open Preview" for markdown files
+- Tab context menu: Close, Close Others, Close All, Copy Path, Open Preview/Source
+- Editor with "Saved" flash indicator and markdown preview rendering
+- Session persistence (cards, connections, conversations, font scales, themes)
+- Browsers and DevTools intentionally not persisted (servers stop on restart)
 
-**Focus Mode**
-- Distraction-free split view: editor on top, terminal/agent on bottom
-- File tabs synced from project editors
-- Collapsible and resizable bottom panel
+**Integrated Terminals**
+- Ctrl+Shift+C/V for copy/paste, right-click to copy selection
+- Font zoom via xterm fontSize (not CSS zoom — fixes click coordinate offset)
+- URL detection with ANSI code stripping for server output parsing
 
-**Interactive Tutorial**
-- Welcome modal on first launch with guided walkthrough option
-- 17-step tour covering all card types, connections, and focus mode
-- Spotlight overlay highlights each UI element with positioned tooltips
-- Creates realistic mock cards so you see exactly what real usage looks like
-- Replayable from the sidebar at any time
-
-**Session Persistence**
-- Full workspace state saved automatically (cards, positions, connections, conversations)
-- Named sessions with save/load/delete
-- Auto-save with rolling backups and crash recovery
-- Settings persisted separately from session data
+**Accessibility**
+- ARIA roles and landmarks, keyboard navigation, screen reader announcements
+- Focus indicators, reduced motion, status indicator styles, OpenDyslexic font
+- Sidebar stays usable at high zoom (`flex-shrink-0 min-w-[200px]`)
 
 **Keyboard Shortcuts**
 | Shortcut | Action |
 |----------|--------|
 | `Ctrl+Shift+P` | Command palette |
 | `Ctrl+,` | Settings |
-| `Ctrl+N` | New project |
+| `Ctrl+N` | New Claude card |
 | `Ctrl+O` | Open project |
-| `Ctrl+Shift+N` | New Claude card |
-| `Ctrl+Shift+F` | New terminal |
+| `Ctrl+Shift+N` | Create project |
+| `Ctrl+Shift+F` | Toggle focus mode |
 | `Ctrl+=` / `Ctrl+-` | Zoom in / out |
 | `Ctrl+0` | Reset zoom |
-| `F` | Zoom to fit |
 | `Escape` | Close overlay / exit focus mode |
 
 ## Prerequisites
@@ -182,9 +159,10 @@ A desktop application for visual orchestration of Claude Code CLI instances. Spa
 - **pnpm**
 - **Claude Code CLI** — must be installed and available in `PATH`
   - Install: `npm install -g @anthropic-ai/claude-code`
-- **Windows only:** C++ build tools are required for the `node-pty` native module. Install one of:
-  - `npm install -g windows-build-tools` (from an admin PowerShell), or
-  - The "Desktop development with C++" workload from [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+- **ripgrep** (`rg`) — required for Glob and Grep tools in SDK cards
+  - Install: `sudo apt install ripgrep` or `brew install ripgrep`
+- **Anthropic API Key** (optional) — for SDK agent cards, get one from [console.anthropic.com](https://console.anthropic.com)
+- **Windows only:** C++ build tools for `node-pty` native module
 
 ## Getting Started
 
@@ -200,6 +178,8 @@ pnpm install
 pnpm dev
 ```
 
+On first launch, the setup wizard guides you through authentication. Choose CLI Login (Pro/Max subscribers) or enter an API key.
+
 ## Scripts
 
 | Command | Description |
@@ -214,51 +194,61 @@ pnpm dev
 ```
 Claude Orbiter
 ├── Main Process (Electron)
-│   ├── claude-process.ts        — Spawns claude CLI, parses streaming JSON
-│   ├── claude-process-manager.ts — Manages multiple process lifecycles
-│   ├── sub-agent-detector.ts    — Detects Agent tool use and task events
-│   ├── stream-parser.ts         — Parses newline-delimited JSON from CLI
-│   ├── terminal-manager.ts      — PTY management via node-pty
-│   ├── file-server.ts           — HTTP static file server for browser preview
-│   ├── settings-manager.ts      — Read/write Orbiter settings.json with defaults
-│   ├── claude-settings-manager.ts — Read/write Claude Code's settings files (3 scopes)
-│   ├── auto-save-manager.ts     — Timer, rolling backups, crash recovery
-│   ├── session-manager.ts       — Workspace save/load
-│   └── ipc-handlers.ts          — IPC channel registration
+│   ├── claude-process.ts          — Spawns claude CLI, parses streaming JSON
+│   ├── claude-process-manager.ts  — Manages multiple CLI process lifecycles
+│   ├── auth-manager.ts            — 5 auth providers, secret storage, CLI OAuth reader
+│   ├── engines/
+│   │   ├── agent-engine.ts        — AgentEngine interface (CLI + SDK implement)
+│   │   ├── sdk-engine.ts          — Direct API engine with agentic loop
+│   │   ├── tools/
+│   │   │   ├── tool-definition.ts — ToolDefinition, ToolContext, ToolResult interfaces
+│   │   │   ├── tool-registry.ts   — Tool lookup, pool assembly, API schema builder
+│   │   │   ├── tool-executor.ts   — Dispatch with concurrency partitioning + sandbox
+│   │   │   ├── permission-checker.ts — 5-gate permission model
+│   │   │   ├── permission-classifier.ts — AI-based auto-approve (Haiku)
+│   │   │   ├── permission-rules.ts — Session-scoped allow/deny rules
+│   │   │   ├── spawn-command.ts   — Child process spawner with streaming + abort
+│   │   │   └── implementations/   — Read, Glob, Grep, Edit, Write, Bash, WebFetch,
+│   │   │                            WebSearch, AskUserQuestion, Agent (sub-agents)
+│   │   ├── mcp/                   — MCP client, server manager, tool adapter
+│   │   ├── hooks/                 — Hook executor, event types, settings loader
+│   │   ├── context/               — Compaction, token counter, CLAUDE.md loader
+│   │   └── sandbox/               — Path restrictions (disabled/permissive/strict)
+│   ├── terminal-manager.ts        — PTY management via node-pty
+│   ├── file-server.ts             — HTTP static file server
+│   ├── settings-manager.ts        — Orbiter settings with deep merge
+│   ├── claude-settings-manager.ts — Claude Code settings (3 scopes)
+│   ├── auto-save-manager.ts       — Timer, rolling backups, crash recovery
+│   └── ipc-handlers.ts            — 60+ IPC channel handlers
 │
 ├── Preload
-│   └── index.ts                 — contextBridge API exposed to renderer
+│   └── index.ts                   — contextBridge API (SDK, auth, templates, prompts, DevTools)
 │
 └── Renderer (React + Zustand)
     ├── stores/
-    │   ├── orbiter-store.ts     — Workspace state (cards, projects, dock, focus, themes, filters)
-    │   ├── settings-store.ts    — Persistent user preferences (AppSettings)
-    │   └── claude-settings-store.ts — Claude Code settings (tools, hooks, MCP, permissions)
-    ├── lib/
-    │   ├── theme-engine.ts      — 5 themes, 70+ CSS tokens, Monaco/xterm builders
-    │   ├── constants.ts         — Model list, permission modes
-    │   ├── project-templates.ts — Project scaffolding templates
-    │   ├── monaco-setup.ts      — Dynamic Monaco theme integration
-    │   └── conversation-export.ts — Markdown/JSON export with configurable options
+    │   ├── orbiter-store.ts       — Workspace state, SDK card management, cascade close
+    │   ├── settings-store.ts      — Persistent user preferences
+    │   ├── template-store.ts      — Agent template CRUD + persistence
+    │   ├── prompt-store.ts        — Prompt library CRUD + persistence
+    │   └── pipeline-store.ts      — Handoff connections, queuing, fan-out, feedback loops
     ├── components/
-    │   ├── Card/                — ClaudeCard, ProjectCard, TerminalCard, EditorCard, BrowserCard, PinnedFiles, FontScaleControl
-    │   ├── Layout/              — Canvas (with MiniMap + filter bar), Sidebar, FocusMode, StatusBar
-    │   ├── FileTree/            — File browser with context menu
-    │   ├── CommandPalette/      — VS Code-style command palette with fuzzy search (70+ commands)
-    │   ├── Settings/            — Settings panel with 9 sections and shared controls
-    │   ├── ToolBrowser/         — Tool browser, permission rule editor
-    │   ├── Hooks/               — Hook manager, editor, templates
-    │   ├── McpManager/          — MCP server manager, editor, catalog
-    │   ├── CostDashboard.tsx    — Aggregate cost/token dashboard
-    │   ├── StatusIndicator.tsx  — Accessible status dots (color/icon/label modes)
-    │   ├── CreateProjectDialog.tsx — Full project creation wizard
-    │   └── Tutorial/            — WelcomeModal, TutorialOverlay, step definitions
-    └── hooks/                   — useMonacoEditor, useTerminal, useResizable
+    │   ├── Card/                  — ClaudeCard, ProjectCard, TerminalCard, EditorCard,
+    │   │                            BrowserCard, DevToolsCard, SafeNode wrapper,
+    │   │                            PermissionDialog, AskUserWidget, PipelineIndicator,
+    │   │                            QueueIndicator, HandoffContextMenu
+    │   ├── AgentCards/            — AgentTemplatePicker, AgentEditor, ToolSelector
+    │   ├── PromptLibrary/         — PromptLibrary, PromptEditor
+    │   ├── Canvas/                — HandoffEdge, HandoffSetupDialog
+    │   ├── Layout/                — Canvas, Sidebar, FocusMode, StatusBar
+    │   ├── Settings/              — 10 settings sections including Authentication
+    │   ├── SetupWizard.tsx        — First-launch auth configuration
+    │   └── ...                    — FileTree, CommandPalette, Tutorial, CostDashboard
+    └── hooks/                     — useMonacoEditor, useTerminal, useResizable
 ```
 
-**Data flow:** User action → Zustand store → IPC to main process → `claude -p "msg" --output-format stream-json --resume <sessionId>` → StreamParser → events back to renderer via IPC → store update → React re-render.
+**Data flow (CLI):** User → Zustand → IPC → `claude -p "msg" --output-format stream-json --resume` → StreamParser → events → store → React
 
-Each message spawns a fresh CLI process with `--resume` to continue the session. This gives clean turn boundaries and per-turn flag control (e.g., toggling plan mode).
+**Data flow (SDK):** User → Zustand → IPC → SdkEngine.sendMessage() → Anthropic API stream → tool execution loop → CardEvent yields → IPC → store → React
 
 ## Tech Stack
 
@@ -268,17 +258,20 @@ Each message spawns a fresh CLI process with `--resume` to continue the session.
 | Canvas | @xyflow/react 12 |
 | Editor | Monaco Editor 0.55 |
 | Terminal | xterm.js 5.5, node-pty 1.0 |
+| AI SDK | @anthropic-ai/sdk 0.82 |
+| MCP | @modelcontextprotocol/sdk 1.29 |
+| Tokenizer | js-tiktoken 1.0 |
 | State | Zustand 5 |
 | Styling | Tailwind CSS 3 |
 | Markdown | react-markdown, remark-gfm, rehype-highlight |
 | Build | electron-vite 3, Vite 6 |
-| File Watch | chokidar 5 |
 
 ## Performance
 
-- **Streaming throttle** — Claude response deltas are buffered and flushed at ~10fps (100ms intervals) instead of per-chunk, reducing React re-renders by 50-70% during active streaming. Multiple concurrent cards benefit from a single batched state update.
-- **Dock system** — docked project children use ReactFlow's `hidden` property, completely removed from the render tree.
-- **Collapsed cards** — minimal DOM footprint (header only), no terminal/editor/conversation rendering.
+- **Streaming** — plain `<pre>` during active streaming, ReactMarkdown only on completion. Zero markdown parsing overhead during stream.
+- **Interaction-aware buffer** — streaming text flushes pause during pointer-down (canvas drag, resize). Buffer flushes in one batch on pointer-up. Canvas stays at 60fps.
+- **Canvas decoupled** — `useCardLayouts` hook only tracks card IDs/positions. Streaming text, messages, and status changes don't trigger canvas re-renders.
+- **SafeNode wrapper** — prevents React hooks violations when cards are deleted mid-render.
 - Comfortable with **15-25 mixed cards** on canvas; **50+** with heavy use of dock/collapse.
 
 ## License

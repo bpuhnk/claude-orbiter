@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame } from 'electron'
-import type { OrbiterAPI, SpawnConfig, CLIEvent, SubAgentInfo, SubAgentCompletedInfo, FileTreeEntry, FsChangeEvent, SessionData, TerminalSpawnConfig } from '../shared/types'
+import type { OrbiterAPI, SpawnConfig, CLIEvent, CardEvent, SubAgentInfo, SubAgentCompletedInfo, FileTreeEntry, FsChangeEvent, SessionData, TerminalSpawnConfig } from '../shared/types'
 import type { SettingsScope, RuleType, HookEntry, McpServerConfig, ScopedClaudeSettings } from '../shared/claude-settings-types'
 
 const api: OrbiterAPI = {
@@ -219,6 +219,69 @@ const api: OrbiterAPI = {
       ipcRenderer.on('autosave:request', handler)
       return () => ipcRenderer.removeListener('autosave:request', handler)
     },
+  },
+
+  // DevTools
+  devtoolsAttach: (browserWebContentsId: number, devtoolsWebContentsId: number) => {
+    return ipcRenderer.invoke('devtools:attach', browserWebContentsId, devtoolsWebContentsId)
+  },
+  devtoolsDetach: (browserWebContentsId: number) => {
+    return ipcRenderer.invoke('devtools:detach', browserWebContentsId)
+  },
+
+  // Agent Templates + Prompts
+  loadAgentTemplates: () => ipcRenderer.invoke('templates:load'),
+  saveAgentTemplates: (templates: unknown[]) => ipcRenderer.invoke('templates:save', templates),
+  loadSavedPrompts: () => ipcRenderer.invoke('prompts:load'),
+  saveSavedPrompts: (prompts: unknown[]) => ipcRenderer.invoke('prompts:save', prompts),
+
+  // SDK Engine
+  sdkCreate: (config: {
+    model: string; systemPrompt?: string; cwd?: string;
+    allowedTools?: string[]; permissionMode?: string; maxTurns?: number
+  }) => {
+    return ipcRenderer.invoke('sdk:create', config)
+  },
+
+  sdkSendMessage: (engineId: string, message: string) => {
+    return ipcRenderer.invoke('sdk:send-message', engineId, message)
+  },
+
+  sdkAbort: (engineId: string) => {
+    return ipcRenderer.invoke('sdk:abort', engineId)
+  },
+
+  sdkDestroy: (engineId: string) => {
+    return ipcRenderer.invoke('sdk:destroy', engineId)
+  },
+
+  sdkRespondQuestion: (engineId: string, toolUseId: string, response: string) => {
+    return ipcRenderer.invoke('sdk:respond-question', engineId, toolUseId, response)
+  },
+
+  sdkAddPermissionRule: (engineId: string, rule: { toolName: string; pattern?: string; decision: string; description: string }) => {
+    return ipcRenderer.invoke('sdk:add-permission-rule', engineId, rule)
+  },
+
+  sdkSetPlanMode: (engineId: string, enabled: boolean) => {
+    return ipcRenderer.invoke('sdk:set-plan-mode', engineId, enabled)
+  },
+
+  sdkPermissionResponse: (engineId: string, toolUseId: string, decision: string, scope?: string) => {
+    return ipcRenderer.invoke('sdk:permission-response', engineId, toolUseId, decision, scope)
+  },
+
+  sdkTestConnection: () => {
+    return ipcRenderer.invoke('sdk:test-connection')
+  },
+
+  onSdkEvent: (engineId: string, callback: (event: CardEvent) => void) => {
+    const channel = `sdk:event:${engineId}`
+    const handler = (_event: Electron.IpcRendererEvent, data: CardEvent) => {
+      callback(data)
+    }
+    ipcRenderer.on(channel, handler)
+    return () => ipcRenderer.removeListener(channel, handler)
   },
 
   // Claude Settings (Claude Code's own settings files)

@@ -103,6 +103,7 @@ export function ContextMenu({
   onDelete,
   onAddToContext,
   onOpenInNewWindow,
+  onOpenPreview,
   onServe
 }: {
   menu: ContextMenuState
@@ -113,6 +114,7 @@ export function ContextMenu({
   onDelete: (entry: FileTreeEntry) => void
   onAddToContext?: (entry: FileTreeEntry) => void
   onOpenInNewWindow?: (entry: FileTreeEntry) => void
+  onOpenPreview?: (entry: FileTreeEntry) => void
   onServe?: (entry: FileTreeEntry) => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -140,7 +142,7 @@ export function ContextMenu({
   return (
     <div
       ref={ref}
-      className="absolute z-[100] min-w-[160px] rounded-lg border border-border bg-surface-elevated shadow-xl py-1 text-xs"
+      className="fixed z-[100] min-w-[160px] rounded-lg border border-border bg-surface-elevated shadow-xl py-1 text-xs"
       style={{ left: menu.x, top: menu.y }}
     >
       {menu.entry && (
@@ -159,6 +161,14 @@ export function ContextMenu({
               className="w-full px-3 py-1.5 text-left text-theme-tertiary hover:bg-border transition"
             >
               Open in new window
+            </button>
+          )}
+          {onOpenPreview && !menu.entry.isDirectory && /\.md$/i.test(menu.entry.name) && (
+            <button
+              onClick={() => { onOpenPreview(menu.entry!); onClose() }}
+              className="w-full px-3 py-1.5 text-left text-theme-tertiary hover:bg-border transition"
+            >
+              Open Preview
             </button>
           )}
           {onServe && !menu.entry.isDirectory && /\.html?$/i.test(menu.entry.name) && (

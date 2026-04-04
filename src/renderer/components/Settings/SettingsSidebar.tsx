@@ -1,6 +1,7 @@
 import { useOrbiterStore } from '../../stores/orbiter-store'
 
 const CATEGORIES = [
+  { id: 'auth', label: 'Authentication', icon: '🔑' },
   { id: 'appearance', label: 'Appearance', icon: '🎨' },
   { id: 'claude', label: 'Claude Defaults', icon: '🤖' },
   { id: 'tools', label: 'Tools & Permissions', icon: '🔧' },
@@ -17,7 +18,7 @@ export function SettingsSidebar() {
   const exitSettings = useOrbiterStore((s) => s.exitSettings)
 
   return (
-    <aside className="flex w-60 flex-col border-r border-border bg-surface-card">
+    <aside className="flex w-60 min-w-[200px] flex-shrink-0 flex-col border-r border-border bg-surface-card overflow-hidden">
       <div className="flex items-center justify-between border-b border-border p-3">
         <div className="flex items-center gap-2">
           <svg viewBox="0 0 16 16" fill="none" className="w-4 h-4 text-theme-muted" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">

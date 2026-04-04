@@ -52,8 +52,44 @@ interface AutocompleteItem {
 
 // ─── Component ───
 
+interface PendingImage {
+  id: string
+  base64: string
+  mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'
+  preview: string // data URL for preview
+}
+
+// ─── Highlight backtick content in input ───
+
+function renderHighlighted(text: string): JSX.Element[] {
+  const parts: JSX.Element[] = []
+  const regex = /`([^`]+)`/g
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(<span key={`t${lastIndex}`} className="text-theme-primary">{text.slice(lastIndex, match.index)}</span>)
+    }
+    // Backticks rendered as styled background — no padding/margin to keep cursor aligned
+    parts.push(
+      <span key={`c${match.index}`}>
+        <span style={{ backgroundColor: 'rgba(255,255,255,0.06)' }} className="text-accent">{match[0]}</span>
+      </span>
+    )
+    lastIndex = regex.lastIndex
+  }
+
+  if (lastIndex < text.length) {
+    parts.push(<span key={`t${lastIndex}`} className="text-theme-primary">{text.slice(lastIndex)}</span>)
+  }
+
+  return parts
+}
+
 export function CardInput({ card }: { card: CardState }) {
   const [input, setInput] = useState('')
+  const [pendingImages, setPendingImages] = useState<PendingImage[]>([])
   const [showToolbar, setShowToolbar] = useState(false)
   const [showToolBrowser, setShowToolBrowser] = useState(false)
   const [toolInput, setToolInput] = useState('')
@@ -212,9 +248,45 @@ export function CardInput({ card }: { card: CardState }) {
     setAutocompleteMode('none')
   }, [input, triggerStartPos, card.id, projectPath, addUserMessage, sendCardMessage])
 
+  // ─── Image paste handling ───
+
+  const handlePaste = useCallback((e: React.ClipboardEvent) => {
+    const items = e.clipboardData.items
+    for (const item of items) {
+      if (item.type.startsWith('image/')) {
+        e.preventDefault()
+        const file = item.getAsFile()
+        if (!file) continue
+
+        const reader = new FileReader()
+        reader.onload = () => {
+          const dataUrl = reader.result as string
+          // Extract base64 data (remove "data:image/png;base64," prefix)
+          const base64 = dataUrl.split(',')[1]
+          const mediaType = item.type as PendingImage['mediaType']
+
+          setPendingImages((prev) => [
+            ...prev,
+            {
+              id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              base64,
+              mediaType,
+              preview: dataUrl,
+            },
+          ])
+        }
+        reader.readAsDataURL(file)
+      }
+    }
+  }, [])
+
+  const removeImage = (id: string) => {
+    setPendingImages((prev) => prev.filter((img) => img.id !== id))
+  }
+
   const handleSubmit = () => {
     const trimmed = input.trim()
-    if (!trimmed && card.contextFiles.length === 0) return
+    if (!trimmed && card.contextFiles.length === 0 && pendingImages.length === 0) return
 
     let message = ''
     if (card.contextFiles.length > 0) {
@@ -230,8 +302,31 @@ export function CardInput({ card }: { card: CardState }) {
       message = trimmed
     }
 
-    addUserMessage(card.id, message)
-    sendCardMessage(card.id, message)
+    // If there are images, encode them as a special format the engine can parse
+    if (pendingImages.length > 0) {
+      const imageRefs = pendingImages.map((img) =>
+        `[image:${img.mediaType}:${img.base64.substring(0, 40)}...]`
+      ).join(' ')
+      const displayMsg = message ? `${message}\n${imageRefs}` : imageRefs
+      addUserMessage(card.id, displayMsg)
+
+      // Send with image data as JSON-encoded content blocks
+      const imageBlocks = pendingImages.map((img) => ({
+        type: 'image' as const,
+        source: {
+          type: 'base64' as const,
+          media_type: img.mediaType,
+          data: img.base64,
+        },
+      }))
+      // Use a special prefix so the engine knows to parse content blocks
+      const payload = JSON.stringify({ text: message, images: imageBlocks })
+      sendCardMessage(card.id, `__IMAGE_MESSAGE__${payload}`)
+      setPendingImages([])
+    } else {
+      addUserMessage(card.id, message)
+      sendCardMessage(card.id, message)
+    }
     setInput('')
   }
 
@@ -398,6 +493,27 @@ export function CardInput({ card }: { card: CardState }) {
         </div>
       )}
 
+      {/* Image previews */}
+      {pendingImages.length > 0 && (
+        <div className="flex flex-wrap gap-2 mb-2">
+          {pendingImages.map((img) => (
+            <div key={img.id} className="relative group/img">
+              <img
+                src={img.preview}
+                alt="Pasted image"
+                className="h-16 rounded border border-border object-cover"
+              />
+              <button
+                onClick={() => removeImage(img.id)}
+                className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-surface-card border border-border text-[9px] text-theme-muted hover:text-status-error flex items-center justify-center opacity-0 group-hover/img:opacity-100 transition"
+              >
+                x
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="relative">
         {autocompleteMode !== 'none' && (
           <AutocompleteDropdown
@@ -406,16 +522,45 @@ export function CardInput({ card }: { card: CardState }) {
             onSelect={selectItem}
           />
         )}
-        <div className="flex gap-2 items-end">
-          <textarea
-            ref={textareaRef}
-            value={input}
-            onChange={(e) => handleInputChange(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Message... (@ files, / commands)"
-            rows={1}
-            className="flex-1 rounded-md border border-border bg-border-subtle px-2.5 py-1.5 text-xs text-theme-primary placeholder-theme-muted outline-none focus:border-accent resize-none leading-relaxed"
-          />
+        <div className="flex flex-wrap gap-1.5 items-end">
+          <div className="flex-1 relative">
+            {/* Highlight overlay — only active when backticks present */}
+            {input.includes('`') && (
+              <div
+                aria-hidden
+                className="absolute pointer-events-none overflow-hidden whitespace-pre-wrap break-words"
+                style={{
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  padding: '6px 10px', // match textarea px-2.5 py-1.5
+                  border: '1px solid transparent', // match textarea border space
+                  fontSize: '12px', // text-xs
+                  lineHeight: '1.625', // leading-relaxed
+                  fontFamily: 'inherit',
+                  wordBreak: 'break-word',
+                  overflowY: 'hidden',
+                }}
+              >
+                {renderHighlighted(input)}
+              </div>
+            )}
+            <textarea
+              ref={textareaRef}
+              value={input}
+              onChange={(e) => handleInputChange(e.target.value)}
+              onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
+              placeholder={pendingImages.length > 0 ? 'Add a message about the image(s)...' : 'Message... (@ files, / commands, paste images)'}
+              rows={1}
+              className="relative w-full rounded-md border border-border bg-border-subtle px-2.5 py-1.5 text-xs placeholder-theme-muted outline-none focus:border-accent resize-none leading-relaxed"
+              style={{
+                caretColor: 'var(--text-primary)',
+                color: input.includes('`') ? 'transparent' : 'var(--text-primary)',
+              }}
+            />
+          </div>
           {/* Tool Browser */}
           <button
             onClick={() => setShowToolBrowser(true)}
@@ -459,7 +604,7 @@ export function CardInput({ card }: { card: CardState }) {
           </button>
           <button
             onClick={handleSubmit}
-            disabled={!input.trim() && card.contextFiles.length === 0}
+            disabled={!input.trim() && card.contextFiles.length === 0 && pendingImages.length === 0}
             className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white transition hover:bg-accent/80 disabled:opacity-30 flex-shrink-0"
           >
             Send
