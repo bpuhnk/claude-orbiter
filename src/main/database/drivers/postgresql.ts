@@ -37,50 +37,33 @@ export class PostgreSQLDriver implements DriverAdapter {
     const start = Date.now()
 
     const dns = await import('dns')
-    // Force IPv4 globally — pg uses net.connect internally which respects this
+    // Prefer IPv4 for dual-stack hosts (hosts that have both A and AAAA records).
+    // This helps on systems where IPv6 is configured but not routable.
+    // NOTE: For hosts that are IPv6-only (e.g. Supabase's db.*.supabase.co),
+    // this has no effect — use the connection pooler URL instead.
     dns.setDefaultResultOrder('ipv4first')
 
     const poolConfig: Record<string, unknown> = {
       max: config.maxPoolSize ?? 5,
       connectionTimeoutMillis: (config.connectionTimeout ?? 10) * 1000,
       idleTimeoutMillis: (config.idleTimeout ?? 300) * 1000,
-      // Force IPv4 to avoid ENETUNREACH on systems without IPv6 connectivity
+      // Prefer IPv4 in pg's internal DNS resolution for dual-stack hosts
       lookup: (hostname: string, _opts: unknown, cb: (err: NodeJS.ErrnoException | null, address: string, family: number) => void) => {
-        dns.lookup(hostname, { family: 4 }, cb)
+        dns.lookup(hostname, { family: 4 }, (err, address, family) => {
+          if (err) {
+            // Fall back to default resolution (allows IPv6 if that's all there is)
+            dns.lookup(hostname, {}, cb)
+          } else {
+            cb(null, address, family)
+          }
+        })
       },
     }
 
-    // Resolve hostname to IPv4 to avoid ENETUNREACH on systems without IPv6
-    const resolveToIPv4 = async (hostname: string): Promise<string> => {
-      if (/^[\d.]+$/.test(hostname) || hostname === 'localhost') return hostname
-      try {
-        const { resolve4 } = await import('dns/promises')
-        const addresses = await resolve4(hostname)
-        if (addresses.length > 0) return addresses[0]
-      } catch { /* fall through to original hostname */ }
-      return hostname
-    }
-
     if (config.connectionString) {
-      // Let pg parse the connection string natively (handles special chars in passwords).
-      // Extract just the hostname to resolve IPv4, then override it.
       poolConfig.connectionString = config.connectionString
-      try {
-        // Extract hostname from connection string without full URL parsing
-        // Format: postgresql://user:pass@HOST:port/db
-        const hostMatch = config.connectionString.match(/@([^:/\s]+)/)
-        if (hostMatch) {
-          const resolved = await resolveToIPv4(hostMatch[1])
-          if (resolved !== hostMatch[1]) {
-            poolConfig.connectionString = config.connectionString.replace(
-              `@${hostMatch[1]}`,
-              `@${resolved}`
-            )
-          }
-        }
-      } catch { /* use original connection string */ }
     } else {
-      poolConfig.host = await resolveToIPv4(config.host || 'localhost')
+      poolConfig.host = config.host || 'localhost'
       poolConfig.port = config.port || 5432
       poolConfig.database = config.database || 'postgres'
       poolConfig.user = config.username

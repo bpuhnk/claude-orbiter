@@ -84,7 +84,7 @@ A desktop application for visual orchestration of Claude AI agents. Spawn, manag
 - Query classifier: read/write/ddl/admin classification with permission enforcement matrix
 - Read-only mode enforced per-connection via session settings
 - Credential lifecycle: persist session (card survives restart), persist credentials (encrypted via Electron safeStorage or in-memory)
-- IPv4 DNS resolution for IPv6-only hostnames (Supabase compatibility)
+- IPv4-preferred DNS resolution for dual-stack hosts; helpful ENETUNREACH error for IPv6-only hosts (e.g. Supabase direct — use pooler URL instead)
 - AG Grid Community v35 with dark theme, custom scrollbars, column separators
 - 60+ tests covering query classification, SQL utilities, and permission enforcement
 
