@@ -34,9 +34,9 @@ export function AskUserWidget({
   // Collapsed state after submission
   if (submitted) {
     return (
-      <div className="rounded border border-border-subtle bg-surface-elevated/50 px-3 py-2 text-xs text-theme-muted">
+      <div className="rounded border border-border-subtle bg-surface-elevated/50 px-[0.75em] py-[0.5em] text-[0.75em] text-theme-muted">
         <span className="text-theme-secondary">Q:</span> {question}{' '}
-        <span className="text-accent">→ {submittedValue}</span>
+        <span className="text-accent">&rarr; {submittedValue}</span>
       </div>
     )
   }
@@ -49,11 +49,11 @@ export function AskUserWidget({
     options[1].toLowerCase() === 'no'
 
   return (
-    <div className="rounded-lg border border-accent/30 bg-accent-subtle/30 p-3 space-y-2">
-      <p className="text-xs text-theme-primary font-medium">{question}</p>
+    <div className="rounded-lg border border-accent/30 bg-accent-subtle/30 p-[0.75em] space-y-[0.5em]">
+      <p className="text-[0.75em] text-theme-primary font-medium">{question}</p>
 
       {isYesNo ? (
-        <div className="flex gap-2">
+        <div className="flex gap-[0.5em]">
           <button
             onClick={() => {
               setSubmittedValue('Yes')
@@ -61,7 +61,7 @@ export function AskUserWidget({
               onSubmit('Yes')
               window.api.sdkRespondQuestion(engineId, toolUseId, 'Yes')
             }}
-            className="rounded bg-accent px-4 py-1.5 text-xs text-white hover:bg-accent/80 transition"
+            className="rounded bg-accent px-[1em] py-[0.375em] text-[0.75em] text-white hover:bg-accent/80 transition"
           >
             Yes
           </button>
@@ -72,17 +72,17 @@ export function AskUserWidget({
               onSubmit('No')
               window.api.sdkRespondQuestion(engineId, toolUseId, 'No')
             }}
-            className="rounded bg-surface-elevated border border-border px-4 py-1.5 text-xs text-theme-primary hover:bg-border transition"
+            className="rounded bg-surface-elevated border border-border px-[1em] py-[0.375em] text-[0.75em] text-theme-primary hover:bg-border transition"
           >
             No
           </button>
         </div>
       ) : options && options.length > 0 ? (
-        <div className="space-y-1">
+        <div className="space-y-[0.25em]">
           {options.map((opt) => (
             <label
               key={opt}
-              className={`flex items-center gap-2 rounded px-2 py-1 cursor-pointer transition ${
+              className={`flex items-center gap-[0.5em] rounded px-[0.5em] py-[0.25em] cursor-pointer transition ${
                 selected === opt
                   ? 'bg-accent-subtle text-theme-primary'
                   : 'hover:bg-surface-elevated text-theme-secondary'
@@ -96,7 +96,7 @@ export function AskUserWidget({
                 onChange={() => setSelected(opt)}
                 className="accent-accent"
               />
-              <span className="text-xs">{opt}</span>
+              <span className="text-[0.75em]">{opt}</span>
             </label>
           ))}
           {(allowFreeform ?? true) && (
@@ -108,26 +108,26 @@ export function AskUserWidget({
                 setSelected(null)
               }}
               placeholder="Or type your answer..."
-              className="w-full rounded border border-border bg-surface-elevated px-2 py-1 text-xs text-theme-primary placeholder-theme-muted outline-none focus:border-accent mt-1"
+              className="w-full rounded border border-border bg-surface-elevated px-[0.5em] py-[0.25em] text-[0.75em] text-theme-primary placeholder-theme-muted outline-none focus:border-accent mt-[0.25em]"
             />
           )}
           <button
             onClick={handleSubmit}
             disabled={!selected && !freeform.trim()}
-            className="rounded bg-accent px-3 py-1 text-xs text-white hover:bg-accent/80 disabled:opacity-50 transition mt-1"
+            className="rounded bg-accent px-[0.75em] py-[0.25em] text-[0.75em] text-white hover:bg-accent/80 disabled:opacity-50 transition mt-[0.25em]"
           >
             Submit
           </button>
         </div>
       ) : (
         /* Freeform only */
-        <div className="space-y-2">
+        <div className="space-y-[0.5em]">
           <textarea
             value={freeform}
             onChange={(e) => setFreeform(e.target.value)}
             placeholder="Type your response..."
             rows={3}
-            className="w-full rounded border border-border bg-surface-elevated px-2 py-1.5 text-xs text-theme-primary placeholder-theme-muted outline-none focus:border-accent resize-y"
+            className="w-full rounded border border-border bg-surface-elevated px-[0.5em] py-[0.375em] text-[0.75em] text-theme-primary placeholder-theme-muted outline-none focus:border-accent resize-y"
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                 handleSubmit()
@@ -137,7 +137,7 @@ export function AskUserWidget({
           <button
             onClick={handleSubmit}
             disabled={!freeform.trim()}
-            className="rounded bg-accent px-3 py-1 text-xs text-white hover:bg-accent/80 disabled:opacity-50 transition"
+            className="rounded bg-accent px-[0.75em] py-[0.25em] text-[0.75em] text-white hover:bg-accent/80 disabled:opacity-50 transition"
           >
             Submit
           </button>

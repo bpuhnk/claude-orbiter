@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { ToolSelector } from './ToolSelector'
 import { useTemplateStore } from '../../stores/template-store'
 import type { AgentTemplate } from '../../../shared/agent-template-types'
-import type { PermissionMode } from '../../../shared/types'
+import { getEngineType } from '../../../shared/agent-template-types'
+import type { PermissionMode, EngineType } from '../../../shared/types'
 
 const MODEL_OPTIONS = [
   { value: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' },
@@ -43,6 +44,7 @@ export function AgentEditor({ initial, onSave, onClose }: AgentEditorProps) {
   const [maxTurns, setMaxTurns] = useState(initial?.maxTurns?.toString() || '')
   const [systemPrompt, setSystemPrompt] = useState(initial?.systemPrompt || '')
   const [tools, setTools] = useState<string[]>(initial?.tools || [])
+  const [engineType, setEngineType] = useState<EngineType>(initial ? getEngineType(initial as AgentTemplate) : 'sdk')
   const [showIconPicker, setShowIconPicker] = useState(false)
 
   const isEditing = !!initial?.id && !initial.isBuiltIn
@@ -53,16 +55,17 @@ export function AgentEditor({ initial, onSave, onClose }: AgentEditorProps) {
     if (isEditing && initial?.id) {
       await updateTemplate(initial.id, {
         name, icon, category, description, model,
-        permissionMode, maxTurns: maxTurns ? parseInt(maxTurns) : undefined,
-        systemPrompt, tools,
+        permissionMode, maxTurns: engineType === 'cli' ? undefined : (maxTurns ? parseInt(maxTurns) : undefined),
+        systemPrompt, tools: engineType === 'cli' ? [] : tools,
+        engineType,
       })
       const updated = useTemplateStore.getState().getById(initial.id)
       if (updated) onSave(updated)
     } else {
       const template = await createTemplate({
-        name, icon, model, systemPrompt, tools,
-        permissionMode, maxTurns: maxTurns ? parseInt(maxTurns) : undefined,
-        category, description,
+        name, icon, model, systemPrompt, tools: engineType === 'cli' ? [] : tools,
+        permissionMode, maxTurns: engineType === 'cli' ? undefined : (maxTurns ? parseInt(maxTurns) : undefined),
+        category, description, engineType,
       })
       onSave(template)
     }
@@ -130,6 +133,29 @@ export function AgentEditor({ initial, onSave, onClose }: AgentEditorProps) {
             />
           </div>
 
+          {/* Engine type toggle */}
+          <div className="space-y-1">
+            <div className="text-[10px] text-theme-muted font-medium uppercase tracking-wider">Engine</div>
+            <div className="flex gap-1">
+              {(['sdk', 'cli'] as const).map((e) => (
+                <button
+                  key={e}
+                  onClick={() => setEngineType(e)}
+                  className={`rounded px-3 py-1 text-xs font-medium transition ${
+                    engineType === e
+                      ? 'bg-accent text-white'
+                      : 'border border-border text-theme-muted hover:text-theme-secondary hover:border-accent/50'
+                  }`}
+                >
+                  {e.toUpperCase()}
+                </button>
+              ))}
+              <span className="ml-2 self-center text-[10px] text-theme-faint">
+                {engineType === 'cli' ? 'Runs as a Claude Code CLI session' : 'Runs via the Anthropic SDK'}
+              </span>
+            </div>
+          </div>
+
           {/* Category + Description */}
           <div className="flex gap-2">
             <input
@@ -172,14 +198,16 @@ export function AgentEditor({ initial, onSave, onClose }: AgentEditorProps) {
                   </option>
                 ))}
               </select>
-              <input
-                type="number"
-                value={maxTurns}
-                onChange={(e) => setMaxTurns(e.target.value)}
-                placeholder="Turns"
-                className="w-20 rounded border border-border bg-surface-elevated px-2 py-1.5 text-xs text-theme-primary placeholder-theme-muted outline-none focus:border-accent"
-                title="Max turns (blank = 50)"
-              />
+              {engineType === 'sdk' && (
+                <input
+                  type="number"
+                  value={maxTurns}
+                  onChange={(e) => setMaxTurns(e.target.value)}
+                  placeholder="Turns"
+                  className="w-20 rounded border border-border bg-surface-elevated px-2 py-1.5 text-xs text-theme-primary placeholder-theme-muted outline-none focus:border-accent"
+                  title="Max turns (blank = 50)"
+                />
+              )}
             </div>
           </div>
 
@@ -208,10 +236,16 @@ export function AgentEditor({ initial, onSave, onClose }: AgentEditorProps) {
           </div>
 
           {/* Tools */}
-          <div className="space-y-2">
-            <div className="text-[10px] text-theme-muted font-medium uppercase tracking-wider">Tools</div>
-            <ToolSelector selected={tools} onChange={setTools} />
-          </div>
+          {engineType === 'sdk' ? (
+            <div className="space-y-2">
+              <div className="text-[10px] text-theme-muted font-medium uppercase tracking-wider">Tools</div>
+              <ToolSelector selected={tools} onChange={setTools} />
+            </div>
+          ) : (
+            <div className="rounded border border-border-subtle bg-surface-elevated px-3 py-2 text-[10px] text-theme-muted">
+              CLI templates use Claude Code's built-in tool system. Tools are managed by the CLI session.
+            </div>
+          )}
         </div>
 
         {/* Footer */}

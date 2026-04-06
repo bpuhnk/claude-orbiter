@@ -5,6 +5,8 @@ import rehypeHighlight from 'rehype-highlight'
 // highlight.js theme is defined in styles.css using CSS variables
 import type { CardState, MessageContent } from '../../../shared/types'
 import { useOrbiterStore } from '../../stores/orbiter-store'
+import { useTemplateStore } from '../../stores/template-store'
+import { getEngineType } from '../../../shared/agent-template-types'
 import { PermissionDialog } from './PermissionDialog'
 
 const remarkPlugins = [remarkGfm]
@@ -62,7 +64,7 @@ function SaveCmdButton({ text, projectPath, position }: { text: string; projectP
       <button
         onClick={handleSave}
         title="Save to Quick Commands"
-        className="opacity-0 group-hover/code:opacity-100 transition-opacity rounded px-1.5 py-0.5 text-[9px] bg-border hover:bg-accent-subtle text-theme-muted hover:text-accent border border-border hover:border-accent"
+        className="opacity-0 group-hover/code:opacity-100 transition-opacity rounded px-[0.375em] py-[0.125em] text-[0.5625em] bg-border hover:bg-accent-subtle text-theme-muted hover:text-accent border border-border hover:border-accent"
       >
         {saved ? '\u2713 Saved' : '+ Cmd'}
       </button>
@@ -73,7 +75,7 @@ function SaveCmdButton({ text, projectPath, position }: { text: string; projectP
     <button
       onClick={handleSave}
       title="Save to Quick Commands"
-      className="inline-flex opacity-0 group-hover/inline:opacity-100 transition-opacity ml-0.5 align-middle rounded px-1 text-[8px] bg-border-subtle hover:bg-accent-subtle text-theme-muted hover:text-accent border border-transparent hover:border-accent leading-tight"
+      className="inline-flex opacity-0 group-hover/inline:opacity-100 transition-opacity ml-[0.125em] align-middle rounded px-[0.25em] text-[0.5em] bg-border-subtle hover:bg-accent-subtle text-theme-muted hover:text-accent border border-transparent hover:border-accent leading-tight"
     >
       {saved ? '\u2713' : '+'}
     </button>
@@ -95,7 +97,7 @@ function CopyButton({ text, position }: { text: string; position: 'block' | 'inl
       <button
         onClick={handleCopy}
         title="Copy to clipboard"
-        className="opacity-0 group-hover/code:opacity-100 transition-opacity rounded px-1.5 py-0.5 text-[9px] bg-border hover:bg-accent-subtle text-theme-muted hover:text-accent border border-border hover:border-accent"
+        className="opacity-0 group-hover/code:opacity-100 transition-opacity rounded px-[0.375em] py-[0.125em] text-[0.5625em] bg-border hover:bg-accent-subtle text-theme-muted hover:text-accent border border-border hover:border-accent"
       >
         {copied ? '\u2713 Copied' : 'Copy'}
       </button>
@@ -106,7 +108,7 @@ function CopyButton({ text, position }: { text: string; position: 'block' | 'inl
     <button
       onClick={handleCopy}
       title="Copy to clipboard"
-      className="inline-flex opacity-0 group-hover/inline:opacity-100 transition-opacity ml-0.5 align-middle rounded px-1 text-[8px] bg-border-subtle hover:bg-accent-subtle text-theme-muted hover:text-accent border border-transparent hover:border-accent leading-tight"
+      className="inline-flex opacity-0 group-hover/inline:opacity-100 transition-opacity ml-[0.125em] align-middle rounded px-[0.25em] text-[0.5em] bg-border-subtle hover:bg-accent-subtle text-theme-muted hover:text-accent border border-transparent hover:border-accent leading-tight"
     >
       {copied ? '\u2713' : '\u2398'}
     </button>
@@ -119,7 +121,7 @@ function CodeBlockWrapper({ children, projectPath }: { children: ReactNode; proj
     <div className="relative group/code">
       <pre>{children}</pre>
       {text.trim() && (
-        <div className="absolute top-1.5 right-1.5 flex gap-1">
+        <div className="absolute top-[0.375em] right-[0.375em] flex gap-[0.25em]">
           <CopyButton text={text} position="block" />
           {projectPath && <SaveCmdButton text={text} projectPath={projectPath} position="block" />}
         </div>
@@ -168,11 +170,11 @@ function ThinkingIndicator() {
     : `${Math.floor(elapsed / 60)}m ${elapsed % 60}s`
 
   return (
-    <div className="mt-2 flex items-center gap-2 text-[11px] text-theme-muted">
-      <span className="flex gap-[3px]">
-        <span className="inline-block w-1 h-1 rounded-full bg-accent-muted animate-bounce" style={{ animationDelay: '0ms' }} />
-        <span className="inline-block w-1 h-1 rounded-full bg-accent-muted animate-bounce" style={{ animationDelay: '150ms' }} />
-        <span className="inline-block w-1 h-1 rounded-full bg-accent-muted animate-bounce" style={{ animationDelay: '300ms' }} />
+    <div className="mt-[0.5em] flex items-center gap-[0.5em] text-[0.6875em] text-theme-muted">
+      <span className="flex gap-[0.1875em]">
+        <span className="inline-block w-[0.25em] h-[0.25em] rounded-full bg-accent-muted animate-bounce" style={{ animationDelay: '0ms' }} />
+        <span className="inline-block w-[0.25em] h-[0.25em] rounded-full bg-accent-muted animate-bounce" style={{ animationDelay: '150ms' }} />
+        <span className="inline-block w-[0.25em] h-[0.25em] rounded-full bg-accent-muted animate-bounce" style={{ animationDelay: '300ms' }} />
       </span>
       <span>Thinking... {fmt}</span>
     </div>
@@ -206,7 +208,7 @@ export function CardBody({ card }: { card: CardState }) {
   return (
     <div
       ref={scrollRef}
-      className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-3 py-2 text-xs leading-relaxed"
+      className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-[0.75em] py-[0.5em] text-[0.75em] leading-relaxed"
     >
       {card.messages.length === 0 && !card.streamingText && !card.currentToolUse && (
         <div className="flex h-full items-center justify-center text-theme-muted">
@@ -215,20 +217,20 @@ export function CardBody({ card }: { card: CardState }) {
       )}
 
       {card.messages.map((msg) => (
-        <div key={msg.id} className={`mb-3 group/msg ${
+        <div key={msg.id} className={`mb-[0.75em] group/msg ${
           msg.role === 'user' && msg.content[0]?.type === 'text'
-            ? 'bg-border-subtle border-l-2 border-accent pl-2.5 pr-2 py-1.5 -mx-1 rounded-r'
+            ? 'bg-border-subtle border-l-2 border-accent pl-[0.625em] pr-[0.5em] py-[0.375em] -mx-[0.25em] rounded-r'
             : ''
         }`}>
           {msg.role === 'user' && msg.content[0]?.type === 'text' && (
             <div className="flex items-center justify-between">
-              <div className="text-[9px] text-theme-muted font-medium mb-0.5 uppercase tracking-wider">You</div>
+              <div className="text-[0.5625em] text-theme-muted font-medium mb-[0.125em] uppercase tracking-wider">You</div>
               <button
                 onClick={() => {
                   const text = msg.content.filter((c) => c.type === 'text').map((c) => (c as { text: string }).text).join('\n')
                   window.dispatchEvent(new CustomEvent('orbiter:save-as-prompt', { detail: { prompt: text } }))
                 }}
-                className="rounded border border-border px-2 py-0.5 text-[9px] text-theme-muted hover:text-accent hover:border-accent transition opacity-0 group-hover:opacity-100"
+                className="rounded border border-border px-[0.5em] py-[0.125em] text-[0.5625em] text-theme-muted hover:text-accent hover:border-accent transition opacity-0 group-hover:opacity-100"
               >
                 Save as prompt
               </button>
@@ -238,13 +240,13 @@ export function CardBody({ card }: { card: CardState }) {
             <ContentRenderer key={i} content={content} isUserMessage={msg.role === 'user' && msg.content[0]?.type === 'text'} cardId={card.id} projectPath={projectPath} />
           ))}
           {msg.role === 'assistant' && msg.content.some((c) => c.type === 'text') && (
-            <div className="mt-2 flex gap-1.5 opacity-0 group-hover/msg:opacity-100 transition">
+            <div className="mt-[0.5em] flex gap-[0.375em] opacity-0 group-hover/msg:opacity-100 transition">
               <button
                 onClick={() => {
                   const text = msg.content.filter((c) => c.type === 'text').map((c) => (c as { text: string }).text).join('\n\n')
                   navigator.clipboard.writeText(text)
                 }}
-                className="rounded border border-border px-2 py-0.5 text-[9px] text-theme-muted hover:text-accent hover:border-accent transition"
+                className="rounded border border-border px-[0.5em] py-[0.125em] text-[0.5625em] text-theme-muted hover:text-accent hover:border-accent transition"
               >
                 Copy
               </button>
@@ -255,7 +257,7 @@ export function CardBody({ card }: { card: CardState }) {
                     detail: { sourceCardId: card.id, message: text, x: e.clientX, y: e.clientY },
                   }))
                 }}
-                className="rounded border border-border px-2 py-0.5 text-[9px] text-theme-muted hover:text-accent hover:border-accent transition"
+                className="rounded border border-border px-[0.5em] py-[0.125em] text-[0.5625em] text-theme-muted hover:text-accent hover:border-accent transition"
               >
                 Send to card
               </button>
@@ -273,7 +275,7 @@ export function CardBody({ card }: { card: CardState }) {
                     useOrbiterStore.getState().openFileInEditor(conn!.source, filename)
                   }
                 }}
-                className="rounded border border-border px-2 py-0.5 text-[9px] text-theme-muted hover:text-accent hover:border-accent transition"
+                className="rounded border border-border px-[0.5em] py-[0.125em] text-[0.5625em] text-theme-muted hover:text-accent hover:border-accent transition"
               >
                 Save to file
               </button>
@@ -282,7 +284,7 @@ export function CardBody({ card }: { card: CardState }) {
                   const text = msg.content.filter((c) => c.type === 'text').map((c) => (c as { text: string }).text).join('\n')
                   window.dispatchEvent(new CustomEvent('orbiter:save-as-prompt', { detail: { prompt: text } }))
                 }}
-                className="rounded border border-border px-2 py-0.5 text-[9px] text-theme-muted hover:text-accent hover:border-accent transition"
+                className="rounded border border-border px-[0.5em] py-[0.125em] text-[0.5625em] text-theme-muted hover:text-accent hover:border-accent transition"
               >
                 Save as prompt
               </button>
@@ -292,8 +294,8 @@ export function CardBody({ card }: { card: CardState }) {
       ))}
 
       {card.streamingText && (
-        <div className="mb-3">
-          <pre className="whitespace-pre-wrap break-words font-mono text-xs text-theme-secondary leading-relaxed">
+        <div className="mb-[0.75em]">
+          <pre className="whitespace-pre-wrap break-words font-mono text-[0.75em] text-theme-secondary leading-relaxed">
             {card.streamingText}
             <span className="animate-pulse text-accent">|</span>
           </pre>
@@ -400,65 +402,65 @@ function SdkAskUserDisplay({ tool, cardId }: { tool: { id: string; input: Record
 
   if (submitted) {
     return (
-      <div className="mt-2 rounded-md border border-border-subtle bg-surface-elevated/50 px-2.5 py-2 text-[10px] text-theme-muted">
+      <div className="mt-[0.5em] rounded-md border border-border-subtle bg-surface-elevated/50 px-[0.625em] py-[0.5em] text-[0.625em] text-theme-muted">
         Q: {question} <span className="text-accent">&rarr; {response || 'answered'}</span>
       </div>
     )
   }
 
   return (
-    <div className="mt-2 rounded-lg border border-accent bg-accent/5 p-3 space-y-2">
-      <div className="flex items-center gap-1.5">
-        <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
-        <span className="text-accent text-[11px] font-semibold">Question</span>
-        {elapsed && <span className="text-[10px] text-theme-faint ml-auto">{elapsed}</span>}
+    <div className="mt-[0.5em] rounded-lg border border-accent bg-accent/5 p-[0.75em] space-y-[0.5em]">
+      <div className="flex items-center gap-[0.375em]">
+        <span className="inline-block h-[0.375em] w-[0.375em] rounded-full bg-accent animate-pulse" />
+        <span className="text-accent text-[0.6875em] font-semibold">Question</span>
+        {elapsed && <span className="text-[0.625em] text-theme-faint ml-auto">{elapsed}</span>}
       </div>
-      <p className="text-xs text-theme-primary">{question}</p>
+      <p className="text-[0.75em] text-theme-primary">{question}</p>
       {options && options.length > 0 ? (
-        <div className="space-y-1.5">
+        <div className="space-y-[0.375em]">
           {options.map((opt) => (
             <button
               key={opt}
               onClick={() => handleSubmit(opt)}
-              className="w-full text-left rounded border border-border hover:border-accent text-theme-secondary hover:text-accent px-2.5 py-1.5 text-[11px] hover:bg-accent-subtle transition"
+              className="w-full text-left rounded border border-border hover:border-accent text-theme-secondary hover:text-accent px-[0.625em] py-[0.375em] text-[0.6875em] hover:bg-accent-subtle transition"
             >
               {opt}
             </button>
           ))}
           {/* Freeform input for custom answer */}
-          <div className="flex gap-1.5 pt-1">
+          <div className="flex gap-[0.375em] pt-[0.25em]">
             <input
               type="text"
               value={response}
               onChange={(e) => setResponse(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && response.trim() && handleSubmit(response)}
               placeholder="Or type your own answer..."
-              className="flex-1 rounded border border-border bg-surface-elevated px-2 py-1 text-[11px] text-theme-primary placeholder-theme-muted outline-none focus:border-accent"
+              className="flex-1 rounded border border-border bg-surface-elevated px-[0.5em] py-[0.25em] text-[0.6875em] text-theme-primary placeholder-theme-muted outline-none focus:border-accent"
             />
             <button
               onClick={() => handleSubmit(response)}
               disabled={!response.trim()}
-              className="rounded bg-accent px-2.5 py-1 text-[11px] text-white hover:bg-accent/80 disabled:opacity-50 transition"
+              className="rounded bg-accent px-[0.625em] py-[0.25em] text-[0.6875em] text-white hover:bg-accent/80 disabled:opacity-50 transition"
             >
               Submit
             </button>
           </div>
         </div>
       ) : (
-        <div className="flex gap-1.5">
+        <div className="flex gap-[0.375em]">
           <input
             type="text"
             value={response}
             onChange={(e) => setResponse(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && response.trim() && handleSubmit(response)}
             placeholder="Type your answer..."
-            className="flex-1 rounded border border-border bg-surface-elevated px-2 py-1 text-xs text-theme-primary placeholder-theme-muted outline-none focus:border-accent"
+            className="flex-1 rounded border border-border bg-surface-elevated px-[0.5em] py-[0.25em] text-[0.75em] text-theme-primary placeholder-theme-muted outline-none focus:border-accent"
             autoFocus
           />
           <button
             onClick={() => handleSubmit(response)}
             disabled={!response.trim()}
-            className="rounded bg-accent px-3 py-1 text-xs text-white hover:bg-accent/80 disabled:opacity-50 transition"
+            className="rounded bg-accent px-[0.75em] py-[0.25em] text-[0.75em] text-white hover:bg-accent/80 disabled:opacity-50 transition"
           >
             Submit
           </button>
@@ -479,11 +481,11 @@ function CurrentToolUseDisplay({ tool, cardId }: { tool: { id: string; name: str
   // CLI AskUserQuestion / ExitPlanMode — show waiting label
   if (tool.name === 'AskUserQuestion' || tool.name === 'ExitPlanMode') {
     return (
-      <div className="mt-2 rounded-md border border-accent bg-accent/5 px-2.5 py-2">
-        <div className="flex items-center gap-1.5">
-          <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
-          <span className="text-accent text-[11px] font-semibold">Waiting for your answer...</span>
-          {elapsed && <span className="text-[10px] text-theme-faint ml-auto">{elapsed}</span>}
+      <div className="mt-[0.5em] rounded-md border border-accent bg-accent/5 px-[0.625em] py-[0.5em]">
+        <div className="flex items-center gap-[0.375em]">
+          <span className="inline-block h-[0.375em] w-[0.375em] rounded-full bg-accent animate-pulse" />
+          <span className="text-accent text-[0.6875em] font-semibold">Waiting for your answer...</span>
+          {elapsed && <span className="text-[0.625em] text-theme-faint ml-auto">{elapsed}</span>}
         </div>
       </div>
     )
@@ -492,14 +494,14 @@ function CurrentToolUseDisplay({ tool, cardId }: { tool: { id: string; name: str
   const summary = getToolSummary(tool.name, tool.input)
 
   return (
-    <div className="mt-2 rounded-md border border-accent bg-accent/5 px-2.5 py-2">
-      <div className="flex items-center gap-1.5">
-        <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
-        <span className="text-accent text-[11px] font-semibold">{tool.name}</span>
-        {elapsed && <span className="text-[10px] text-theme-faint ml-auto">{elapsed}</span>}
+    <div className="mt-[0.5em] rounded-md border border-accent bg-accent/5 px-[0.625em] py-[0.5em]">
+      <div className="flex items-center gap-[0.375em]">
+        <span className="inline-block h-[0.375em] w-[0.375em] rounded-full bg-accent animate-pulse" />
+        <span className="text-accent text-[0.6875em] font-semibold">{tool.name}</span>
+        {elapsed && <span className="text-[0.625em] text-theme-faint ml-auto">{elapsed}</span>}
       </div>
       {summary && (
-        <pre className="mt-1 text-[10px] text-theme-tertiary whitespace-pre-wrap break-all font-mono leading-tight max-h-[60px] overflow-hidden">
+        <pre className="mt-[0.25em] text-[0.625em] text-theme-tertiary whitespace-pre-wrap break-all font-mono leading-tight max-h-[3.75em] overflow-hidden">
           {summary}
         </pre>
       )}
@@ -561,16 +563,16 @@ function AskUserQuestionDisplay({ input, cardId }: { input: Record<string, unkno
   }
 
   return (
-    <div className="my-2 space-y-3">
+    <div className="my-[0.5em] space-y-[0.75em]">
       {questions.map((q, qi) => (
-        <div key={qi} className="rounded-lg border border-accent bg-accent/5 p-2.5">
+        <div key={qi} className="rounded-lg border border-accent bg-accent/5 p-[0.625em]">
           {q.header && (
-            <div className="text-[9px] text-accent-muted font-medium uppercase tracking-wider mb-1">
+            <div className="text-[0.5625em] text-accent-muted font-medium uppercase tracking-wider mb-[0.25em]">
               {q.header}
             </div>
           )}
-          <div className="text-[11px] text-theme-secondary mb-2">{q.question}</div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="text-[0.6875em] text-theme-secondary mb-[0.5em]">{q.question}</div>
+          <div className="flex flex-wrap gap-[0.375em]">
             {q.options.map((opt) => {
               const isSelected = q.multiSelect && multiSelections[qi]?.has(opt.label)
               return (
@@ -578,7 +580,7 @@ function AskUserQuestionDisplay({ input, cardId }: { input: Record<string, unkno
                   key={opt.label}
                   disabled={disabled}
                   onClick={() => handleSelect(qi, opt.label, q.multiSelect)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] border transition ${
+                  className={`px-[0.625em] py-[0.25em] rounded-md text-[0.6875em] border transition ${
                     disabled
                       ? 'border-border-subtle text-theme-faint cursor-default'
                       : isSelected
@@ -588,7 +590,7 @@ function AskUserQuestionDisplay({ input, cardId }: { input: Record<string, unkno
                   title={opt.description}
                 >
                   {q.multiSelect && (
-                    <span className="mr-1.5 text-[9px]">{isSelected ? '\u2611' : '\u2610'}</span>
+                    <span className="mr-[0.375em] text-[0.5625em]">{isSelected ? '\u2611' : '\u2610'}</span>
                   )}
                   {opt.label}
                 </button>
@@ -598,7 +600,7 @@ function AskUserQuestionDisplay({ input, cardId }: { input: Record<string, unkno
           {q.multiSelect && !disabled && (
             <button
               onClick={() => handleMultiSubmit(qi)}
-              className="mt-2 px-3 py-1 rounded-md text-[10px] bg-accent text-white hover:bg-accent/80 transition"
+              className="mt-[0.5em] px-[0.75em] py-[0.25em] rounded-md text-[0.625em] bg-accent text-white hover:bg-accent/80 transition"
             >
               Submit
             </button>
@@ -609,7 +611,62 @@ function AskUserQuestionDisplay({ input, cardId }: { input: Record<string, unkno
   )
 }
 
-// ─── Plan file display (Write to ~/.claude/plans/*.md) ───
+// ─── Plan file display (Write to plans/*.md or *.plan.md) ───
+
+// ─── CLI Permission Prompt ───
+
+function CliPermissionPrompt({ content, cardId }: { content: Extract<MessageContent, { type: 'cli_permission' }>; cardId: string }) {
+  const [submitted, setSubmitted] = useState(false)
+  const resolved = content.resolved || submitted
+
+  const handle = (allow: boolean) => {
+    if (resolved) return
+    setSubmitted(true)
+    useOrbiterStore.getState().respondToCliPermission(cardId, content.requestId, allow)
+  }
+
+  const displayPath = content.filePath
+    ? content.filePath.replace(/^.*\//, '').slice(0, 60) || content.filePath
+    : null
+
+  return (
+    <div className="my-[0.5em] rounded-lg border border-border bg-border-subtle/50 px-[0.75em] py-[0.625em]">
+      <div className="flex items-center gap-[0.5em] mb-[0.5em]">
+        <span className="text-[0.625em] font-semibold text-theme-secondary">Permission Required</span>
+        <span className="text-[0.5625em] text-accent bg-accent/10 rounded px-[0.375em] py-[0.125em] font-mono">{content.toolName}</span>
+        {resolved && (
+          <span className={`text-[0.5625em] ml-auto font-medium ${content.decision === 'allow' ? 'text-accent-success' : 'text-status-error'}`}>
+            {content.decision === 'allow' ? 'Allowed — retrying' : 'Denied'}
+          </span>
+        )}
+      </div>
+      {displayPath && (
+        <div className="text-[0.625em] text-theme-muted font-mono truncate mb-[0.5em]">{displayPath}</div>
+      )}
+      {!resolved && (
+        <>
+          <div className="text-[0.625em] text-theme-muted mb-[0.5em]">
+            Grant <span className="font-mono text-accent">{content.toolName}</span> permission and retry?
+          </div>
+          <div className="flex gap-[0.5em]">
+            <button
+              onClick={() => handle(true)}
+              className="flex-1 text-[0.625em] py-[0.25em] rounded border border-accent-success/30 text-accent-success hover:bg-accent-success/10 transition"
+            >
+              Allow &amp; Retry
+            </button>
+            <button
+              onClick={() => handle(false)}
+              className="flex-1 text-[0.625em] py-[0.25em] rounded border border-status-error/30 text-status-error hover:bg-status-error/10 transition"
+            >
+              Deny
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
 
 function PlanFileDisplay({ input, projectPath, cardId }: { input: Record<string, unknown>; projectPath: string | null; cardId: string }) {
   const [collapsed, setCollapsed] = useState(false)
@@ -629,6 +686,31 @@ function PlanFileDisplay({ input, projectPath, cardId }: { input: Record<string,
     }
   }
 
+  const handleImplementPlan = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    const card = useOrbiterStore.getState().cards[cardId]
+    if (!card) return
+    const devTemplate = useTemplateStore.getState().templates.find(
+      (t) => t.name === 'CLI Developer' && getEngineType(t) === 'cli'
+    )
+    const prompt = `Review and implement the plan at ${filePath}. Read the file first to understand the full plan, then implement it step by step.`
+    // Push to pending templates so the card gets the right label/icon
+    if (devTemplate) {
+      useOrbiterStore.setState((s) => ({
+        _pendingCliTemplates: [...s._pendingCliTemplates, { template: devTemplate, projectId: projectId ?? undefined }]
+      }))
+    }
+    window.api.spawnClaude({
+      cwd: card.cwd,
+      model: devTemplate?.model || (card.model !== 'default' ? card.model : undefined),
+      systemPrompt: devTemplate?.systemPrompt || undefined,
+      permissionMode: devTemplate?.permissionMode || 'default',
+      allowedTools: devTemplate?.tools.length ? devTemplate.tools : undefined,
+      prompt,
+      parentCardId: projectId ?? cardId,
+    })
+  }
+
   const markdownComponents = useMemo(() => ({
     pre: ({ children }: { children?: ReactNode }) => (
       <CodeBlockWrapper projectPath={projectPath}>{children}</CodeBlockWrapper>
@@ -640,33 +722,60 @@ function PlanFileDisplay({ input, projectPath, cardId }: { input: Record<string,
   }), [projectPath])
 
   return (
-    <div className="my-2 rounded-lg border border-accent bg-accent/5">
+    <div className="my-[0.5em] rounded-lg border border-accent bg-accent/5">
       <div
-        className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-border-subtle transition"
+        className="flex items-center gap-[0.5em] px-[0.75em] py-[0.5em] cursor-pointer hover:bg-border-subtle transition"
         onClick={() => setCollapsed(!collapsed)}
       >
-        <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5 text-accent flex-shrink-0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <svg viewBox="0 0 16 16" fill="none" className="w-[0.875em] h-[0.875em] text-accent flex-shrink-0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
           <rect x="2" y="1.5" width="12" height="13" rx="1.5" />
           <path d="M5 5h6M5 8h6M5 11h3" />
         </svg>
-        <span className="text-accent text-[11px] font-semibold">Plan</span>
-        <span className="text-[9px] text-theme-muted truncate">{fileName}</span>
-        {projectId && (
+        <span className="text-accent text-[0.6875em] font-semibold">Plan</span>
+        <span className="text-[0.5625em] text-theme-muted truncate">{fileName}</span>
+        <div className="flex items-center gap-[0.5em] ml-auto flex-shrink-0" onClick={(e) => e.stopPropagation()}>
+          {projectId && (
+            <button
+              onClick={handleOpenInEditor}
+              className="text-[0.5625em] text-accent-muted hover:text-accent transition"
+              title="Open plan in editor"
+            >
+              Read Plan
+            </button>
+          )}
           <button
-            onClick={handleOpenInEditor}
-            className="text-[9px] text-accent-muted hover:text-accent transition ml-auto flex-shrink-0"
-            title="Open plan in editor"
+            onClick={handleImplementPlan}
+            className="text-[0.5625em] font-medium text-accent bg-accent/10 hover:bg-accent/20 rounded px-[0.375em] py-[0.125em] transition"
+            title="Spawn a Developer card to implement this plan"
           >
-            Open in Editor
+            Implement Plan
           </button>
-        )}
-        <span className="text-[9px] text-theme-faint">{collapsed ? '\u25BC' : '\u25B2'}</span>
+        </div>
+        <span className="text-[0.5625em] text-theme-faint">{collapsed ? '\u25BC' : '\u25B2'}</span>
       </div>
       {!collapsed && (
-        <div className="px-3 pb-3 border-t border-accent pt-2 markdown-body text-[11px]">
+        <div className="px-[0.75em] pb-[0.75em] border-t border-accent pt-[0.5em] markdown-body text-[0.6875em]">
           <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={markdownComponents}>
             {fileContent}
           </ReactMarkdown>
+          <div className="flex items-center gap-[0.5em] mt-[0.75em] pt-[0.5em] border-t border-accent/30">
+            {projectId && (
+              <button
+                onClick={handleOpenInEditor}
+                className="text-[0.625em] text-accent-muted hover:text-accent transition"
+                title="Open plan in editor"
+              >
+                Read Plan
+              </button>
+            )}
+            <button
+              onClick={handleImplementPlan}
+              className="text-[0.625em] font-medium text-accent bg-accent/10 hover:bg-accent/20 rounded px-[0.5em] py-[0.25em] transition"
+              title="Spawn a Developer card to implement this plan"
+            >
+              Implement Plan
+            </button>
+          </div>
         </div>
       )}
     </div>
@@ -689,13 +798,13 @@ function ExitPlanModeDisplay({ cardId }: { cardId: string }) {
   }
 
   return (
-    <div className="my-2 rounded-lg border border-accent bg-accent/5 p-2.5">
-      <div className="text-[11px] text-theme-secondary mb-2">Exit plan mode and start implementing?</div>
-      <div className="flex gap-1.5">
+    <div className="my-[0.5em] rounded-lg border border-accent bg-accent/5 p-[0.625em]">
+      <div className="text-[0.6875em] text-theme-secondary mb-[0.5em]">Exit plan mode and start implementing?</div>
+      <div className="flex gap-[0.375em]">
         <button
           disabled={disabled}
           onClick={() => handleConfirm('yes')}
-          className={`px-3 py-1 rounded-md text-[11px] border transition ${
+          className={`px-[0.75em] py-[0.25em] rounded-md text-[0.6875em] border transition ${
             disabled
               ? 'border-border-subtle text-theme-faint cursor-default'
               : 'border-accent text-accent hover:bg-accent-subtle'
@@ -706,7 +815,7 @@ function ExitPlanModeDisplay({ cardId }: { cardId: string }) {
         <button
           disabled={disabled}
           onClick={() => handleConfirm('no')}
-          className={`px-3 py-1 rounded-md text-[11px] border transition ${
+          className={`px-[0.75em] py-[0.25em] rounded-md text-[0.6875em] border transition ${
             disabled
               ? 'border-border-subtle text-theme-faint cursor-default'
               : 'border-border text-theme-tertiary hover:bg-border-subtle'
@@ -743,11 +852,11 @@ function ContentRenderer({ content, isUserMessage, cardId, projectPath }: { cont
       )
     case 'thinking':
       return (
-        <details className="mt-1 mb-1">
-          <summary className="cursor-pointer text-[10px] text-theme-muted hover:text-theme-tertiary">
+        <details className="mt-[0.25em] mb-[0.25em]">
+          <summary className="cursor-pointer text-[0.625em] text-theme-muted hover:text-theme-tertiary">
             Thinking...
           </summary>
-          <p className="mt-1 text-theme-muted whitespace-pre-wrap text-[10px]">{content.thinking}</p>
+          <p className="mt-[0.25em] text-theme-muted whitespace-pre-wrap text-[0.625em]">{content.thinking}</p>
         </details>
       )
     case 'tool_use':
@@ -781,12 +890,14 @@ function ContentRenderer({ content, isUserMessage, cardId, projectPath }: { cont
         return <ExitPlanModeDisplay cardId={cardId} />
       }
       if (content.name === 'Write' && typeof content.input?.file_path === 'string' &&
-          content.input.file_path.includes('/.claude/plans/')) {
+          (content.input.file_path.includes('/plans/') || content.input.file_path.endsWith('-plan.md') || content.input.file_path.endsWith('.plan.md'))) {
         return <PlanFileDisplay input={content.input} projectPath={projectPath} cardId={cardId} />
       }
       return <ToolUseDisplay name={content.name} input={content.input} />
     case 'tool_result':
       return <ToolResultDisplay content={content.content} isError={content.isError} />
+    case 'cli_permission':
+      return <CliPermissionPrompt content={content} cardId={cardId} />
     default:
       return null
   }
@@ -798,18 +909,18 @@ function ToolUseDisplay({ name, input }: { name: string; input: Record<string, u
 
   return (
     <div
-      className="my-1.5 rounded border border-border bg-border-subtle cursor-pointer hover:bg-border-subtle transition"
+      className="my-[0.375em] rounded border border-border bg-border-subtle cursor-pointer hover:bg-border-subtle transition"
       onClick={() => setExpanded(!expanded)}
     >
-      <div className="flex items-center gap-1.5 px-2 py-1">
-        <span className="text-accent text-[10px] font-semibold">{name}</span>
+      <div className="flex items-center gap-[0.375em] px-[0.5em] py-[0.25em]">
+        <span className="text-accent text-[0.625em] font-semibold">{name}</span>
         {summary && !expanded && (
-          <span className="text-[10px] text-theme-muted truncate flex-1">{summary}</span>
+          <span className="text-[0.625em] text-theme-muted truncate flex-1">{summary}</span>
         )}
-        <span className="text-[9px] text-theme-faint ml-auto">{expanded ? '\u25B2' : '\u25BC'}</span>
+        <span className="text-[0.5625em] text-theme-faint ml-auto">{expanded ? '\u25B2' : '\u25BC'}</span>
       </div>
       {expanded && summary && (
-        <pre className="px-2 pb-1.5 text-[10px] text-theme-tertiary whitespace-pre-wrap break-all font-mono leading-tight border-t border-border-subtle pt-1.5">
+        <pre className="px-[0.5em] pb-[0.375em] text-[0.625em] text-theme-tertiary whitespace-pre-wrap break-all font-mono leading-tight border-t border-border-subtle pt-[0.375em]">
           {name === 'Bash' ? `$ ${summary}` : summary}
         </pre>
       )}
@@ -826,22 +937,22 @@ function ToolResultDisplay({ content, isError }: { content: string; isError?: bo
 
   return (
     <div
-      className={`my-1 rounded border px-2 py-1.5 text-[10px] cursor-pointer transition ${
+      className={`my-[0.25em] rounded border px-[0.5em] py-[0.375em] text-[0.625em] cursor-pointer transition ${
         isError
           ? 'border-status-error/20 bg-status-error/5 text-red-300 hover:bg-status-error/10'
           : 'border-accent-success/10 bg-accent-success/5 text-theme-tertiary hover:bg-accent-success/[0.07]'
       }`}
       onClick={() => setExpanded(!expanded)}
     >
-      <div className="flex items-center gap-1 mb-0.5">
-        <span className={`text-[9px] font-medium ${isError ? 'text-status-error' : 'text-accent-success/70'}`}>
+      <div className="flex items-center gap-[0.25em] mb-[0.125em]">
+        <span className={`text-[0.5625em] font-medium ${isError ? 'text-status-error' : 'text-accent-success/70'}`}>
           {isError ? 'Error' : 'Result'}
         </span>
         {truncated && (
-          <span className="text-[9px] text-theme-faint ml-auto">{expanded ? '\u25B2' : '\u25BC'}</span>
+          <span className="text-[0.5625em] text-theme-faint ml-auto">{expanded ? '\u25B2' : '\u25BC'}</span>
         )}
       </div>
-      <pre className="whitespace-pre-wrap break-all font-mono leading-tight max-h-[120px] overflow-y-auto">
+      <pre className="whitespace-pre-wrap break-all font-mono leading-tight max-h-[7.5em] overflow-y-auto">
         {displayContent}{truncated && !expanded ? '...' : ''}
       </pre>
     </div>

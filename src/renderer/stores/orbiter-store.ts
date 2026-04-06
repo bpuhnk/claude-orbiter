@@ -19,6 +19,7 @@ import type {
   SerializedTerminal,
   SerializedQuickCommands,
   SerializedEditor,
+  SerializedPipelineConnection,
   BrowserState,
   DevToolsState,
   EditorState,
@@ -58,6 +59,49 @@ interface QuickCommandsState {
   isTutorial?: boolean
 }
 
+interface DatabaseCardStoreEntry {
+  id: string
+  config: import('../../shared/database-types').DatabaseConfig | null
+  status: import('../../shared/database-types').DatabaseConnectionStatus
+  connectionId: string | null
+  serverVersion: string | null
+  latencyMs: number | null
+  error: string | null
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+}
+
+interface QueryTabEntry {
+  id: string
+  label: string
+  sql: string
+  result: import('../../shared/database-types').QueryResult | null
+  error: string | null
+  isExecuting: boolean
+}
+
+interface QueryCardStoreEntry {
+  id: string
+  parentDatabaseId: string
+  connectionId: string
+  tabs: QueryTabEntry[]
+  activeTabIndex: number
+  autoExecute?: boolean
+  autoExecuteParams?: unknown[]
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+}
+
+interface TableCardStoreEntry {
+  id: string
+  parentDatabaseId: string
+  connectionId: string
+  tableName: string
+  schema: string
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+}
+
 interface PendingResume {
   cardId: string
   sessionId: string | null
@@ -83,6 +127,9 @@ interface OrbiterStore {
   editors: Record<string, EditorState>
   browsers: Record<string, BrowserState>
   devtools: Record<string, DevToolsState>
+  databases: Record<string, DatabaseCardStoreEntry>
+  queryCards: Record<string, QueryCardStoreEntry>
+  tableCards: Record<string, TableCardStoreEntry>
   connections: Connection[]
   selectedCardId: string | null
   focusNodeId: string | null
@@ -104,6 +151,7 @@ interface OrbiterStore {
   settingsModeActive: boolean
   settingsCategory: string
   _pendingResume: PendingResume | null
+  _pendingCliTemplates: Array<{ template: import('../../shared/agent-template-types').AgentTemplate; projectId?: string }>
   // Canvas filter
   canvasFilter: { status?: string; projectId?: string; model?: string } | null
   // Tutorial
@@ -126,6 +174,7 @@ interface OrbiterStore {
   toggleFocusModeBottomPanel: () => void
   createSdkChat: (projectId?: string) => void
   spawnAgentCard: (template: import('../../shared/agent-template-types').AgentTemplate, projectId?: string) => void
+  spawnCliFromTemplate: (template: import('../../shared/agent-template-types').AgentTemplate, projectId?: string, initialPrompt?: string) => void
   handleSdkEvent: (cardId: string, event: import('../../shared/types').CardEvent) => void
   openProject: (dirPath: string, model: string, permissionMode?: PermissionMode, prompt?: string) => void
   createProject: (config: CreateProjectConfig) => Promise<void>
@@ -156,6 +205,7 @@ interface OrbiterStore {
   dockAll: () => void
   undockAll: () => void
   dismissCard: (cardId: string) => void
+  resetCard: (cardId: string) => void
   togglePlanMode: (cardId: string) => void
   setCardPermissionMode: (cardId: string, mode: PermissionMode) => void
   setCardAllowedTools: (cardId: string, tools: string[]) => void
@@ -166,6 +216,7 @@ interface OrbiterStore {
   unpinAllFiles: (cardId: string) => void
   addUserMessage: (cardId: string, text: string) => void
   sendCardMessage: (cardId: string, message: string) => void
+  respondToCliPermission: (cardId: string, requestId: string, allow: boolean) => void
   updateNodePosition: (nodeId: string, position: { x: number; y: number }) => void
   updateNodeSize: (nodeId: string, size: { width: number; height: number }) => void
   renameNode: (nodeId: string, label: string) => void
@@ -178,6 +229,18 @@ interface OrbiterStore {
   saveSession: () => Promise<void>
   restoreSession: (name?: string) => Promise<boolean>
   setCanvasFilter: (filter: { status?: string; projectId?: string; model?: string } | null) => void
+  // Database
+  openDatabaseCard: (parentProjectId?: string) => void
+  updateDatabaseCard: (id: string, partial: Partial<DatabaseCardStoreEntry>) => void
+  dismissDatabaseCard: (id: string) => void
+  openQueryCard: (parentDatabaseId: string, connectionId: string, sql?: string, autoExecute?: boolean, params?: unknown[]) => void
+  dismissQueryCard: (id: string) => void
+  addQueryTab: (queryCardId: string, sql?: string) => void
+  closeQueryTab: (queryCardId: string, tabIndex: number) => void
+  setActiveQueryTab: (queryCardId: string, tabIndex: number) => void
+  updateQueryTab: (queryCardId: string, tabId: string, partial: Partial<QueryTabEntry>) => void
+  openTableCard: (parentDatabaseId: string, connectionId: string, tableName: string, schema: string) => void
+  dismissTableCard: (id: string) => void
   // Tutorial
   startTutorial: () => void
   nextTutorialStep: () => void
@@ -297,6 +360,8 @@ const sdkEventCleanups = new Map<string, () => void>()
 
 // Buffer for sub-agent events that arrive before the child card is created
 const pendingSubAgentEvents = new Map<string, { processId: string; event: CLIEvent }[]>()
+// Cards waiting to auto-send a permission retry message when their turn completes
+const pendingPermissionRetry = new Set<string>()
 
 function findCardByProcessId(cards: Record<string, CardState>, processId: string): CardState | undefined {
   // Return the root card (not a sub-agent virtual card) for this process
@@ -338,6 +403,9 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
   editors: {},
   browsers: {},
   devtools: {},
+  databases: {},
+  queryCards: {},
+  tableCards: {},
   connections: [],
   selectedCardId: null,
   focusNodeId: null,
@@ -358,6 +426,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
   settingsModeActive: false,
   settingsCategory: 'appearance',
   _pendingResume: null,
+  _pendingCliTemplates: [],
   canvasFilter: null,
   tutorialActive: false,
   tutorialStep: 0,
@@ -628,7 +697,7 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       childCardIds: [],
       contextFiles: [],
       pinnedFiles: [],
-      planMode: false,
+      planMode: template.planMode || false,
       permissionMode: template.permissionMode,
       allowedTools: template.tools,
       position,
@@ -698,6 +767,30 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
     })
 
     // Record usage in template store
+    import('../stores/template-store').then(({ useTemplateStore }) => {
+      useTemplateStore.getState().recordUse(template.id)
+    })
+  },
+
+  spawnCliFromTemplate: (template, projectId, initialPrompt) => {
+    const state = get()
+    const project = projectId ? state.projects[projectId] : null
+
+    set((s) => ({
+      _pendingCliTemplates: [...s._pendingCliTemplates, { template, projectId }],
+    }))
+
+    const config: SpawnConfig = {
+      cwd: project?.path || state.projects[Object.keys(state.projects)[0]]?.path || process.cwd?.() || '~',
+      model: project?.model || template.model,
+      systemPrompt: template.systemPrompt || undefined,
+      permissionMode: template.permissionMode,
+      allowedTools: template.tools.length > 0 ? template.tools : undefined,
+      prompt: initialPrompt || undefined,
+    }
+
+    window.api.spawnClaude(config)
+
     import('../stores/template-store').then(({ useTemplateStore }) => {
       useTemplateStore.getState().recordUse(template.id)
     })
@@ -927,6 +1020,70 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
         // The card will show the question widget in its currentToolUse display
         break
 
+      case 'sub_agent_spawn': {
+        if (!event.subAgent) break
+        const { engineId: childEngineId, label, icon, templateId, model, tools, depth } = event.subAgent
+        const parentCard = get().cards[cardId]
+        if (!parentCard) break
+
+        const childCardId = `sub-agent-${++cardCounter}`
+        const childCard: CardState = {
+          id: childCardId,
+          engineType: 'sdk',
+          engineId: childEngineId,
+          processId: '',
+          sessionId: null,
+          parentCardId: cardId,
+          parentToolUseId: null,
+          taskId: null,
+          status: 'running',
+          model: model || parentCard.model,
+          cwd: parentCard.cwd,
+          label: label || 'Sub-agent',
+          icon: icon || '🤖',
+          templateId,
+          messages: [],
+          streamingText: '',
+          currentToolUse: null,
+          costUsd: 0,
+          tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          startedAt: Date.now(),
+          completedAt: null,
+          childCardIds: [],
+          contextFiles: [],
+          pinnedFiles: [],
+          planMode: false,
+          permissionMode: parentCard.permissionMode,
+          allowedTools: tools || parentCard.allowedTools || [],
+          position: {
+            x: (parentCard.position?.x || 100) + 440,
+            y: (parentCard.position?.y || 100) + 60,
+          },
+        }
+
+        set((s) => ({
+          cards: {
+            ...s.cards,
+            [childCardId]: childCard,
+            [cardId]: {
+              ...s.cards[cardId],
+              childCardIds: [...(s.cards[cardId]?.childCardIds || []), childCardId],
+            },
+          },
+          connections: [
+            ...s.connections,
+            { source: cardId, target: childCardId, toolUseId: `sub-${childEngineId}` },
+          ],
+        }))
+
+        // Wire up event listener for the child engine
+        const subCleanup = window.api.onSdkEvent(childEngineId, (childEvent) => {
+          useOrbiterStore.getState().handleSdkEvent(childCardId, childEvent)
+        })
+        sdkEventCleanups.set(childCardId, subCleanup)
+        break
+      }
+
       case 'error':
         set((s) => {
           const c = s.cards[cardId]
@@ -1145,8 +1302,8 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       : Object.values(state.editors).find((e) => e.parentProjectId === projectId)
 
     if (existing) {
-      // Check if file is already an open tab
-      const tabIdx = existing.tabs.findIndex((t) => t.filePath === filePath)
+      // Check if file is already an open tab (match preview mode too)
+      const tabIdx = existing.tabs.findIndex((t) => t.filePath === filePath && !!t.isPreview === !!isPreview)
       if (tabIdx >= 0) {
         set((state) => ({
           activeEditorId: existing.id,
@@ -1501,14 +1658,27 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
 
     const id = `card-${++cardCounter}`
 
+    // Check if this is a template-driven CLI spawn — shift first entry from queue
+    const pendingTemplate = state._pendingCliTemplates[0] || null
+
     // Check if this is a project-linked spawn
-    const parentProject = config.parentCardId ? state.projects[config.parentCardId] : null
-    const position = parentProject
-      ? { x: (parentProject.position?.x || 100), y: (parentProject.position?.y || 100) + 450 }
-      : { x: 100 + (cardCounter - 1) * 420, y: 100 }
+    const templateProject = pendingTemplate?.projectId ? state.projects[pendingTemplate.projectId] : null
+    const parentProject = config.parentCardId ? state.projects[config.parentCardId] : (templateProject || null)
+    const parentProjectId = pendingTemplate?.projectId || config.parentCardId || null
+
+    let position: { x: number; y: number }
+    if (parentProject) {
+      position = { x: (parentProject.position?.x || 100), y: (parentProject.position?.y || 100) + 450 }
+    } else {
+      position = { x: 100 + (cardCounter - 1) * 420, y: 100 }
+    }
 
     const dirName = config.cwd.split('/').filter(Boolean).pop() || 'Claude'
-    const label = parentProject ? dirName : `Claude ${cardCounter}`
+    const label = pendingTemplate
+      ? pendingTemplate.template.name
+      : (parentProject ? dirName : `Claude ${cardCounter}`)
+    const icon = pendingTemplate?.template.icon
+    const templateId = pendingTemplate?.template.id
 
     const card: CardState = {
       id,
@@ -1523,6 +1693,8 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       model: config.model || 'default',
       cwd: config.cwd,
       label,
+      icon,
+      templateId,
       messages: [],
       streamingText: '',
       currentToolUse: null,
@@ -1539,14 +1711,15 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       position
     }
 
-    const newConnections = parentProject
-      ? [...state.connections, { source: config.parentCardId!, target: id, toolUseId: `project-${id}` }]
+    const newConnections = parentProjectId
+      ? [...state.connections, { source: parentProjectId, target: id, toolUseId: `project-${id}` }]
       : state.connections
 
     set((state) => ({
       cards: { ...state.cards, [id]: card },
       connections: newConnections,
-      selectedCardId: id
+      selectedCardId: id,
+      _pendingCliTemplates: pendingTemplate ? state._pendingCliTemplates.slice(1) : state._pendingCliTemplates,
     }))
   },
 
@@ -1641,6 +1814,44 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
         }
       }
     })
+
+    // Auto-retry after permission approval
+    if (prevCard && pendingPermissionRetry.has(prevCard.id)) {
+      pendingPermissionRetry.delete(prevCard.id)
+      setTimeout(() => {
+        const card = get().cards[prevCard.id]
+        if (!card || (card.status !== 'idle' && card.status !== 'error')) return
+        const retryMsg = 'Permission granted. Please proceed.'
+        get().addUserMessage(prevCard.id, retryMsg)
+        // Pass current allowedTools as extraArgs so the stale ClaudeProcess config
+        // doesn't suppress the newly-granted tool permission
+        const toolArgs = card.allowedTools.flatMap((t) => ['--allowedTools', t])
+        if (card.processId) {
+          window.api.sendMessage(card.processId, retryMsg, toolArgs)
+        } else {
+          get().sendCardMessage(prevCard.id, retryMsg)
+        }
+      }, 150)
+    }
+
+    // Trigger pipeline orchestration on completion (same as SDK handler)
+    if (prevCard && code === 0) {
+      import('../stores/pipeline-store').then(({ usePipelineStore }) => {
+        const pipelineStore = usePipelineStore.getState()
+        const cards = get().cards
+        const deliveries = pipelineStore.onCardCompleted(prevCard.id, cards)
+        for (const { targetCardId, message } of deliveries) {
+          get().addUserMessage(targetCardId, message)
+          get().sendCardMessage(targetCardId, message)
+        }
+        // Check queued messages for this card
+        const queued = pipelineStore.dequeueFor(prevCard.id)
+        if (queued) {
+          get().addUserMessage(prevCard.id, queued.transformedMessage)
+          get().sendCardMessage(prevCard.id, queued.transformedMessage)
+        }
+      })
+    }
 
     // Announce to screen readers
     if (prevCard) {
@@ -1993,6 +2204,40 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
     })
   },
 
+  resetCard: (cardId) => {
+    const card = get().cards[cardId]
+    if (!card) return
+
+    // Stop any running process
+    if (card.processId && (card.status === 'running' || card.status === 'spawning')) {
+      window.api.stopClaude(card.processId)
+    }
+
+    // Clear messages, session, cost — keep template/label/position/tools
+    set((state) => {
+      const c = state.cards[cardId]
+      if (!c) return state
+      return {
+        cards: {
+          ...state.cards,
+          [cardId]: {
+            ...c,
+            messages: [],
+            streamingText: '',
+            currentToolUse: null,
+            sessionId: null,
+            processId: '',
+            status: 'idle' as const,
+            costUsd: 0,
+            tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            completedAt: null,
+            startedAt: Date.now(),
+          },
+        },
+      }
+    })
+  },
+
   togglePlanMode: (cardId) => {
     set((state) => {
       const card = state.cards[cardId]
@@ -2180,6 +2425,65 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
     }
   },
 
+  respondToCliPermission: (cardId, requestId, allow) => {
+    const card = get().cards[cardId]
+    if (!card) return
+
+    // Find the permission message to get the tool name
+    let toolName = 'Write'
+    for (const m of card.messages) {
+      for (const c of m.content) {
+        if (c.type === 'cli_permission' && c.requestId === requestId) {
+          toolName = c.toolName
+        }
+      }
+    }
+
+    // Mark the permission message as resolved and add tool to allowedTools if approved
+    set((state) => {
+      const c = state.cards[cardId]
+      if (!c) return state
+      const newAllowedTools = allow && !c.allowedTools.includes(toolName)
+        ? [...c.allowedTools, toolName]
+        : c.allowedTools
+      return {
+        cards: {
+          ...state.cards,
+          [cardId]: {
+            ...c,
+            allowedTools: newAllowedTools,
+            messages: c.messages.map((m) => ({
+              ...m,
+              content: m.content.map((cont) =>
+                cont.type === 'cli_permission' && cont.requestId === requestId
+                  ? { ...cont, resolved: true, decision: allow ? 'allow' as const : 'deny' as const }
+                  : cont
+              )
+            }))
+          }
+        }
+      }
+    })
+
+    if (allow) {
+      // Re-read card after the set() above to get updated allowedTools
+      const updatedCard = get().cards[cardId]
+      if (!updatedCard) return
+
+      // If card is already idle (process was stopped on permission error),
+      // send the retry immediately. sendCardMessage already passes
+      // card.allowedTools as --allowedTools flags.
+      if (updatedCard.status === 'idle' || updatedCard.status === 'error') {
+        const retryMsg = 'Permission granted. Please proceed with the original task.'
+        get().addUserMessage(cardId, retryMsg)
+        get().sendCardMessage(cardId, retryMsg)
+      } else {
+        // Process still running — queue retry for when turn completes
+        pendingPermissionRetry.add(cardId)
+      }
+    }
+  },
+
   updateNodePosition: (nodeId, position) => {
     set((state) => {
       if (state.cards[nodeId]) {
@@ -2199,6 +2503,15 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       }
       if (state.browsers[nodeId]) {
         return { browsers: { ...state.browsers, [nodeId]: { ...state.browsers[nodeId], position } } }
+      }
+      if (state.databases[nodeId]) {
+        return { databases: { ...state.databases, [nodeId]: { ...state.databases[nodeId], position } } }
+      }
+      if (state.queryCards[nodeId]) {
+        return { queryCards: { ...state.queryCards, [nodeId]: { ...state.queryCards[nodeId], position } } }
+      }
+      if (state.tableCards[nodeId]) {
+        return { tableCards: { ...state.tableCards, [nodeId]: { ...state.tableCards[nodeId], position } } }
       }
       return state
     })
@@ -2223,6 +2536,15 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       }
       if (state.browsers[nodeId]) {
         return { browsers: { ...state.browsers, [nodeId]: { ...state.browsers[nodeId], size } } }
+      }
+      if (state.databases[nodeId]) {
+        return { databases: { ...state.databases, [nodeId]: { ...state.databases[nodeId], size } } }
+      }
+      if (state.queryCards[nodeId]) {
+        return { queryCards: { ...state.queryCards, [nodeId]: { ...state.queryCards[nodeId], size } } }
+      }
+      if (state.tableCards[nodeId]) {
+        return { tableCards: { ...state.tableCards, [nodeId]: { ...state.tableCards[nodeId], size } } }
       }
       return state
     })
@@ -2387,6 +2709,20 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       size: e.size,
     }))
 
+    // Serialize pipeline (handoff) connections from the pipeline store
+    let serializedPipelineConnections: SerializedPipelineConnection[] = []
+    try {
+      const { usePipelineStore } = await import('../stores/pipeline-store')
+      const pipelineState = usePipelineStore.getState()
+      serializedPipelineConnections = pipelineState.connections.map((c) => ({
+        sourceCardId: c.sourceCardId,
+        targetCardId: c.targetCardId,
+        mode: c.mode,
+        transformPrompt: c.transformPrompt,
+        maxIterations: c.maxIterations,
+      }))
+    } catch { /* pipeline store not available */ }
+
     const serializedBrowsers = realBrowsers.map((b) => ({
       id: b.id,
       url: b.url,
@@ -2411,6 +2747,43 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
         !c.source.startsWith('browser-') && !c.target.startsWith('browser-') &&
         !c.source.startsWith('devtools-') && !c.target.startsWith('devtools-')
       ),
+      databases: Object.values(state.databases)
+        .filter((db) => db.config?.persistSession)
+        .map((db) => ({
+          id: db.id,
+          config: db.config!,
+          position: db.position,
+          size: db.size,
+        })),
+      queryCards: Object.values(state.databases)
+        .filter((db) => db.config?.persistSession)
+        .flatMap((db) => {
+          return Object.values(state.queryCards)
+            .filter((qc) => qc.parentDatabaseId === db.id)
+            .map((qc) => ({
+              id: qc.id,
+              parentDatabaseId: qc.parentDatabaseId,
+              tabs: qc.tabs.map((t) => ({ id: t.id, label: t.label, sql: t.sql })),  // strip runtime state
+              activeTabIndex: qc.activeTabIndex,
+              position: qc.position,
+              size: qc.size,
+            }))
+        }),
+      tableCards: Object.values(state.databases)
+        .filter((db) => db.config?.persistSession)
+        .flatMap((db) => {
+          return Object.values(state.tableCards)
+            .filter((tc) => tc.parentDatabaseId === db.id)
+            .map((tc) => ({
+              id: tc.id,
+              parentDatabaseId: tc.parentDatabaseId,
+              tableName: tc.tableName,
+              schema: tc.schema,
+              position: tc.position,
+              size: tc.size,
+            }))
+        }),
+      pipelineConnections: serializedPipelineConnections.length > 0 ? serializedPipelineConnections : undefined,
       globalFontScale: state.globalFontScale !== 1 ? state.globalFontScale : undefined,
       fontScales: Object.keys(state.fontScales).length > 0 ? state.fontScales : undefined,
       activeThemeName: state.activeThemeName !== 'Orbiter Dark' ? state.activeThemeName : undefined,
@@ -2571,6 +2944,64 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       }
     }
 
+    // Restore database cards (in disconnected state — reconnect happens after set)
+    const restoredDatabases: Record<string, DatabaseCardStoreEntry> = {}
+    const restoredQueryCards: Record<string, QueryCardStoreEntry> = {}
+    const restoredTableCards: Record<string, TableCardStoreEntry> = {}
+
+    if (data.databases) {
+      for (const sdb of data.databases) {
+        restoredDatabases[sdb.id] = {
+          id: sdb.id,
+          config: sdb.config,
+          status: 'disconnected',
+          connectionId: null,
+          serverVersion: null,
+          latencyMs: null,
+          error: null,
+          position: sdb.position,
+          size: sdb.size,
+        }
+      }
+    }
+    if (data.queryCards) {
+      for (const sqc of data.queryCards) {
+        if (restoredDatabases[sqc.parentDatabaseId]) {
+          restoredQueryCards[sqc.id] = {
+            id: sqc.id,
+            parentDatabaseId: sqc.parentDatabaseId,
+            connectionId: '', // filled on reconnect
+            tabs: (sqc.tabs || []).map((t: { id: string; label: string; sql: string }) => ({
+              id: t.id,
+              label: t.label,
+              sql: t.sql,
+              result: null,
+              error: null,
+              isExecuting: false,
+            })),
+            activeTabIndex: sqc.activeTabIndex,
+            position: sqc.position,
+            size: sqc.size,
+          }
+        }
+      }
+    }
+    if (data.tableCards) {
+      for (const stc of data.tableCards) {
+        if (restoredDatabases[stc.parentDatabaseId]) {
+          restoredTableCards[stc.id] = {
+            id: stc.id,
+            parentDatabaseId: stc.parentDatabaseId,
+            connectionId: '', // filled on reconnect
+            tableName: stc.tableName,
+            schema: stc.schema,
+            position: stc.position,
+            size: stc.size,
+          }
+        }
+      }
+    }
+
     // Update counter so new cards/projects/terminals don't collide
     cardCounter = maxCounter
 
@@ -2581,6 +3012,9 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       quickCommands,
       editors,
       browsers,
+      databases: restoredDatabases,
+      queryCards: restoredQueryCards,
+      tableCards: restoredTableCards,
       connections: data.connections,
       selectedCardId: null,
       sessionName: data.name || 'default',
@@ -2588,6 +3022,27 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       fontScales: data.fontScales ?? {},
       activeThemeName: data.activeThemeName ?? 'Orbiter Dark',
     })
+
+    // Restore pipeline (handoff) connections
+    if (data.pipelineConnections && data.pipelineConnections.length > 0) {
+      import('../stores/pipeline-store').then(({ usePipelineStore }) => {
+        const pipelineStore = usePipelineStore.getState()
+        for (const pc of data.pipelineConnections!) {
+          // Only restore if both source and target cards still exist
+          if (cards[pc.sourceCardId] && cards[pc.targetCardId]) {
+            pipelineStore.addConnection({
+              sourceCardId: pc.sourceCardId,
+              targetCardId: pc.targetCardId,
+              mode: pc.mode as import('../../shared/handoff-types').HandoffMode,
+              transformPrompt: pc.transformPrompt,
+              maxIterations: pc.maxIterations,
+            })
+          }
+        }
+      }).catch((err) => {
+        console.error('[Session] Failed to restore pipeline connections:', err)
+      })
+    }
 
     // Apply restored theme
     const themeName = data.activeThemeName ?? 'Orbiter Dark'
@@ -2619,7 +3074,221 @@ export const useOrbiterStore = create<OrbiterStore>((set, get) => ({
       })
     }
 
+    // Auto-reconnect restored database cards with persisted credentials
+    for (const db of Object.values(restoredDatabases)) {
+      if (db.config && db.config.persistCredentials) {
+        // Attempt auto-reconnect (password stored in safeStorage)
+        window.api.db.connect({ config: db.config, cardId: db.id }).then((result) => {
+          set((state) => {
+            const updated = { ...state.databases[db.id], status: 'connected' as const, connectionId: result.connectionId, serverVersion: result.serverVersion, latencyMs: result.latencyMs, error: null }
+            // Update child cards with connectionId
+            const qCards = { ...state.queryCards }
+            const tCards = { ...state.tableCards }
+            for (const qc of Object.values(qCards)) {
+              if (qc.parentDatabaseId === db.id) qCards[qc.id] = { ...qc, connectionId: result.connectionId }
+            }
+            for (const tc of Object.values(tCards)) {
+              if (tc.parentDatabaseId === db.id) tCards[tc.id] = { ...tc, connectionId: result.connectionId }
+            }
+            return { databases: { ...state.databases, [db.id]: updated }, queryCards: qCards, tableCards: tCards }
+          })
+        }).catch((err) => {
+          console.error(`[Session] Failed to reconnect database ${db.id}:`, err)
+          set((state) => ({
+            databases: { ...state.databases, [db.id]: { ...state.databases[db.id], status: 'error' as const, error: err instanceof Error ? err.message : String(err) } }
+          }))
+        })
+      }
+      // If persistCredentials is false, card stays disconnected — user must re-enter password
+    }
+
     return true
+  },
+
+  // ─── Database ───
+
+  openDatabaseCard: (parentProjectId) => {
+    const id = `db-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const state = get()
+    // Position near the project card if linked, otherwise center-ish
+    const project = parentProjectId ? state.projects[parentProjectId] : null
+    const position = project?.position
+      ? { x: (project.position.x || 0) + 450, y: project.position.y || 100 }
+      : { x: 200, y: 200 }
+
+    const entry: DatabaseCardStoreEntry = {
+      id,
+      config: null,
+      status: 'disconnected',
+      connectionId: null,
+      serverVersion: null,
+      latencyMs: null,
+      error: null,
+      position,
+    }
+    set({
+      databases: { ...state.databases, [id]: entry },
+      connections: parentProjectId
+        ? [...state.connections, { source: parentProjectId, target: id, toolUseId: `db-${id}` }]
+        : state.connections,
+    })
+  },
+
+  updateDatabaseCard: (id, partial) => {
+    set((state) => {
+      const existing = state.databases[id]
+      if (!existing) return state
+      return { databases: { ...state.databases, [id]: { ...existing, ...partial } } }
+    })
+  },
+
+  dismissDatabaseCard: (id) => {
+    set((state) => {
+      const { [id]: _, ...rest } = state.databases
+      // Also dismiss child query/table cards
+      const queryCards = { ...state.queryCards }
+      const tableCards = { ...state.tableCards }
+      const childIds = new Set<string>([id])
+      for (const [qid, qc] of Object.entries(queryCards)) {
+        if (qc.parentDatabaseId === id) { delete queryCards[qid]; childIds.add(qid) }
+      }
+      for (const [tid, tc] of Object.entries(tableCards)) {
+        if (tc.parentDatabaseId === id) { delete tableCards[tid]; childIds.add(tid) }
+      }
+      // Remove connections involving this card or its children
+      const connections = state.connections.filter(
+        (c) => !childIds.has(c.source) && !childIds.has(c.target)
+      )
+      return { databases: rest, queryCards, tableCards, connections }
+    })
+  },
+
+  openQueryCard: (parentDatabaseId, connectionId, sql, autoExecute, params) => {
+    const id = `qc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const state = get()
+    const dbCard = state.databases[parentDatabaseId]
+    const position = dbCard?.position
+      ? { x: (dbCard.position.x || 0) + 360, y: dbCard.position.y || 100 }
+      : { x: 400, y: 200 }
+
+    const entry: QueryCardStoreEntry = {
+      id,
+      parentDatabaseId,
+      connectionId,
+      tabs: [{ id: `tab-${Date.now()}`, label: 'query-1.sql', sql: sql || '', result: null, error: null, isExecuting: false }],
+      activeTabIndex: 0,
+      autoExecute: autoExecute || false,
+      autoExecuteParams: params,
+      position,
+    }
+    set({
+      queryCards: { ...state.queryCards, [id]: entry },
+      connections: [...state.connections, { source: parentDatabaseId, target: id, toolUseId: `qc-${id}` }],
+    })
+  },
+
+  dismissQueryCard: (id) => {
+    set((state) => {
+      const { [id]: _, ...rest } = state.queryCards
+      const connections = state.connections.filter((c) => c.source !== id && c.target !== id)
+      return { queryCards: rest, connections }
+    })
+  },
+
+  addQueryTab: (queryCardId, sql) => {
+    set((state) => {
+      const card = state.queryCards[queryCardId]
+      if (!card) return state
+      const tabNum = card.tabs.length + 1
+      const newTab: QueryTabEntry = {
+        id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        label: `query-${tabNum}.sql`,
+        sql: sql || '',
+        result: null,
+        error: null,
+        isExecuting: false,
+      }
+      return {
+        queryCards: {
+          ...state.queryCards,
+          [queryCardId]: { ...card, tabs: [...card.tabs, newTab], activeTabIndex: card.tabs.length },
+        },
+      }
+    })
+  },
+
+  closeQueryTab: (queryCardId, tabIndex) => {
+    set((state) => {
+      const card = state.queryCards[queryCardId]
+      if (!card || card.tabs.length <= 1) return state // keep at least 1 tab
+      const tabs = card.tabs.filter((_, i) => i !== tabIndex)
+      let activeTabIndex = card.activeTabIndex
+      if (activeTabIndex >= tabs.length) activeTabIndex = tabs.length - 1
+      else if (tabIndex < activeTabIndex) activeTabIndex--
+      return {
+        queryCards: {
+          ...state.queryCards,
+          [queryCardId]: { ...card, tabs, activeTabIndex },
+        },
+      }
+    })
+  },
+
+  setActiveQueryTab: (queryCardId, tabIndex) => {
+    set((state) => {
+      const card = state.queryCards[queryCardId]
+      if (!card || tabIndex < 0 || tabIndex >= card.tabs.length) return state
+      return {
+        queryCards: {
+          ...state.queryCards,
+          [queryCardId]: { ...card, activeTabIndex: tabIndex },
+        },
+      }
+    })
+  },
+
+  updateQueryTab: (queryCardId, tabId, partial) => {
+    set((state) => {
+      const card = state.queryCards[queryCardId]
+      if (!card) return state
+      const tabs = card.tabs.map((t) => t.id === tabId ? { ...t, ...partial } : t)
+      return {
+        queryCards: {
+          ...state.queryCards,
+          [queryCardId]: { ...card, tabs },
+        },
+      }
+    })
+  },
+
+  openTableCard: (parentDatabaseId, connectionId, tableName, schema) => {
+    const id = `tc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const state = get()
+    const dbCard = state.databases[parentDatabaseId]
+    const position = dbCard?.position
+      ? { x: (dbCard.position.x || 0) + 360, y: (dbCard.position.y || 100) + 200 }
+      : { x: 400, y: 400 }
+
+    const entry: TableCardStoreEntry = {
+      id,
+      parentDatabaseId,
+      connectionId,
+      tableName,
+      schema,
+      position,
+    }
+    set({
+      tableCards: { ...state.tableCards, [id]: entry },
+      connections: [...state.connections, { source: parentDatabaseId, target: id, toolUseId: `tc-${id}` }],
+    })
+  },
+
+  dismissTableCard: (id) => {
+    set((state) => {
+      const { [id]: _, ...rest } = state.tableCards
+      const connections = state.connections.filter((c) => c.source !== id && c.target !== id)
+      return { tableCards: rest, connections }
+    })
   },
 
   // ─── Tutorial ───
@@ -2751,6 +3420,33 @@ function processEventForCard(
             }
           }
         }))
+      } else if ('subtype' in event && event.subtype === 'permission_request') {
+        const permEvent = event as import('../../shared/types').CLIPermissionRequestEvent
+        const filePath = typeof permEvent.tool_input?.file_path === 'string'
+          ? permEvent.tool_input.file_path as string
+          : undefined
+        const permMsg: ConversationMessage = {
+          id: `cli-perm-${permEvent.id}`,
+          role: 'system',
+          content: [{
+            type: 'cli_permission',
+            requestId: permEvent.id,
+            toolName: permEvent.tool_name,
+            filePath,
+            resolved: false,
+          }],
+          timestamp: Date.now(),
+        }
+        set((state) => {
+          const card = state.cards[cardId]
+          if (!card) return state
+          return {
+            cards: {
+              ...state.cards,
+              [cardId]: { ...card, messages: [...card.messages, permMsg] }
+            }
+          }
+        })
       }
       break
     }
@@ -2885,6 +3581,38 @@ function processEventForCard(
                 }],
                 timestamp: Date.now()
               })
+
+              // Detect CLI permission denial → show inline permission prompt
+              if (block.is_error && resultText.includes("haven't granted it yet")) {
+                const toolName = card.currentToolUse?.name || 'Write'
+                const pathMatch = resultText.match(/permissions to \w+ (?:to|from|in) ([^,\n]+?),? but/)
+                const filePath = pathMatch ? pathMatch[1].trim() : undefined
+                // Only add prompt if we haven't already shown one for this tool_use_id
+                const alreadyHasPrompt = card.messages.some(
+                  (m) => m.content.some((c) => c.type === 'cli_permission' && c.requestId === block.tool_use_id)
+                )
+                if (!alreadyHasPrompt) {
+                  newMessages.push({
+                    id: `cli-perm-${block.tool_use_id}`,
+                    role: 'system',
+                    content: [{
+                      type: 'cli_permission',
+                      requestId: block.tool_use_id!,
+                      toolName,
+                      filePath,
+                      resolved: false,
+                    }],
+                    timestamp: Date.now() + 1,
+                  })
+                  // Stop the CLI process immediately to prevent the model from
+                  // falling back (e.g. writing the plan as text instead of to file).
+                  // The user will approve/deny, and on approval we resume the
+                  // session with the correct --allowedTools flags.
+                  if (card.processId) {
+                    window.api.stopClaude(card.processId)
+                  }
+                }
+              }
             }
           }
         }
@@ -2954,6 +3682,11 @@ const LOCALHOST_URL_RE = /https?:\/\/(?:localhost|127\.0\.0\.1):\d{2,5}/g
 const terminalBuffers = new Map<string, string>()
 const terminalAutoOpened = new Set<string>()
 const MAX_DETECT_BUFFER = 4096
+
+/** Mark a terminal ptyId to suppress auto-browser detection (used by Play button) */
+export function suppressAutoBrowser(ptyId: string): void {
+  terminalAutoOpened.add(ptyId)
+}
 
 /** Announce a message to screen readers via the live region */
 function announceToScreenReader(message: string): void {

@@ -4,7 +4,7 @@ import { useOrbiterStore } from '../../stores/orbiter-store'
 import { useResizable } from '../../hooks/useResizable'
 import { CardHandles } from './CardHandles'
 import { ResizeGrip } from './ResizeGrip'
-import { FontScaleControl, useNodeZoom } from './FontScaleControl'
+import { FontScaleControl, useNodeScale } from './FontScaleControl'
 
 function isLocalhostUrl(url: string): boolean {
   try {
@@ -184,7 +184,7 @@ export function BrowserCard({ id }: NodeProps) {
     }
   }, [browser?.url])
 
-  const zoom = useNodeZoom(id)
+  const scale = useNodeScale(id)
 
   if (!browser) return null
 
@@ -194,15 +194,15 @@ export function BrowserCard({ id }: NodeProps) {
       aria-label={`Browser: ${browser.label}`}
       className="relative rounded-xl border border-border bg-surface-terminal shadow-2xl shadow-black/30"
       data-theme-type="dark"
-      style={{ width: size.width / zoom, height: collapsed ? 'auto' : size.height / zoom, zoom }}
+      style={{ width: size.width, height: collapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
     >
       <CardHandles />
 
       {/* Header */}
-      <div className="drag-handle__browser flex items-center justify-between border-b border-border px-3 py-2 cursor-grab active:cursor-grabbing">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="drag-handle__browser flex items-center justify-between border-b border-border px-[0.75em] py-[0.5em] cursor-grab active:cursor-grabbing">
+        <div className="flex items-center gap-[0.5em] min-w-0">
           {/* Globe icon */}
-          <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5 flex-shrink-0 text-accent-info" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+          <svg viewBox="0 0 16 16" fill="none" className="w-[0.875em] h-[0.875em] flex-shrink-0 text-accent-info" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
             <circle cx="8" cy="8" r="6.5" />
             <path d="M1.5 8h13M8 1.5c-2 2.5-2 9.5 0 13M8 1.5c2 2.5 2 9.5 0 13" />
           </svg>
@@ -217,11 +217,11 @@ export function BrowserCard({ id }: NodeProps) {
                 if (e.key === 'Enter') { e.preventDefault(); commitRename() }
                 if (e.key === 'Escape') { e.preventDefault(); setEditing(false) }
               }}
-              className="nodrag bg-border border border-accent rounded px-1 py-0 text-xs font-semibold text-theme-primary outline-none max-w-[140px]"
+              className="nodrag bg-border border border-accent rounded px-[0.25em] py-0 text-[0.75em] font-semibold text-theme-primary outline-none max-w-[8.75em]"
             />
           ) : (
             <span
-              className="text-xs font-semibold text-theme-primary flex-shrink-0"
+              className="text-[0.75em] font-semibold text-theme-primary flex-shrink-0"
               onDoubleClick={() => { setEditValue(browser.label); setEditing(true) }}
               title="Double-click to rename"
             >
@@ -230,17 +230,17 @@ export function BrowserCard({ id }: NodeProps) {
           )}
           <button
             onClick={() => { setUrlInput(browser.url); setUrlBarVisible(!urlBarVisible) }}
-            className="nodrag text-[10px] text-theme-muted hover:text-theme-tertiary truncate min-w-0 transition"
+            className="nodrag text-[0.625em] text-theme-muted hover:text-theme-tertiary truncate min-w-0 transition"
             title="Click to edit URL"
           >
             {browser.url.replace(/^https?:\/\//, '')}
           </button>
         </div>
-        <div className="flex items-center gap-1 nodrag flex-shrink-0">
+        <div className="flex items-center gap-[0.25em] nodrag flex-shrink-0">
           {/* Viewport size indicator + picker */}
           <button
             onClick={() => setViewportOpen(!viewportOpen)}
-            className={`rounded px-1.5 py-0.5 text-[9px] font-mono transition ${
+            className={`rounded px-[0.375em] py-[0.125em] text-[0.5625em] font-mono transition ${
               viewportOpen ? 'bg-accent-subtle text-accent' : 'text-theme-muted hover:text-theme-tertiary hover:bg-border'
             }`}
             title="Viewport size"
@@ -256,10 +256,10 @@ export function BrowserCard({ id }: NodeProps) {
               const bodyH = size.height - (urlBarVisible ? 73 : 37)
               applyViewport(bodyH, size.width) // swap w/h
             }}
-            className="rounded p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
+            className="rounded p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             title={`Rotate (${orientation})`}
           >
-            <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 16 16" fill="none" className="w-[0.75em] h-[0.75em]" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M2 10V6a2 2 0 012-2h8a2 2 0 012 2v4a2 2 0 01-2 2H4a2 2 0 01-2-2z" />
               <path d="M13 7l-2-2 2-2" />
             </svg>
@@ -268,11 +268,11 @@ export function BrowserCard({ id }: NodeProps) {
           {/* Refresh */}
           <button
             onClick={handleRefresh}
-            className="rounded p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
+            className="rounded p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             title="Refresh"
             aria-label="Refresh"
           >
-            <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 16 16" fill="none" className="w-[0.75em] h-[0.75em]" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M13.5 8a5.5 5.5 0 0 1-9.8 3.4" />
               <path d="M2.5 8a5.5 5.5 0 0 1 9.8-3.4" />
               <path d="M12.3 2v2.6h-2.6" />
@@ -283,11 +283,11 @@ export function BrowserCard({ id }: NodeProps) {
           {webContentsId && (
             <button
               onClick={handleOpenDevTools}
-              className="rounded p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
+              className="rounded p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
               title="Open DevTools"
               aria-label="Open DevTools"
             >
-              <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <svg viewBox="0 0 16 16" fill="none" className="w-[0.75em] h-[0.75em]" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                 <rect x="2" y="2" width="12" height="12" rx="1.5" />
                 <path d="M5 6l2 2-2 2M8 10h3" />
               </svg>
@@ -296,11 +296,11 @@ export function BrowserCard({ id }: NodeProps) {
           {/* Open External */}
           <button
             onClick={() => window.open(browser.url)}
-            className="rounded p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
+            className="rounded p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             title="Open in external browser"
             aria-label="Open in external browser"
           >
-            <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 16 16" fill="none" className="w-[0.75em] h-[0.75em]" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M12 9v4a1 1 0 01-1 1H3a1 1 0 01-1-1V5a1 1 0 011-1h4" />
               <path d="M9 2h5v5" />
               <path d="M6 10L14 2" />
@@ -309,11 +309,11 @@ export function BrowserCard({ id }: NodeProps) {
           {/* Zoom to fit */}
           <button
             onClick={() => useOrbiterStore.getState().zoomToNode(id)}
-            className="rounded p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
+            className="rounded p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             title="Zoom to fit"
             aria-label="Zoom to fit"
           >
-            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 16 16" fill="none" className="w-[0.875em] h-[0.875em]" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="8" cy="8" r="6" />
               <circle cx="8" cy="8" r="2.5" />
               <path d="M8 2v1.5M8 12.5V14M2 8h1.5M12.5 8H14" />
@@ -322,16 +322,16 @@ export function BrowserCard({ id }: NodeProps) {
           {/* Collapse */}
           <button
             onClick={() => setCollapsed(!collapsed)}
-            className="rounded p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
+            className="rounded p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             title={collapsed ? 'Expand' : 'Collapse'}
             aria-label={collapsed ? 'Expand' : 'Collapse'}
           >
-            <ChevronIcon collapsed={collapsed} className="w-3.5 h-3.5" />
+            <ChevronIcon collapsed={collapsed} className="w-[0.875em] h-[0.875em]" />
           </button>
           {/* Dismiss */}
           <button
             onClick={() => useOrbiterStore.getState().dismissBrowser(id)}
-            className="rounded px-1.5 py-0.5 text-[10px] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
+            className="rounded px-[0.375em] py-[0.125em] text-[0.625em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             aria-label="Close"
           >
             &#10005;
@@ -341,7 +341,7 @@ export function BrowserCard({ id }: NodeProps) {
 
       {/* URL bar (toggled) */}
       {urlBarVisible && !collapsed && (
-        <div className="nodrag border-b border-border px-2 py-1.5 flex items-center gap-1.5">
+        <div className="nodrag border-b border-border px-[0.5em] py-[0.375em] flex items-center gap-[0.375em]">
           <input
             ref={urlInputRef}
             type="text"
@@ -352,16 +352,16 @@ export function BrowserCard({ id }: NodeProps) {
               if (e.key === 'Escape') setUrlBarVisible(false)
             }}
             placeholder="http://localhost:3000"
-            className="flex-1 bg-border-subtle border border-border rounded px-2 py-0.5 text-[11px] text-theme-secondary outline-none focus:border-accent"
+            className="flex-1 bg-border-subtle border border-border rounded px-[0.5em] py-[0.125em] text-[0.6875em] text-theme-secondary outline-none focus:border-accent"
           />
           <button
             onClick={() => navigateTo(urlInput)}
-            className="text-[10px] text-accent-muted hover:text-accent px-1.5 py-0.5 rounded hover:bg-accent/10 transition"
+            className="text-[0.625em] text-accent-muted hover:text-accent px-[0.375em] py-[0.125em] rounded hover:bg-accent/10 transition"
           >
             Go
           </button>
           {urlError && (
-            <span className="text-[9px] text-red-400">{urlError}</span>
+            <span className="text-[0.5625em] text-red-400">{urlError}</span>
           )}
         </div>
       )}
@@ -370,36 +370,36 @@ export function BrowserCard({ id }: NodeProps) {
       {viewportOpen && !collapsed && (
         <div
           ref={viewportRef}
-          className="nodrag absolute right-2 top-[38px] z-[60] w-56 rounded-lg border border-border bg-surface-elevated shadow-xl py-1 text-xs"
+          className="nodrag absolute right-2 top-[2.375em] z-[60] w-[14em] rounded-lg border border-border bg-surface-elevated shadow-xl py-[0.25em] text-[0.75em]"
         >
-          <div className="px-2.5 py-1 text-[9px] text-theme-faint uppercase tracking-wider">Devices</div>
+          <div className="px-[0.625em] py-[0.25em] text-[0.5625em] text-theme-faint uppercase tracking-wider">Devices</div>
           {BUILT_IN_PRESETS.map((p) => (
             <button
               key={p.name}
               onClick={() => applyViewport(p.w, p.h)}
-              className="w-full px-2.5 py-1.5 text-left text-theme-secondary hover:bg-border transition flex items-center justify-between"
+              className="w-full px-[0.625em] py-[0.375em] text-left text-theme-secondary hover:bg-border transition flex items-center justify-between"
             >
               <span>{p.icon} {p.name}</span>
-              <span className="text-[9px] text-theme-faint font-mono">{p.w}x{p.h}</span>
+              <span className="text-[0.5625em] text-theme-faint font-mono">{p.w}x{p.h}</span>
             </button>
           ))}
 
           {customPresets.length > 0 && (
             <>
               <div className="my-1 border-t border-border-subtle" />
-              <div className="px-2.5 py-1 text-[9px] text-theme-faint uppercase tracking-wider">Custom</div>
+              <div className="px-[0.625em] py-[0.25em] text-[0.5625em] text-theme-faint uppercase tracking-wider">Custom</div>
               {customPresets.map((p) => (
                 <div key={p.name} className="flex items-center group/cp">
                   <button
                     onClick={() => applyViewport(p.w, p.h)}
-                    className="flex-1 px-2.5 py-1.5 text-left text-theme-secondary hover:bg-border transition flex items-center justify-between"
+                    className="flex-1 px-[0.625em] py-[0.375em] text-left text-theme-secondary hover:bg-border transition flex items-center justify-between"
                   >
                     <span>{p.name} <span className="text-theme-faint">(custom)</span></span>
-                    <span className="text-[9px] text-theme-faint font-mono">{p.w}x{p.h}</span>
+                    <span className="text-[0.5625em] text-theme-faint font-mono">{p.w}x{p.h}</span>
                   </button>
                   <button
                     onClick={() => deleteCustomPreset(p.name)}
-                    className="px-1.5 text-theme-faint hover:text-status-error opacity-0 group-hover/cp:opacity-100 transition"
+                    className="px-[0.375em] text-theme-faint hover:text-status-error opacity-0 group-hover/cp:opacity-100 transition"
                     title="Delete"
                   >
                     x
@@ -410,15 +410,15 @@ export function BrowserCard({ id }: NodeProps) {
           )}
 
           <div className="my-1 border-t border-border-subtle" />
-          <div className="px-2.5 py-1.5 space-y-1.5">
-            <div className="text-[9px] text-theme-faint uppercase tracking-wider">Custom size</div>
-            <div className="flex items-center gap-1">
+          <div className="px-[0.625em] py-[0.375em] space-y-[0.375em]">
+            <div className="text-[0.5625em] text-theme-faint uppercase tracking-wider">Custom size</div>
+            <div className="flex items-center gap-[0.25em]">
               <input
                 type="number"
                 value={customW}
                 onChange={(e) => setCustomW(e.target.value)}
                 placeholder="W"
-                className="w-16 rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-theme-primary outline-none focus:border-accent font-mono"
+                className="w-[4em] rounded border border-border bg-surface px-[0.375em] py-[0.125em] text-[0.625em] text-theme-primary outline-none focus:border-accent font-mono"
               />
               <span className="text-theme-faint">x</span>
               <input
@@ -426,7 +426,7 @@ export function BrowserCard({ id }: NodeProps) {
                 value={customH}
                 onChange={(e) => setCustomH(e.target.value)}
                 placeholder="H"
-                className="w-16 rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-theme-primary outline-none focus:border-accent font-mono"
+                className="w-[4em] rounded border border-border bg-surface px-[0.375em] py-[0.125em] text-[0.625em] text-theme-primary outline-none focus:border-accent font-mono"
               />
               <button
                 onClick={() => {
@@ -434,17 +434,17 @@ export function BrowserCard({ id }: NodeProps) {
                   const h = parseInt(customH) || 600
                   applyViewport(w, h)
                 }}
-                className="rounded bg-accent px-2 py-0.5 text-[10px] text-white hover:bg-accent/80 transition"
+                className="rounded bg-accent px-[0.5em] py-[0.125em] text-[0.625em] text-white hover:bg-accent/80 transition"
               >
                 Apply
               </button>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-[0.25em]">
               <input
                 type="text"
                 placeholder="Name to save..."
                 id={`custom-name-${id}`}
-                className="flex-1 rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-theme-primary outline-none focus:border-accent"
+                className="flex-1 rounded border border-border bg-surface px-[0.375em] py-[0.125em] text-[0.625em] text-theme-primary outline-none focus:border-accent"
               />
               <button
                 onClick={() => {
@@ -456,7 +456,7 @@ export function BrowserCard({ id }: NodeProps) {
                   if (nameEl) nameEl.value = ''
                 }}
                 disabled={!customW && !customH}
-                className="rounded border border-accent text-accent px-2 py-0.5 text-[10px] hover:bg-accent-subtle disabled:opacity-30 transition"
+                className="rounded border border-accent text-accent px-[0.5em] py-[0.125em] text-[0.625em] hover:bg-accent-subtle disabled:opacity-30 transition"
               >
                 Save
               </button>
@@ -467,24 +467,24 @@ export function BrowserCard({ id }: NodeProps) {
 
       {/* Body */}
       {!collapsed && (
-        <div className="nodrag nowheel relative" style={{ height: urlBarVisible ? 'calc(100% - 73px)' : 'calc(100% - 37px)' }}>
+        <div className="nodrag nowheel relative" style={{ height: urlBarVisible ? 'calc(100% - 4.5625em)' : 'calc(100% - 2.3125em)' }}>
           {browser.isTutorial ? (
             <div className="flex flex-col items-center justify-center h-full bg-white text-gray-500">
-              <div className="w-full max-w-[400px] px-6">
-                <div className="flex items-center gap-2 mb-4 pb-2 border-b border-gray-200">
-                  <div className="w-2 h-2 rounded-full bg-status-running" />
-                  <span className="text-xs text-gray-400">localhost:3000</span>
+              <div className="w-full max-w-[25em] px-[1.5em]">
+                <div className="flex items-center gap-[0.5em] mb-[1em] pb-[0.5em] border-b border-gray-200">
+                  <div className="w-[0.5em] h-[0.5em] rounded-full bg-status-running" />
+                  <span className="text-[0.75em] text-gray-400">localhost:3000</span>
                 </div>
-                <div className="text-2xl font-bold text-gray-800 mb-2">My Web App</div>
-                <div className="text-sm text-gray-400 mb-4">Welcome to the development preview</div>
-                <div className="flex gap-2">
-                  <div className="h-8 w-20 rounded bg-accent-info/20" />
-                  <div className="h-8 w-20 rounded bg-gray-200" />
+                <div className="text-[1.5em] font-bold text-gray-800 mb-[0.5em]">My Web App</div>
+                <div className="text-[0.875em] text-gray-400 mb-[1em]">Welcome to the development preview</div>
+                <div className="flex gap-[0.5em]">
+                  <div className="h-[2em] w-[5em] rounded bg-accent-info/20" />
+                  <div className="h-[2em] w-[5em] rounded bg-gray-200" />
                 </div>
-                <div className="mt-6 space-y-2">
-                  <div className="h-3 w-full rounded bg-gray-100" />
-                  <div className="h-3 w-3/4 rounded bg-gray-100" />
-                  <div className="h-3 w-1/2 rounded bg-gray-100" />
+                <div className="mt-[1.5em] space-y-[0.5em]">
+                  <div className="h-[0.75em] w-full rounded bg-gray-100" />
+                  <div className="h-[0.75em] w-3/4 rounded bg-gray-100" />
+                  <div className="h-[0.75em] w-1/2 rounded bg-gray-100" />
                 </div>
               </div>
             </div>
@@ -494,12 +494,12 @@ export function BrowserCard({ id }: NodeProps) {
               {loadState === 'loading' && (
                 <div className="absolute inset-0 z-10 flex items-center justify-center bg-surface-terminal">
                   <div className="text-center">
-                    <div className="flex gap-[3px] justify-center mb-2">
-                      <span className="inline-block w-1.5 h-1.5 rounded-full bg-accent-info/60 animate-bounce" style={{ animationDelay: '0ms' }} />
-                      <span className="inline-block w-1.5 h-1.5 rounded-full bg-accent-info/60 animate-bounce" style={{ animationDelay: '150ms' }} />
-                      <span className="inline-block w-1.5 h-1.5 rounded-full bg-accent-info/60 animate-bounce" style={{ animationDelay: '300ms' }} />
+                    <div className="flex gap-[0.1875em] justify-center mb-[0.5em]">
+                      <span className="inline-block w-[0.375em] h-[0.375em] rounded-full bg-accent-info/60 animate-bounce" style={{ animationDelay: '0ms' }} />
+                      <span className="inline-block w-[0.375em] h-[0.375em] rounded-full bg-accent-info/60 animate-bounce" style={{ animationDelay: '150ms' }} />
+                      <span className="inline-block w-[0.375em] h-[0.375em] rounded-full bg-accent-info/60 animate-bounce" style={{ animationDelay: '300ms' }} />
                     </div>
-                    <span className="text-[11px] text-theme-muted">Loading...</span>
+                    <span className="text-[0.6875em] text-theme-muted">Loading...</span>
                   </div>
                 </div>
               )}

@@ -57,14 +57,14 @@ export function PermissionDialog({
   if (responded) {
     return (
       <div
-        className={`rounded border px-3 py-2 text-xs ${
+        className={`rounded border px-[0.75em] py-[0.5em] text-[0.75em] ${
           response === 'denied'
             ? 'border-status-error/30 bg-status-error/5 text-status-error'
             : 'border-accent-success/30 bg-accent-success/5 text-accent-success'
         }`}
       >
         {toolName}: {response}
-        {filePath && <span className="text-theme-muted ml-1">({filePath.split('/').pop()})</span>}
+        {filePath && <span className="text-theme-muted ml-[0.25em]">({filePath.split('/').pop()})</span>}
       </div>
     )
   }
@@ -73,21 +73,21 @@ export function PermissionDialog({
 
   return (
     <div
-      className={`my-2 rounded-lg border p-3 ${
+      className={`my-[0.5em] rounded-lg border p-[0.75em] ${
         isDangerous
           ? 'border-status-error/40 bg-status-error/5'
           : 'border-accent/30 bg-accent-subtle/30'
       }`}
     >
       {/* Title */}
-      <div className="flex items-center gap-2 mb-2">
+      <div className="flex items-center gap-[0.5em] mb-[0.5em]">
         <ToolIcon toolName={toolName} isDangerous={isDangerous} />
-        <span className="text-xs font-medium text-theme-primary">{title}</span>
+        <span className="text-[0.75em] font-medium text-theme-primary">{title}</span>
       </div>
 
       {/* File path */}
       {filePath && (
-        <div className="text-[11px] text-theme-secondary mb-2">
+        <div className="text-[0.6875em] text-theme-secondary mb-[0.5em]">
           File: <code className="text-accent">{filePath}</code>
         </div>
       )}
@@ -95,7 +95,7 @@ export function PermissionDialog({
       {/* Risk badge */}
       {risk && risk !== 'safe' && (
         <div
-          className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] mb-2 ${
+          className={`inline-flex items-center gap-[0.25em] rounded px-[0.5em] py-[0.125em] text-[0.625em] mb-[0.5em] ${
             isDangerous
               ? 'bg-status-error/10 text-status-error'
               : 'bg-status-warning/10 text-status-warning'
@@ -107,15 +107,15 @@ export function PermissionDialog({
       )}
 
       {/* Details (diff, command, or file preview) */}
-      <pre className="rounded border border-border bg-surface-elevated px-2.5 py-2 text-[10px] text-theme-tertiary font-mono whitespace-pre-wrap break-all leading-tight mb-3 max-h-[150px] overflow-y-auto">
+      <pre className="rounded border border-border bg-surface-elevated px-[0.625em] py-[0.5em] text-[0.625em] text-theme-tertiary font-mono whitespace-pre-wrap break-all leading-tight mb-[0.75em] max-h-[9.375em] overflow-y-auto">
         {toolName === 'Bash' ? `$ ${details}` : details}
       </pre>
 
       {/* Actions */}
-      <div className="flex items-center gap-2 flex-wrap">
+      <div className="flex items-center gap-[0.5em] flex-wrap">
         <button
           onClick={handleAllow}
-          className="rounded bg-accent px-3 py-1.5 text-xs text-white hover:bg-accent/80 transition"
+          className="rounded bg-accent px-[0.75em] py-[0.375em] text-[0.75em] text-white hover:bg-accent/80 transition"
         >
           {isDangerous ? 'Allow Once' : 'Allow'}
         </button>
@@ -124,7 +124,7 @@ export function PermissionDialog({
           <>
             <button
               onClick={() => (showScope ? handleAllowAlways() : setShowScope(true))}
-              className="rounded border border-accent text-accent px-3 py-1.5 text-xs hover:bg-accent-subtle transition"
+              className="rounded border border-accent text-accent px-[0.75em] py-[0.375em] text-[0.75em] hover:bg-accent-subtle transition"
             >
               Allow Always
             </button>
@@ -133,7 +133,7 @@ export function PermissionDialog({
 
         <button
           onClick={handleDeny}
-          className="rounded border border-border text-theme-muted px-3 py-1.5 text-xs hover:border-status-error hover:text-status-error transition"
+          className="rounded border border-border text-theme-muted px-[0.75em] py-[0.375em] text-[0.75em] hover:border-status-error hover:text-status-error transition"
         >
           Deny
         </button>
@@ -141,18 +141,18 @@ export function PermissionDialog({
 
       {/* Scope editor for "Allow Always" */}
       {showScope && allowAlwaysAvailable && (
-        <div className="mt-2 flex items-center gap-2">
-          <label className="text-[10px] text-theme-muted">Scope:</label>
+        <div className="mt-[0.5em] flex items-center gap-[0.5em]">
+          <label className="text-[0.625em] text-theme-muted">Scope:</label>
           <input
             type="text"
             value={scope}
             onChange={(e) => setScope(e.target.value)}
-            className="flex-1 rounded border border-border bg-surface-elevated px-2 py-1 text-[10px] text-theme-primary font-mono outline-none focus:border-accent"
+            className="flex-1 rounded border border-border bg-surface-elevated px-[0.5em] py-[0.25em] text-[0.625em] text-theme-primary font-mono outline-none focus:border-accent"
             onKeyDown={(e) => e.key === 'Enter' && handleAllowAlways()}
           />
           <button
             onClick={handleAllowAlways}
-            className="rounded bg-accent px-2 py-1 text-[10px] text-white hover:bg-accent/80 transition"
+            className="rounded bg-accent px-[0.5em] py-[0.25em] text-[0.625em] text-white hover:bg-accent/80 transition"
           >
             Confirm
           </button>
@@ -161,7 +161,7 @@ export function PermissionDialog({
 
       {/* Dangerous warning */}
       {isDangerous && (
-        <p className="mt-2 text-[10px] text-status-error/70">
+        <p className="mt-[0.5em] text-[0.625em] text-status-error/70">
           "Allow Always" is not available for dangerous commands. Each execution requires approval.
         </p>
       )}
@@ -170,7 +170,7 @@ export function PermissionDialog({
 }
 
 function ToolIcon({ toolName, isDangerous }: { toolName: string; isDangerous: boolean }) {
-  const className = `w-4 h-4 flex-shrink-0 ${isDangerous ? 'text-status-error' : 'text-accent'}`
+  const className = `w-[1em] h-[1em] flex-shrink-0 ${isDangerous ? 'text-status-error' : 'text-accent'}`
 
   if (toolName === 'Bash') {
     return (

@@ -76,6 +76,13 @@ export class ClaudeProcessManager {
     }
   }
 
+  respondToPermission(processId: string, requestId: string, allow: boolean): void {
+    const proc = this.processes.get(processId)
+    if (proc) {
+      proc.respondToPermission(requestId, allow)
+    }
+  }
+
   stopAll(): void {
     for (const proc of this.processes.values()) {
       proc.stop()

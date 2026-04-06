@@ -324,8 +324,7 @@ function NormalSidebar() {
                   className="w-full px-3 py-2.5 text-left text-sm text-theme-secondary hover:bg-border transition flex items-center gap-2 border-t border-border-subtle"
                 >
                   <span className="text-xs">&#9679;</span>
-                  New Agent Card...
-                  <span className="ml-auto text-[9px] text-theme-faint">SDK</span>
+                  New from Template...
                 </button>
               </>
             )}

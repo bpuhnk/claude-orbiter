@@ -1,4 +1,5 @@
 import type { AgentTemplate } from '../../../shared/agent-template-types'
+import { getEngineType } from '../../../shared/agent-template-types'
 
 interface TemplateCardProps {
   template: AgentTemplate
@@ -6,9 +7,12 @@ interface TemplateCardProps {
 }
 
 export function TemplateCard({ template, onClick }: TemplateCardProps) {
-  const toolSummary = template.tools.length > 0
-    ? template.tools.map((t) => (t === 'AskUserQuestion' ? 'Ask' : t)).join(' \u00b7 ')
-    : 'No tools'
+  const engineType = getEngineType(template)
+  const toolSummary = engineType === 'cli'
+    ? 'CLI built-in tools'
+    : template.tools.length > 0
+      ? template.tools.map((t) => (t === 'AskUserQuestion' ? 'Ask' : t)).join(' \u00b7 ')
+      : 'No tools'
 
   return (
     <button
@@ -25,6 +29,7 @@ export function TemplateCard({ template, onClick }: TemplateCardProps) {
             {template.description}
           </div>
           <div className="text-[9px] text-theme-faint mt-1 truncate">{toolSummary}</div>
+          <div className="text-[9px] text-theme-faint mt-0.5">{engineType === 'cli' ? 'CLI' : 'SDK'}</div>
           {template.lastUsedAt && (
             <div className="text-[9px] text-theme-faint mt-0.5">
               Used {formatTimeAgo(template.lastUsedAt)}

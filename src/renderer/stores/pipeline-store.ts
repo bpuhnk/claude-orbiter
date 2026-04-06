@@ -40,11 +40,74 @@ interface PipelineStore {
 let connectionCounter = 0
 let queueCounter = 0
 
+/**
+ * Build a neutral context message from a card's conversation history.
+ * Includes file artifacts and the most substantial output — no directives.
+ * The destination card's system prompt determines what to do with it.
+ */
 function extractLastAssistantText(card: CardState): string {
   const messages = card.messages || []
+
+  // Collect files written/edited during the session
+  const writtenFiles = extractWrittenFiles(messages)
+  // Find the most substantial assistant text (not a short conversational reply)
+  const substantiveText = findMostSubstantiveText(messages)
+  // Fall back to last assistant message
+  const lastText = findLastAssistantText(messages)
+
+  const parts: string[] = []
+
+  if (writtenFiles.length > 0) {
+    const fileList = writtenFiles.map((f) => `- ${f}`).join('\n')
+    parts.push(`The following file(s) were produced:\n${fileList}`)
+  }
+
+  // Prefer the substantive text if it's meaningfully longer than the last message
+  const output = substantiveText && substantiveText.length > (lastText.length * 1.5) && substantiveText.length > 200
+    ? substantiveText
+    : lastText
+
+  if (output) {
+    parts.push(`Output from the previous agent (${card.label || card.templateId || 'unknown'}):\n\n${output}`)
+  }
+
+  return parts.join('\n\n') || lastText
+}
+
+/** Scan all messages for Write/Edit tool_use blocks */
+function extractWrittenFiles(messages: CardState['messages']): string[] {
+  const files = new Set<string>()
+  for (const msg of messages) {
+    for (const block of msg.content) {
+      if (block.type === 'tool_use' && (block.name === 'Write' || block.name === 'Edit')) {
+        const filePath = (block.input as { file_path?: string }).file_path
+        if (filePath) {
+          files.add(filePath)
+        }
+      }
+    }
+  }
+  return [...files]
+}
+
+/** Find the longest assistant text block (likely the main output, not small conversational replies) */
+function findMostSubstantiveText(messages: CardState['messages']): string {
+  let longest = ''
+  for (const msg of messages) {
+    if (msg.role !== 'assistant') continue
+    for (const block of msg.content) {
+      if (block.type === 'text' && block.text.length > longest.length) {
+        longest = block.text
+      }
+    }
+  }
+  return longest
+}
+
+/** Get the text from the last assistant message */
+function findLastAssistantText(messages: CardState['messages']): string {
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
   if (!lastAssistant) return ''
-
   return lastAssistant.content
     .filter((c) => c.type === 'text')
     .map((c) => (c as { text: string }).text)

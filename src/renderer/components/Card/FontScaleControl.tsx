@@ -24,17 +24,17 @@ export function FontScaleControl({ nodeId }: { nodeId: string }) {
   const isDefault = useOrbiterStore((s) => !(nodeId in s.fontScales))
 
   return (
-    <div className="flex items-center gap-0.5 nodrag">
+    <div className="flex items-center gap-[0.125em] nodrag">
       <button
         onClick={decrease}
-        className="rounded px-1 py-0.5 text-[9px] text-theme-muted hover:text-theme-tertiary hover:bg-border transition leading-none"
+        className="rounded px-[0.25em] py-[0.125em] text-[0.5625em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition leading-none"
         title="Decrease font size"
       >
         A-
       </button>
       <button
         onClick={reset}
-        className={`rounded px-1 py-0.5 text-[9px] transition leading-none ${
+        className={`rounded px-[0.25em] py-[0.125em] text-[0.5625em] transition leading-none ${
           isDefault ? 'text-theme-faint' : 'text-accent-muted hover:text-accent hover:bg-accent/10'
         }`}
         title={isDefault ? `${Math.round(scale * 100)}%` : `${Math.round(scale * 100)}% (click to reset)`}
@@ -43,7 +43,7 @@ export function FontScaleControl({ nodeId }: { nodeId: string }) {
       </button>
       <button
         onClick={increase}
-        className="rounded px-1 py-0.5 text-[9px] text-theme-muted hover:text-theme-tertiary hover:bg-border transition leading-none"
+        className="rounded px-[0.25em] py-[0.125em] text-[0.5625em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition leading-none"
         title="Increase font size"
       >
         A+
@@ -52,7 +52,7 @@ export function FontScaleControl({ nodeId }: { nodeId: string }) {
   )
 }
 
-/** Hook to get the effective zoom value for a node */
-export function useNodeZoom(nodeId: string): number {
+/** Hook to get the effective font scale factor for a node */
+export function useNodeScale(nodeId: string): number {
   return useOrbiterStore((s) => s.fontScales[nodeId] ?? s.globalFontScale)
 }

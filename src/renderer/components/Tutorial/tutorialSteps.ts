@@ -52,13 +52,13 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     canvasAction: 'fitNode',
   },
 
-  // 5. Project header buttons
+  // 5. Project toolbar
   {
-    id: 'project-actions',
-    title: 'Project Card Actions',
-    description: 'The header has everything you need: Quick Commands (gear), Terminal & Claude launcher (>_), Browser preview (globe), File actions (folder), Focus Mode (expand), collapse, and close.',
+    id: 'project-toolbar',
+    title: 'Project Toolbar',
+    description: 'The toolbar below the header is your launch pad: Quick Commands to run saved scripts, Spawn to open terminals and Claude instances (CLI or SDK), Browser to preview localhost, and Files for folder actions.',
     targetNodeId: 'tutorial-project-1',
-    targetSelector: '[data-tour="project-header"]',
+    targetSelector: '[data-tour="project-toolbar"]',
     placement: 'bottom',
     canvasAction: 'fitNode',
   },
@@ -84,16 +84,47 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     canvasAction: 'fitNode',
   },
 
-  // 8. Connections
+  // 8. Agent templates (NEW)
+  {
+    id: 'agent-templates',
+    title: 'Agent Templates',
+    description: 'You can spawn specialized AI agents from templates \u2014 each preconfigured with a specific model, tools, and role. Choose between SDK agents (direct API) and CLI agents (full Claude Code with session resumption, git awareness, and MCP). Use the template picker to browse built-in roles like Planner, Developer, and Researcher.',
+    targetNodeId: 'tutorial-agent-1',
+    placement: 'left',
+    canvasAction: 'fitNode',
+  },
+
+  // 9. Pinned files (NEW)
+  {
+    id: 'pinned-files',
+    title: 'Pinned Files',
+    description: 'Pin files to any Claude or agent card to include them as context with every message. Click the pin icon in the card input area, or drag files from the project tree. Pinned file contents are prepended to your prompt automatically.',
+    targetNodeId: 'tutorial-agent-1',
+    targetSelector: '[data-tour="pinned-files"]',
+    placement: 'bottom',
+    canvasAction: 'fitNode',
+  },
+
+  // 10. Connections
   {
     id: 'connections',
     title: 'Connections',
-    description: 'Cards are linked by animated edges showing parent-child relationships. A project spawns Claude instances, terminals, editors, and more — all connected visually so you can trace the workflow.',
+    description: 'Cards are linked by animated edges showing parent-child relationships. A project spawns Claude instances, terminals, editors, and more \u2014 all connected visually so you can trace the workflow.',
     placement: 'bottom',
     canvasAction: 'fitAll',
   },
 
-  // 9. Terminal
+  // 11. Pipelines & handoffs (NEW)
+  {
+    id: 'pipelines',
+    title: 'Pipelines & Handoffs',
+    description: 'Connect cards into automated workflows by creating handoff edges. When one card completes, its output is automatically sent to the next card in the chain. Right-click a connection to configure the handoff transform. Great for Planner \u2192 Developer \u2192 Reviewer pipelines.',
+    targetNodeId: 'tutorial-agent-1',
+    placement: 'top',
+    canvasAction: 'fitAll',
+  },
+
+  // 12. Terminal
   {
     id: 'terminal',
     title: 'The Terminal Card',
@@ -103,7 +134,7 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     canvasAction: 'fitNode',
   },
 
-  // 10. Quick commands
+  // 13. Quick commands
   {
     id: 'quick-commands',
     title: 'Quick Commands',
@@ -113,7 +144,7 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     canvasAction: 'fitNode',
   },
 
-  // 11. Editor
+  // 14. Editor
   {
     id: 'editor',
     title: 'The Editor Card',
@@ -123,7 +154,7 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     canvasAction: 'fitNode',
   },
 
-  // 12. Browser
+  // 15. Browser
   {
     id: 'browser',
     title: 'The Browser Card',
@@ -133,18 +164,52 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     canvasAction: 'fitNode',
   },
 
-  // 13. Focus mode intro
+  // 16. Command palette (NEW)
+  {
+    id: 'command-palette',
+    title: 'Command Palette',
+    description: 'Press Cmd+Shift+P (or Ctrl+Shift+P) to open the Command Palette \u2014 a searchable launcher for every action: spawn agents, open settings, toggle theme, and more. You can also launch specific templates directly from here.',
+    placement: 'bottom',
+    canvasAction: 'none',
+    onEnter: () => {
+      window.dispatchEvent(new CustomEvent('orbiter:open-command-palette'))
+    },
+    onExit: () => {
+      window.dispatchEvent(new CustomEvent('orbiter:close-command-palette'))
+    },
+  },
+
+  // 17. Cost dashboard (NEW)
+  {
+    id: 'cost-dashboard',
+    title: 'Cost Tracking',
+    description: 'The status bar at the bottom shows active instances and total cost. Click it to open the Cost Dashboard for a detailed breakdown by card \u2014 input/output tokens, cache usage, and per-model costs. Every card also shows its individual cost in the header.',
+    targetSelector: '[data-tour="status-bar"]',
+    placement: 'top',
+    canvasAction: 'none',
+  },
+
+  // 18. Settings (NEW)
+  {
+    id: 'settings',
+    title: 'Settings',
+    description: 'Open Settings from the Command Palette or sidebar to configure authentication, appearance, default model, themes, editor preferences, terminal options, and keyboard shortcuts. Advanced users can configure tool permissions, lifecycle hooks, and MCP servers here too.',
+    placement: 'bottom',
+    canvasAction: 'none',
+  },
+
+  // 19. Focus mode intro
   {
     id: 'focus-mode-intro',
     title: 'Focus Mode',
-    description: 'Focus Mode transforms the canvas into a familiar IDE-like layout — editor tabs on top, terminals and Claude below. Let\'s take a look.',
+    description: 'Focus Mode transforms the canvas into a familiar IDE-like layout \u2014 editor tabs on top, terminals and Claude below. Let\'s take a look.',
     targetNodeId: 'tutorial-project-1',
     targetSelector: '[data-tour="focus-button"]',
     placement: 'bottom',
     canvasAction: 'fitNode',
   },
 
-  // 14. Focus mode demo (inside overlay)
+  // 20. Focus mode demo (inside overlay)
   {
     id: 'focus-mode-demo',
     title: 'Inside Focus Mode',
@@ -158,7 +223,7 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     },
   },
 
-  // 15. Focus mode sidebar
+  // 21. Focus mode sidebar
   {
     id: 'focus-mode-sidebar',
     title: 'Focus Mode Sidebar',
@@ -168,7 +233,7 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     canvasAction: 'none',
   },
 
-  // 16. Focus mode panels
+  // 22. Focus mode panels
   {
     id: 'focus-mode-panels',
     title: 'Bottom Panels',
@@ -178,11 +243,11 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     canvasAction: 'none',
   },
 
-  // 17. Finish
+  // 23. Finish
   {
     id: 'finish',
     title: 'You\'re Ready!',
-    description: 'That\'s the tour! Open a project folder to get started, or spawn a standalone Claude instance from the sidebar. You can always replay this tutorial from the sidebar menu.',
+    description: 'That\'s the tour! You\'ve seen the canvas, cards, agent templates, pipelines, command palette, and focus mode. Open a project folder to get started, spawn an agent from a template, or hit Cmd+Shift+P to explore all commands. You can replay this tutorial anytime from Settings.',
     placement: 'bottom',
     canvasAction: 'fitAll',
     onEnter: (store) => {

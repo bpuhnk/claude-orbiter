@@ -1,19 +1,21 @@
+import { EventEmitter } from 'events'
 import Anthropic from '@anthropic-ai/sdk'
 import type { AgentEngine } from './agent-engine'
 import type { CardEvent } from '../../shared/types'
 import type { AuthConfig } from '../auth-manager'
-import type { ToolDefinition, ToolContext, ToolUseBlock, UserQuestion } from './tools/tool-definition'
+import type { ToolDefinition, ToolContext, UserQuestion, SubAgentConfig, SubAgentResult } from './tools/tool-definition'
 import type { PermissionMode } from '../../shared/types'
-import { assembleToolPool, buildApiToolDefinitions } from './tools/tool-registry'
-import { executeTools } from './tools/tool-executor'
+import { assembleToolPool } from './tools/tool-registry'
 import { checkPermissionWithClassifier } from './tools/permission-checker'
+import { wrapAllToolsAsRunnable, type EngineCallbacks } from './tools/tool-adapter'
+import { CardEventChannel } from './tools/card-event-channel'
 import { PermissionRuleStore } from './tools/permission-rules'
 import { McpServerManager } from './mcp/mcp-server-manager'
 import { wrapAllMcpTools } from './mcp/mcp-tool-adapter'
 import { loadHooks } from './hooks/hook-loader'
 import { executeHooks } from './hooks/hook-executor'
 import type { HookMap } from './hooks/hook-loader'
-import { proactiveCompaction, reactiveCompaction } from './context/compaction'
+import { proactiveCompaction } from './context/compaction'
 import { mergeClaudeMdInstructions } from './context/claude-md-loader'
 import { SandboxManager } from './sandbox/sandbox-manager'
 import * as settingsManager from '../settings-manager'
@@ -60,6 +62,10 @@ export class SdkEngine implements AgentEngine {
   private pendingQuestions = new Map<string, (response: string) => void>()
   // Pending permission responses
   private pendingPermissions = new Map<string, (decision: string, scope?: string) => void>()
+  // Pending sub-agent results (requestId → resolve function)
+  private pendingSubAgents = new Map<string, (result: SubAgentResult) => void>()
+  // EventEmitter for ipc-handlers to listen for sub-agent spawn requests
+  readonly events = new EventEmitter()
 
   constructor(config: SdkEngineConfig) {
     this.id = `sdk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
@@ -170,13 +176,21 @@ export class SdkEngine implements AgentEngine {
     }
   }
 
+  /** Resolve a pending sub-agent result from ipc-handlers */
+  resolveSubAgent(requestId: string, result: SubAgentResult): void {
+    const resolve = this.pendingSubAgents.get(requestId)
+    if (resolve) {
+      resolve(result)
+      this.pendingSubAgents.delete(requestId)
+    }
+  }
+
   async *sendMessage(message: string): AsyncGenerator<CardEvent> {
     // Handle image messages — parse content blocks from JSON payload
     if (message.startsWith('__IMAGE_MESSAGE__')) {
       try {
         const payload = JSON.parse(message.slice('__IMAGE_MESSAGE__'.length))
         const contentBlocks: Anthropic.Messages.ContentBlockParam[] = []
-        // Add images first
         if (Array.isArray(payload.images)) {
           for (const img of payload.images) {
             contentBlocks.push({
@@ -189,7 +203,6 @@ export class SdkEngine implements AgentEngine {
             })
           }
         }
-        // Add text
         if (payload.text) {
           contentBlocks.push({ type: 'text', text: payload.text })
         } else if (contentBlocks.length > 0) {
@@ -209,22 +222,14 @@ export class SdkEngine implements AgentEngine {
     // Build tool pool — native tools + MCP tools, filtered by plan mode
     let toolPool: ToolDefinition[] = assembleToolPool(this.allowedTools)
 
-    // Plan mode: restrict to read-only tools
     if (this.planMode) {
       toolPool = toolPool.filter((t) => t.isReadOnly)
     }
 
-    // Add MCP tools
     try {
       const mcpTools = await wrapAllMcpTools(this.mcpManager)
       toolPool = [...toolPool, ...mcpTools]
     } catch { /* MCP not available */ }
-
-    const toolMap = new Map(toolPool.map((t) => [t.name, t]))
-    const apiTools =
-      toolPool.length > 0
-        ? (buildApiToolDefinitions(toolPool) as Anthropic.Messages.Tool[])
-        : undefined
 
     // Proactive context compaction
     const sdkSettings = settingsManager.getSettings().sdk
@@ -237,279 +242,202 @@ export class SdkEngine implements AgentEngine {
       await executeHooks('PostCompact', { event: 'PostCompact', sessionId: this.id }, this.hookMap).catch(() => {})
     }
 
-    const context: ToolContext & { sandbox?: SandboxManager; engineConfig?: SdkEngineConfig; depth?: number } = {
+    // Build tool context shared by all tool adapters
+    const toolContext: ToolContext & { sandbox?: SandboxManager; engineConfig?: SdkEngineConfig; depth?: number } = {
       cwd: this.cwd,
       signal: this.abortController!.signal,
       sandbox: this.sandbox,
       engineConfig: { auth: this.client as unknown as AuthConfig, model: this.model, systemPrompt: this.systemPrompt, cwd: this.cwd, allowedTools: this.allowedTools, permissionMode: this.permissionMode },
       depth: 1,
-      onProgress: () => {}, // tool progress events forwarded via executeTools generator
+      onProgress: () => {},
       waitForUserResponse: (question: UserQuestion) => {
         return new Promise<string>((resolve) => {
-          // Use a well-known key — only one question active at a time
-          // The renderer resolves via resolveUserQuestion with any toolUseId,
-          // and we also store under '*' as a catch-all
           this.pendingQuestions.set('*', resolve)
+        })
+      },
+      spawnSubAgent: (config: SubAgentConfig) => {
+        return new Promise<SubAgentResult>((resolve) => {
+          const requestId = `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+          this.pendingSubAgents.set(requestId, resolve)
+          this.events.emit('sub-agent-spawn', {
+            requestId,
+            parentEngineId: this.id,
+            config,
+            depth: (toolContext.depth || 1) + 1,
+          })
         })
       },
     }
 
+    // Create event channel and engine callbacks for tool adapters
+    const channel = new CardEventChannel()
+
+    const callbacks: EngineCallbacks = {
+      emitCardEvent: (event) => channel.push(event),
+      checkPermission: (toolName, input, assistantText) =>
+        checkPermissionWithClassifier(
+          toolName, input, this.permissionMode, this.ruleStore,
+          sdkSettings?.classifierEnabled || false, this.client, assistantText
+        ),
+      requestPermissionDialog: (toolUseId, _toolName, _input, _content) =>
+        new Promise((resolve) => {
+          this.pendingPermissions.set(toolUseId, (d, s) => resolve({ decision: d, scope: s }))
+        }),
+      addPermissionRule: (rule) => this.ruleStore.addRule(rule),
+      executeHooks: (event, payload) => executeHooks(event, payload, this.hookMap),
+      getToolContext: () => toolContext,
+      getSandbox: () => this.sandbox,
+      getSessionId: () => this.id,
+    }
+
+    // Wrap tools as BetaRunnableTools with permission/hook/mutex logic in run()
+    const runnableTools = wrapAllToolsAsRunnable(toolPool, callbacks)
+
+    // Build system prompt
+    const systemPrompt = this.planMode
+      ? `${this.systemPrompt || ''}\n\n<plan-mode-enforced>\nYou are in PLAN MODE. This is a hard constraint, not a suggestion.\n- You MUST NOT use Edit, Write, Bash, or any tool that modifies files or runs commands.\n- You may ONLY use read-only tools: Read, Glob, Grep, WebFetch, WebSearch, AskUserQuestion.\n- If you attempt to use a forbidden tool, the request will be rejected.\n- Your sole purpose is analysis, research, and producing plans. Do NOT implement code.\n</plan-mode-enforced>`
+      : this.systemPrompt
+
+    const MAX_RATE_RETRIES = 5
+
     try {
-      // Agentic loop: call API → execute tools → repeat until done
-      let turnCount = 0
+      // Run BetaToolRunner with rate limit retry loop
+      let retryCount = 0
 
-      while (turnCount < this.maxTurns) {
-        turnCount++
-
-        // Build API parameters — include extended thinking if enabled
-        const apiParams: Record<string, unknown> = {
-          model: this.model,
-          max_tokens: 8192,
-          system: this.planMode
-            ? `${this.systemPrompt || ''}\n\nYou are in plan mode. Only use read-only tools (Read, Glob, Grep, WebFetch, WebSearch, AskUserQuestion). Do NOT edit files, write files, or run commands. Focus on analysis and planning.`
-            : this.systemPrompt,
-          messages: this.messages,
-          tools: apiTools,
-        }
-
-        if (sdkSettings?.extendedThinking) {
-          (apiParams as Record<string, unknown>).thinking = {
-            type: 'enabled',
-            budget_tokens: sdkSettings.thinkingBudget || 10000,
+      while (retryCount <= MAX_RATE_RETRIES) {
+        try {
+          // Build runner params
+          const runnerParams: Record<string, unknown> = {
+            model: this.model,
+            max_tokens: 8192,
+            system: systemPrompt,
+            messages: this.messages,
+            tools: runnableTools,
+            stream: true,
+            max_iterations: this.maxTurns,
           }
-        }
 
-        // API call with rate limit retry
-        let finalMessage: Anthropic.Messages.Message | null = null
-        let fullText = ''
-        const MAX_RATE_RETRIES = 5
+          if (sdkSettings?.extendedThinking) {
+            runnerParams.thinking = {
+              type: 'enabled',
+              budget_tokens: sdkSettings.thinkingBudget || 10000,
+            }
+          }
 
-        console.log(`[SDK] API call — turn ${turnCount}, messages: ${this.messages.length}, tools: ${apiTools?.length || 0}`)
+          console.log(`[SDK] BetaToolRunner — messages: ${this.messages.length}, tools: ${runnableTools.length}`)
 
-        for (let attempt = 0; attempt <= MAX_RATE_RETRIES; attempt++) {
-          try {
-            const stream = this.client.messages.stream(
-              apiParams as Anthropic.Messages.MessageStreamParams,
-              { signal: this.abortController!.signal }
-            )
+          const runner = this.client.beta.messages.toolRunner({
+            ...runnerParams,
+            stream: true,
+          } as any)
 
-            for await (const event of stream) {
-              if (event.type === 'content_block_delta') {
-                if (event.delta.type === 'text_delta') {
-                  fullText += event.delta.text
-                  yield { type: 'text_delta', text: event.delta.text }
-                }
-                const deltaAny = event.delta as unknown as Record<string, string>
-                if (deltaAny.type === 'thinking_delta') {
-                  yield { type: 'thinking_delta', thinking: deltaAny.thinking }
-                }
+          // Capture `this` for use inside the async task
+          const engine = this
+          let activeStream: any = null
+
+          // Listen for abort to close the channel and kill the active stream
+          const abortHandler = () => {
+            if (activeStream && typeof activeStream.abort === 'function') {
+              activeStream.abort()
+            }
+            channel.close()
+          }
+          this.abortController!.signal.addEventListener('abort', abortHandler, { once: true })
+
+          // Background: iterate the runner, push stream events into channel
+          const runnerTask = (async () => {
+            try {
+              for await (const streamOrMessage of runner) {
+                // With stream: true, each iteration yields a BetaMessageStream
+                const stream = streamOrMessage as any
+                if (typeof stream.on !== 'function') continue
+                activeStream = stream
+
+                stream.on('text', (delta: string) => {
+                  channel.push({ type: 'text_delta', text: delta })
+                })
+                stream.on('thinking', (delta: string) => {
+                  channel.push({ type: 'thinking_delta', thinking: delta })
+                })
+                stream.on('message', (msg: Anthropic.Messages.Message) => {
+                  engine.updateUsage(msg.usage)
+                  const text = msg.content
+                    .filter((b): b is Anthropic.Messages.TextBlock => b.type === 'text')
+                    .map((b) => b.text)
+                    .join('')
+                  if (text) channel.push({ type: 'text_complete', text })
+                })
+                await stream.done()
+                activeStream = null
               }
+            } finally {
+              this.abortController?.signal.removeEventListener('abort', abortHandler)
+              channel.close()
             }
+          })()
 
-            finalMessage = await stream.finalMessage()
-            break // success — exit retry loop
-          } catch (apiErr: unknown) {
-            const apiError = apiErr as Error & {
-              status?: number
-              headers?: Record<string, string>
-              response?: { headers?: { get?: (key: string) => string | null } }
-              error?: { error?: { type?: string }; type?: string }
-            }
-
-            console.log('[SDK] API error:', apiError.status, apiError.error?.error?.type || apiError.error?.type, apiError.message?.substring(0, 200))
-
-            // Check for rate limit (429) or overloaded (529)
-            const errorType = apiError.error?.error?.type || apiError.error?.type
-            const isRateLimit = apiError.status === 429 || apiError.status === 529
-              || errorType === 'rate_limit_error'
-              || errorType === 'overloaded_error'
-
-            if (!isRateLimit || attempt >= MAX_RATE_RETRIES) {
-              throw apiErr
-            }
-
-            // Parse retry-after header — check multiple possible locations
-            const retryAfterHeader =
-              apiError.headers?.['retry-after'] ||
-              apiError.response?.headers?.get?.('retry-after') ||
-              null
-            const retryAfterSec = retryAfterHeader ? parseFloat(retryAfterHeader) : null
-            // Use retry-after or exponential backoff (minimum 10s to avoid hammering)
-            const waitSec = retryAfterSec || Math.min(2 ** attempt * 10, 120) // 10s, 20s, 40s, 80s, 120s
-
-            console.log(`[SDK] Rate limited — waiting ${waitSec}s (retry-after header: ${retryAfterHeader})`)
-
-            yield {
-              type: 'text_delta',
-              text: `\n\n> Rate limited (HTTP ${apiError.status || '?'}: ${errorType || 'unknown'}) — retrying in ${Math.ceil(waitSec)}s (attempt ${attempt + 1}/${MAX_RATE_RETRIES})...\n\n`,
-            }
-
-            // Wait with abort support
-            await new Promise<void>((resolve, reject) => {
-              const abortHandler = () => {
-                clearTimeout(timer)
-                reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
-              }
-              const timer = setTimeout(() => {
-                this.abortController?.signal.removeEventListener('abort', abortHandler)
-                resolve()
-              }, waitSec * 1000)
-              this.abortController?.signal.addEventListener('abort', abortHandler, { once: true })
-            })
-          }
-        }
-
-        if (!finalMessage) {
-          throw new Error('Rate limit retries exhausted')
-        }
-
-        // Extract tool_use blocks
-        const toolUseBlocks: ToolUseBlock[] = []
-        for (const block of finalMessage.content) {
-          if (block.type === 'tool_use') {
-            toolUseBlocks.push({
-              type: 'tool_use',
-              id: block.id,
-              name: block.name,
-              input: block.input as Record<string, unknown>,
-            })
-          }
-        }
-
-        // Add assistant message to history
-        this.messages.push({ role: 'assistant', content: finalMessage.content })
-        this.updateUsage(finalMessage.usage)
-
-        // No tool calls → Claude is done
-        if (toolUseBlocks.length === 0) {
-          if (fullText) {
-            yield { type: 'text_complete', text: fullText }
-          }
-          break
-        }
-
-        // Yield text_complete for any text before tool calls
-        if (fullText) {
-          yield { type: 'text_complete', text: fullText }
-        }
-
-        // Fire PreToolUse hooks, check permissions, execute tools
-        const toolResults: Anthropic.Messages.ToolResultBlockParam[] = []
-        const approvedBlocks: ToolUseBlock[] = []
-
-        // Permission gate + hooks — check each tool before execution
-        for (const block of toolUseBlocks) {
-          // Fire PreToolUse hook
-          const preHookResults = await executeHooks('PreToolUse', {
-            event: 'PreToolUse', sessionId: this.id,
-            toolName: block.name, toolInput: block.input,
-          }, this.hookMap)
-          const hookBlocked = preHookResults.some((r) => r.blocked)
-          if (hookBlocked) {
-            const reason = preHookResults.find((r) => r.blocked)?.blockReason || 'Blocked by hook'
-            toolResults.push({
-              type: 'tool_result', tool_use_id: block.id,
-              content: `Hook blocked: ${reason}`, is_error: true,
-            })
-            continue
-          }
-          const decision = await checkPermissionWithClassifier(
-            block.name,
-            block.input,
-            this.permissionMode,
-            this.ruleStore,
-            sdkSettings?.classifierEnabled || false,
-            this.client,
-            fullText.substring(0, 500)
-          )
-
-          if (decision.allowed) {
-            approvedBlocks.push(block)
-            continue
+          // Foreground: yield events from channel
+          for await (const event of channel) {
+            yield event
           }
 
-          if (!decision.requiresDialog) {
-            // Silently denied (blocked command or not in profile)
-            toolResults.push({
-              type: 'tool_result',
-              tool_use_id: block.id,
-              content: `Permission denied: ${decision.reason}`,
-              is_error: true,
-            })
-            continue
+          // Only await the runner if not aborted — otherwise it may hang
+          if (!this.abortController?.signal.aborted) {
+            await runnerTask
           }
 
-          // Show permission dialog and wait for user response
+          // Sync messages from runner state
+          this.messages = [...runner.params.messages] as Anthropic.MessageParam[]
+          break // success — exit retry loop
+
+        } catch (apiErr: unknown) {
+          const apiError = apiErr as Error & {
+            status?: number
+            headers?: Record<string, string>
+            response?: { headers?: { get?: (key: string) => string | null } }
+            error?: { error?: { type?: string }; type?: string }
+          }
+
+          const errorType = apiError.error?.error?.type || apiError.error?.type
+          const isRateLimit = apiError.status === 429 || apiError.status === 529
+            || errorType === 'rate_limit_error'
+            || errorType === 'overloaded_error'
+
+          if (!isRateLimit || retryCount >= MAX_RATE_RETRIES) {
+            throw apiErr
+          }
+
+          console.log('[SDK] API error:', apiError.status, errorType, apiError.message?.substring(0, 200))
+
+          const retryAfterHeader =
+            apiError.headers?.['retry-after'] ||
+            apiError.response?.headers?.get?.('retry-after') ||
+            null
+          const retryAfterSec = retryAfterHeader ? parseFloat(retryAfterHeader) : null
+          const waitSec = retryAfterSec || Math.min(2 ** retryCount * 10, 120)
+
+          console.log(`[SDK] Rate limited — waiting ${waitSec}s (retry-after: ${retryAfterHeader})`)
+
           yield {
-            type: 'permission_request',
-            toolUseId: block.id,
-            toolName: block.name,
-            toolInput: block.input,
-            permissionContent: decision.dialogContent,
+            type: 'text_delta',
+            text: `\n\n> Rate limited (HTTP ${apiError.status || '?'}: ${errorType || 'unknown'}) — retrying in ${Math.ceil(waitSec)}s (attempt ${retryCount + 1}/${MAX_RATE_RETRIES})...\n\n`,
           }
 
-          const userDecision = await new Promise<{ decision: string; scope?: string }>(
-            (resolve) => {
-              this.pendingPermissions.set(block.id, (d, s) => resolve({ decision: d, scope: s }))
+          // Wait with abort support
+          await new Promise<void>((resolve, reject) => {
+            const abortHandler = () => {
+              clearTimeout(timer)
+              reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
             }
-          )
+            const timer = setTimeout(() => {
+              this.abortController?.signal.removeEventListener('abort', abortHandler)
+              resolve()
+            }, waitSec * 1000)
+            this.abortController?.signal.addEventListener('abort', abortHandler, { once: true })
+          })
 
-          if (userDecision.decision === 'allow' || userDecision.decision.startsWith('allow')) {
-            approvedBlocks.push(block)
-            // Save "Allow Always" rule if scope provided
-            if (userDecision.scope) {
-              this.ruleStore.addRule({
-                toolName: block.name,
-                pattern: userDecision.scope,
-                decision: 'allow',
-                description: `Allow ${block.name}(${userDecision.scope})`,
-              })
-            }
-            yield { type: 'permission_response', toolUseId: block.id, permissionDecision: 'allow' }
-          } else {
-            toolResults.push({
-              type: 'tool_result',
-              tool_use_id: block.id,
-              content: 'User denied permission for this operation.',
-              is_error: true,
-            })
-            yield { type: 'permission_response', toolUseId: block.id, permissionDecision: 'deny' }
-          }
+          retryCount++
         }
-
-        // Execute approved tools
-        for await (const toolEvent of executeTools(approvedBlocks, toolMap, context)) {
-          yield toolEvent
-
-          if (toolEvent.type === 'tool_use_result' && toolEvent.toolUseId) {
-            const resultContent =
-              typeof toolEvent.toolResult === 'object' && toolEvent.toolResult !== null
-                ? (toolEvent.toolResult as { content?: string; isError?: boolean })
-                : { content: String(toolEvent.toolResult) }
-
-            toolResults.push({
-              type: 'tool_result',
-              tool_use_id: toolEvent.toolUseId,
-              content:
-                typeof resultContent.content === 'string'
-                  ? resultContent.content
-                  : JSON.stringify(resultContent),
-              is_error: resultContent.isError,
-            })
-
-            // Fire PostToolUse hook
-            const hookEvent = resultContent.isError ? 'PostToolUseFailure' : 'PostToolUse'
-            executeHooks(hookEvent as 'PostToolUse' | 'PostToolUseFailure', {
-              event: hookEvent as 'PostToolUse',
-              sessionId: this.id,
-              toolName: toolEvent.toolName,
-              toolResult: resultContent.content,
-            }, this.hookMap).catch(() => {})
-          }
-        }
-
-        // Add tool results as a user message and loop
-        this.messages.push({ role: 'user', content: toolResults })
       }
 
       // Done
@@ -523,7 +451,6 @@ export class SdkEngine implements AgentEngine {
         },
       }
 
-      // Fire Stop hook
       executeHooks('Stop', { event: 'Stop', sessionId: this.id }, this.hookMap).catch(() => {})
 
       this.status = 'idle'
@@ -592,6 +519,12 @@ export class SdkEngine implements AgentEngine {
       resolve('deny')
     }
     this.pendingPermissions.clear()
+    // Resolve any pending sub-agents with cancellation
+    for (const [, resolve] of this.pendingSubAgents) {
+      resolve({ text: '[Parent cancelled]', engineId: '', usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } })
+    }
+    this.pendingSubAgents.clear()
+    this.events.removeAllListeners()
     // Fire SessionEnd hook and disconnect MCP
     executeHooks('SessionEnd', { event: 'SessionEnd', sessionId: this.id }, this.hookMap).catch(() => {})
     this.mcpManager.disconnectAll().catch(() => {})

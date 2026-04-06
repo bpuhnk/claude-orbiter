@@ -8,7 +8,7 @@ import { CardInput } from './CardInput'
 import { PinnedFiles } from './PinnedFiles'
 import { CardHandles } from './CardHandles'
 import { ResizeGrip } from './ResizeGrip'
-import { useNodeZoom } from './FontScaleControl'
+import { useNodeScale } from './FontScaleControl'
 
 const terminalStatuses = new Set(['completed', 'error', 'stopped'])
 
@@ -25,7 +25,7 @@ export function ClaudeCard({ id }: NodeProps) {
     : 380
   const { size, onResizeStart } = useResizable({ defaultWidth, defaultHeight: 450, initialSize: card?.size, onResizeEnd })
   const wasDead = useRef(false)
-  const zoom = useNodeZoom(id)
+  const scale = useNodeScale(id)
 
   // Keep card expanded when it transitions from alive → dead (e.g. user clicks Stop)
   useEffect(() => {
@@ -50,7 +50,7 @@ export function ClaudeCard({ id }: NodeProps) {
       className={`relative rounded-xl border bg-surface-card shadow-2xl shadow-black/30 transition-opacity duration-300 flex flex-col ${
         isDead && !expanded ? 'opacity-50 border-border-subtle' : 'opacity-100 border-border'
       }`}
-      style={{ width: size.width / zoom, height: isCollapsed ? 'auto' : size.height / zoom, zoom }}
+      style={{ width: size.width, height: isCollapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
     >
       <CardHandles />
 
@@ -62,6 +62,7 @@ export function ClaudeCard({ id }: NodeProps) {
           onDismiss={() => useOrbiterStore.getState().dismissCard(id)}
           onRename={(label) => useOrbiterStore.getState().renameNode(id, label)}
           onZoomToFit={() => useOrbiterStore.getState().zoomToNode(id)}
+          onReset={card.templateId?.includes('planner') ? () => useOrbiterStore.getState().resetCard(id) : undefined}
           alwaysDismissable
         />
       </div>

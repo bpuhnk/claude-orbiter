@@ -16,8 +16,10 @@ import { ClaudeSettingsManager } from './claude-settings-manager'
 import { AutoSaveManager } from './auto-save-manager'
 import { saveSession, loadSession, listSessions, deleteSession } from './session-manager'
 import * as settingsManager from './settings-manager'
+import { registerDatabaseIpcHandlers, cleanupDatabaseConnections } from './database/ipc-handlers'
 import type { SpawnConfig, FileTreeEntry, SessionData, TerminalSpawnConfig } from '../shared/types'
 import type { SettingsScope, RuleType, HookEntry, McpServerConfig } from '../shared/claude-settings-types'
+import type { SubAgentConfig } from './engines/tools/tool-definition'
 
 const sdkEngines = new Map<string, SdkEngine>()
 let manager: ClaudeProcessManager | null = null
@@ -77,6 +79,8 @@ export function registerIpcHandlers(window: BrowserWindow): void {
   autoSaveManager = new AutoSaveManager(window)
   autoSaveManager.start()
 
+  registerDatabaseIpcHandlers()
+
   ipcMain.on('claude:spawn', (_event, config: SpawnConfig) => {
     const processId = manager!.createProcess(config)
     console.log(`[IPC] Created process ${processId}`)
@@ -92,10 +96,25 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     manager!.stop(processId)
   })
 
+  ipcMain.on('claude:permission-response', (_event, processId: string, requestId: string, allow: boolean) => {
+    console.log(`[IPC] permission-response: processId=${processId}, requestId=${requestId}, allow=${allow}`)
+    manager!.respondToPermission(processId, requestId, allow)
+  })
+
   ipcMain.handle('dialog:select-directory', async () => {
     const result = await dialog.showOpenDialog(window, {
       properties: ['openDirectory'],
       title: 'Select Project Directory'
+    })
+    if (result.canceled || result.filePaths.length === 0) return null
+    return result.filePaths[0]
+  })
+
+  ipcMain.handle('dialog:select-file', async (_event, filters?: { name: string; extensions: string[] }[]) => {
+    const result = await dialog.showOpenDialog(window, {
+      properties: ['openFile'],
+      title: 'Select File',
+      filters: filters || [{ name: 'All Files', extensions: ['*'] }],
     })
     if (result.canceled || result.filePaths.length === 0) return null
     return result.filePaths[0]
@@ -460,6 +479,98 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     await writeFile(promptsPath, JSON.stringify(custom, null, 2), 'utf-8')
   })
 
+  // ─── Sub-Agent Spawn Handler ───
+
+  /** Set up a listener on an engine's EventEmitter to handle sub-agent spawn requests */
+  function setupSubAgentHandler(engine: SdkEngine, win: BrowserWindow): void {
+    engine.events.on('sub-agent-spawn', async (payload: {
+      requestId: string
+      parentEngineId: string
+      config: SubAgentConfig
+      depth: number
+    }) => {
+      try {
+        const auth = await resolveAuth()
+        const parentEngine = sdkEngines.get(payload.parentEngineId)
+        if (!parentEngine) {
+          console.error(`[SDK] Sub-agent spawn: parent engine ${payload.parentEngineId} not found`)
+          return
+        }
+
+        // Access parent engine's config for defaults
+        const parentModel = (parentEngine as any).model as string
+        const parentCwd = (parentEngine as any).cwd as string
+        const parentAllowedTools = (parentEngine as any).allowedTools as string[] | undefined
+        const parentPermissionMode = (parentEngine as any).permissionMode as string
+
+        const childEngine = new SdkEngine({
+          auth,
+          model: payload.config.model || parentModel,
+          systemPrompt: payload.config.systemPrompt,
+          cwd: parentCwd,
+          allowedTools: payload.config.tools || parentAllowedTools,
+          maxTurns: payload.config.maxTurns || 10,
+          permissionMode: (parentPermissionMode as 'default' | 'acceptEdits' | 'bypassPermissions') || 'default',
+        })
+
+        sdkEngines.set(childEngine.id, childEngine)
+
+        // Recursively set up sub-agent handling for nested sub-agents
+        setupSubAgentHandler(childEngine, win)
+
+        console.log(`[SDK] Sub-agent spawned: ${childEngine.id} (parent: ${payload.parentEngineId}, depth: ${payload.depth})`)
+
+        // Notify renderer to create a visible card
+        if (!win.isDestroyed()) {
+          win.webContents.send(`sdk:event:${payload.parentEngineId}`, {
+            type: 'sub_agent_spawn',
+            subAgent: {
+              engineId: childEngine.id,
+              parentEngineId: payload.parentEngineId,
+              label: payload.config.label || 'Sub-agent',
+              icon: payload.config.icon,
+              templateId: payload.config.templateId,
+              model: payload.config.model,
+              tools: payload.config.tools,
+              depth: payload.depth,
+            },
+          } as CardEvent)
+        }
+
+        // Run child engine to completion, forwarding all events to the child card
+        let resultText = ''
+        for await (const event of childEngine.sendMessage(payload.config.prompt)) {
+          if (!win.isDestroyed()) {
+            win.webContents.send(`sdk:event:${childEngine.id}`, event)
+          }
+          if (event.type === 'text_delta' && event.text) {
+            resultText += event.text
+          }
+        }
+
+        // Resolve the parent's pending promise with the result
+        const usage = childEngine.getUsage()
+        parentEngine.resolveSubAgent(payload.requestId, {
+          text: resultText,
+          engineId: childEngine.id,
+          usage,
+        })
+
+        console.log(`[SDK] Sub-agent ${childEngine.id} completed (${resultText.length} chars)`)
+        // Child engine stays alive — card persists on canvas for review
+      } catch (err: unknown) {
+        const error = err as Error
+        console.error(`[SDK] Sub-agent spawn error:`, error.message)
+        const parentEngine = sdkEngines.get(payload.parentEngineId)
+        parentEngine?.resolveSubAgent(payload.requestId, {
+          text: `Sub-agent error: ${error.message}`,
+          engineId: '',
+          usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+        })
+      }
+    })
+  }
+
   // ─── SDK Engine ───
 
   ipcMain.handle('sdk:create', async (_event, config: {
@@ -477,6 +588,7 @@ export function registerIpcHandlers(window: BrowserWindow): void {
       maxTurns: config.maxTurns,
     })
     sdkEngines.set(engine.id, engine)
+    setupSubAgentHandler(engine, window)
     console.log(`[SDK] Created engine ${engine.id}`)
     return { engineId: engine.id }
   })
@@ -622,6 +734,7 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     sdkEngines.clear()
     for (const w of watchers.values()) w.close()
     watchers.clear()
+    cleanupDatabaseConnections().catch(() => {})
   })
 
   window.on('closed', () => {
@@ -639,5 +752,6 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     sdkEngines.clear()
     for (const w of watchers.values()) w.close()
     watchers.clear()
+    cleanupDatabaseConnections().catch(() => {})
   })
 }

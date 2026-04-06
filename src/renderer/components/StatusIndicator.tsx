@@ -18,12 +18,12 @@ export function StatusIndicator({ status, size = 'md' }: StatusIndicatorProps) {
   const style = useSettingsStore((s) => s.accessibility.statusIndicatorStyle)
   const config = STATUS_CONFIG[status] || STATUS_CONFIG.completed
 
-  const dotSize = size === 'sm' ? 'h-1.5 w-1.5' : 'h-2.5 w-2.5'
-  const textSize = size === 'sm' ? 'text-[8px]' : 'text-[9px]'
+  const dotSize = size === 'sm' ? 'h-[0.375em] w-[0.375em]' : 'h-[0.625em] w-[0.625em]'
+  const textSize = size === 'sm' ? 'text-[0.5em]' : 'text-[0.5625em]'
 
   if (style === 'color-label') {
     return (
-      <span className="flex items-center gap-1">
+      <span className="flex items-center gap-[0.25em]">
         <span className={`${dotSize} rounded-full ${config.color}`} />
         <span className={`${textSize} text-theme-muted`}>{config.label}</span>
       </span>
@@ -32,7 +32,7 @@ export function StatusIndicator({ status, size = 'md' }: StatusIndicatorProps) {
 
   if (style === 'color-icon') {
     return (
-      <span className="flex items-center gap-0.5">
+      <span className="flex items-center gap-[0.125em]">
         <span className={`${dotSize} rounded-full ${config.color}`} />
         <span className={`${textSize} text-theme-muted leading-none`}>{config.icon}</span>
       </span>

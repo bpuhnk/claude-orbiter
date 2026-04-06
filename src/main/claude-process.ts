@@ -12,6 +12,7 @@ export class ClaudeProcess extends EventEmitter {
   private subAgentDetector = new SubAgentDetector()
   private _sessionId: string | null = null
   private _busy = false
+  private _stdin: import('stream').Writable | null = null
 
   constructor(id: string, config: SpawnConfig) {
     super()
@@ -89,8 +90,8 @@ export class ClaudeProcess extends EventEmitter {
       stdio: ['pipe', 'pipe', 'pipe']
     })
 
-    // Close stdin immediately — we pass input via -p, not stdin
-    this.process.stdin?.end()
+    // Keep stdin open — Claude may ask for permission responses via stdin
+    this._stdin = this.process.stdin ?? null
 
     this.process.stdout?.on('data', (data: Buffer) => {
       const text = data.toString()
@@ -108,6 +109,7 @@ export class ClaudeProcess extends EventEmitter {
       console.log(`[${this.id}] Process exited: code=${code}, signal=${signal}`)
       this.parser.flush()
       this._busy = false
+      this._stdin = null
       this.emit('turn-complete', code, signal)
       this.process = null
     })
@@ -117,6 +119,16 @@ export class ClaudeProcess extends EventEmitter {
       this._busy = false
       this.emit('error', err)
     })
+  }
+
+  respondToPermission(requestId: string, allow: boolean): void {
+    if (!this._stdin) {
+      console.warn(`[${this.id}] No stdin available for permission response`)
+      return
+    }
+    const response = JSON.stringify({ allow, alwaysAllow: false }) + '\n'
+    console.log(`[${this.id}] Permission response for ${requestId}: allow=${allow}`)
+    this._stdin.write(response)
   }
 
   stop(): void {

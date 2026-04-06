@@ -2,8 +2,9 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { type NodeProps } from '@xyflow/react'
 import { useOrbiterStore } from '../../stores/orbiter-store'
+import { useTemplateStore } from '../../stores/template-store'
 import { useResizable } from '../../hooks/useResizable'
-import { FontScaleControl, useNodeZoom } from './FontScaleControl'
+import { FontScaleControl, useNodeScale } from './FontScaleControl'
 import { CardHandles } from './CardHandles'
 import { ResizeGrip } from './ResizeGrip'
 import {
@@ -19,6 +20,7 @@ import {
 import type { FileTreeEntry } from '../../../shared/types'
 import { TUTORIAL_FILE_TREE } from '../Tutorial/tutorialMockData'
 import { CLAUDE_MODELS } from '../../lib/constants'
+import { getEngineType } from '../../../shared/agent-template-types'
 
 const STORAGE_KEY = 'orbiter:claude-terminal-model'
 
@@ -82,7 +84,7 @@ function HeaderDropdown({
         ref={buttonRef}
         onClick={() => setOpen(!open)}
         title={title}
-        className="flex items-center gap-1 px-2 py-1 text-[10px] text-theme-muted hover:text-theme-secondary hover:bg-border-subtle rounded transition flex-shrink-0"
+        className="flex items-center gap-[0.25em] px-[0.5em] py-[0.25em] text-[0.625em] text-theme-muted hover:text-theme-secondary hover:bg-border-subtle rounded transition flex-shrink-0"
       >
         {icon}
       </button>
@@ -100,28 +102,43 @@ function HeaderDropdown({
   )
 }
 
+function DropdownLabel({ label }: { label: string }) {
+  return (
+    <div className="px-[0.75em] pt-[0.5em] pb-[0.25em] text-[0.5625em] font-medium text-theme-faint uppercase tracking-wider">
+      {label}
+    </div>
+  )
+}
+
 function DropdownItem({
   onClick,
   icon,
   label,
   accent,
+  indent,
+  suffix,
 }: {
   onClick: () => void
   icon?: React.ReactNode
   label: string
   accent?: boolean
+  indent?: boolean
+  suffix?: string
 }) {
   return (
     <button
       onClick={onClick}
-      className={`w-full text-left px-3 py-1.5 text-[11px] flex items-center gap-2 transition ${
+      className={`w-full text-left py-[0.375em] text-[0.6875em] flex items-center gap-[0.5em] transition ${
+        indent ? 'pl-[1.75em] pr-[0.75em]' : 'px-[0.75em]'
+      } ${
         accent
           ? 'text-accent hover:text-accent hover:bg-accent/10'
           : 'text-theme-secondary hover:text-theme-primary hover:bg-border-subtle'
       }`}
     >
-      {icon && <span className="w-3.5 h-3.5 flex items-center justify-center shrink-0">{icon}</span>}
-      {label}
+      {icon && <span className="w-[0.875em] h-[0.875em] flex items-center justify-center shrink-0">{icon}</span>}
+      <span className="flex-1">{label}</span>
+      {suffix && <span className="text-[0.5625em] text-theme-faint ml-auto">{suffix}</span>}
     </button>
   )
 }
@@ -137,6 +154,115 @@ function ClaudeIcon({ className }: { className?: string }) {
     <svg viewBox="0 0 512 509.64" fill="currentColor" className={className}>
       <path d="M142.27 316.619l73.655-41.326 1.238-3.589-1.238-1.996-3.589-.001-12.31-.759-42.084-1.138-36.498-1.516-35.361-1.896-8.897-1.895-8.34-10.995.859-5.484 7.482-5.03 10.717.935 23.683 1.617 35.537 2.452 25.782 1.517 38.193 3.968h6.064l.86-2.451-2.073-1.517-1.618-1.517-36.776-24.922-39.81-26.338-20.852-15.166-11.273-7.683-5.687-7.204-2.451-15.721 10.237-11.273 13.75.935 3.513.936 13.928 10.716 29.749 23.027 38.848 28.612 5.687 4.727 2.275-1.617.278-1.138-2.553-4.271-21.13-38.193-22.546-38.848-10.035-16.101-2.654-9.655c-.935-3.968-1.617-7.304-1.617-11.374l11.652-15.823 6.445-2.073 15.545 2.073 6.547 5.687 9.655 22.092 15.646 34.78 24.265 47.291 7.103 14.028 3.791 12.992 1.416 3.968 2.449-.001v-2.275l1.997-26.641 3.69-32.707 3.589-42.084 1.239-11.854 5.863-14.206 11.652-7.683 9.099 4.348 7.482 10.716-1.036 6.926-4.449 28.915-8.72 45.294-5.687 30.331h3.313l3.792-3.791 15.342-20.372 25.782-32.227 11.374-12.789 13.27-14.129 8.517-6.724 16.1-.001 11.854 17.617-5.307 18.199-16.581 21.029-13.75 17.819-19.716 26.54-12.309 21.231 1.138 1.694 2.932-.278 44.536-9.479 24.062-4.347 28.714-4.928 12.992 6.066 1.416 6.167-5.106 12.613-30.71 7.583-36.018 7.204-53.636 12.689-.657.48.758.935 24.164 2.275 10.337.556h25.301l47.114 3.514 12.309 8.139 7.381 9.959-1.238 7.583-18.957 9.655-25.579-6.066-59.702-14.205-20.474-5.106-2.83-.001v1.694l17.061 16.682 31.266 28.233 39.152 36.397 1.997 8.999-5.03 7.102-5.307-.758-34.401-25.883-13.27-11.651-30.053-25.302-1.996-.001v2.654l6.926 10.136 36.574 54.975 1.895 16.859-2.653 5.485-9.479 3.311-10.414-1.895-21.408-30.054-22.092-33.844-17.819-30.331-2.173 1.238-10.515 113.261-4.929 5.788-11.374 4.348-9.478-7.204-5.03-11.652 5.03-23.027 6.066-30.052 4.928-23.886 4.449-29.674 2.654-9.858-.177-.657-2.173.278-22.37 30.71-34.021 45.977-26.919 28.815-6.445 2.553-11.173-5.789 1.037-10.337 6.243-9.2 37.257-47.392 22.47-29.371 14.508-16.961-.101-2.451h-.859l-98.954 64.251-17.618 2.275-7.583-7.103.936-11.652 3.589-3.791 29.749-20.474-.101.102.024.101z" />
     </svg>
+  )
+}
+
+// ─── Spawn Dropdown Content ───
+
+function SpawnDropdownContent({ close, projectPath, cardId }: { close: () => void; projectPath: string; cardId: string }) {
+  const currentModel = getLastModel()
+  const [showClaudeModels, setShowClaudeModels] = useState(false)
+  const [showCliOptions, setShowCliOptions] = useState(false)
+  const allTemplates = useTemplateStore((s) => s.templates)
+  const cliTemplates = allTemplates.filter((t) => getEngineType(t) === 'cli' && t.isBuiltIn)
+
+  return (
+    <>
+      {/* ── Terminal ── */}
+      <DropdownLabel label="Terminal" />
+      <DropdownItem
+        onClick={() => { close(); useOrbiterStore.getState().openTerminal(projectPath, cardId) }}
+        label="Open Shell"
+        icon={<span className="text-[10px] font-mono">&gt;_</span>}
+      />
+      <DropdownItem
+        onClick={() => setShowClaudeModels(!showClaudeModels)}
+        label="Run Claude"
+        icon={<ClaudeIcon className="w-3 h-3" />}
+        suffix={showClaudeModels ? '▾' : '▸'}
+      />
+      {showClaudeModels && CLAUDE_MODELS.map((m) => (
+        <DropdownItem
+          key={m.value}
+          onClick={() => {
+            setLastModel(m.value)
+            close()
+            useOrbiterStore.getState().openTerminal(projectPath, cardId, 'claude', m.value)
+          }}
+          label={m.shortLabel}
+          icon={
+            m.value === currentModel
+              ? <span className="text-accent text-[10px]">&#10003;</span>
+              : <span className="w-3" />
+          }
+          accent={m.value === currentModel}
+          indent
+        />
+      ))}
+
+      {/* ── CLI ── */}
+      <DropdownSeparator />
+      <DropdownLabel label="CLI" />
+      <DropdownItem
+        onClick={() => setShowCliOptions(!showCliOptions)}
+        label="New Claude Card"
+        icon={<ClaudeIcon className="w-3 h-3" />}
+        accent
+        suffix={showCliOptions ? '▾' : '▸'}
+      />
+      {showCliOptions && (
+        <>
+          <DropdownItem
+            onClick={() => { close(); window.api.spawnClaude({ cwd: projectPath, parentCardId: cardId }) }}
+            label="Plain"
+            icon={<span className="w-3" />}
+            indent
+          />
+          {cliTemplates.map((t) => (
+            <DropdownItem
+              key={t.id}
+              onClick={() => {
+                close()
+                useOrbiterStore.getState().spawnCliFromTemplate(t, cardId)
+              }}
+              label={t.name.replace(/^CLI\s+/, '')}
+              icon={<span className="text-[10px]">{t.icon}</span>}
+              indent
+            />
+          ))}
+          <DropdownItem
+            onClick={() => {
+              close()
+              window.dispatchEvent(new CustomEvent('orbiter:open-agent-picker', {
+                detail: { projectId: cardId, engineFilter: 'cli' }
+              }))
+            }}
+            label="More..."
+            icon={<span className="text-[10px]">+</span>}
+            indent
+          />
+        </>
+      )}
+
+      {/* ── SDK ── */}
+      <DropdownSeparator />
+      <DropdownLabel label="SDK" />
+      <DropdownItem
+        onClick={() => { close(); useOrbiterStore.getState().createSdkChat(cardId) }}
+        label="New Chat"
+        icon={<span className="text-[10px]">&#128172;</span>}
+      />
+      <DropdownItem
+        onClick={() => {
+          close()
+          window.dispatchEvent(new CustomEvent('orbiter:open-agent-picker', {
+            detail: { projectId: cardId, engineFilter: 'sdk' }
+          }))
+        }}
+        label="New Agent Card..."
+        icon={<span className="text-[10px]">&#9679;</span>}
+      />
+    </>
   )
 }
 
@@ -184,7 +310,7 @@ export function ProjectCard({ id }: NodeProps) {
   const [renaming, setRenaming] = useState<FileTreeEntry | null>(null)
 
   const isTutorial = project?.isTutorial ?? false
-  const zoom = useNodeZoom(id)
+  const scale = useNodeScale(id)
 
   const refreshTree = useCallback(() => {
     if (!project) return
@@ -272,10 +398,7 @@ export function ProjectCard({ id }: NodeProps) {
   const handleContextMenu = useCallback((e: React.MouseEvent, entry: FileTreeEntry | null, parentPath: string) => {
     e.preventDefault()
     e.stopPropagation()
-    const cardRect = cardRootRef.current?.getBoundingClientRect()
-    const x = cardRect ? e.clientX - cardRect.left : e.clientX
-    const y = cardRect ? e.clientY - cardRect.top : e.clientY
-    setContextMenu({ x, y, entry, parentPath })
+    setContextMenu({ x: e.clientX, y: e.clientY, entry, parentPath })
   }, [])
 
   const handleNewFile = useCallback(async (parentPath: string) => {
@@ -445,27 +568,27 @@ export function ProjectCard({ id }: NodeProps) {
     <div
       ref={cardRootRef}
       className="relative rounded-xl border border-border bg-surface-card shadow-2xl shadow-black/30"
-      style={{ width: size.width / zoom, height: collapsed ? 'auto' : size.height / zoom, zoom }}
+      style={{ width: size.width, height: collapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
     >
       {/* ─── Header (slim) ─── */}
-      <div className="drag-handle__project flex items-center justify-between border-b border-border px-3 py-2 cursor-grab active:cursor-grabbing">
-        <div className="flex items-center gap-2">
-          <span className="text-sm">&#128193;</span>
-          <span className="text-sm font-medium text-theme-primary truncate max-w-[200px]">
+      <div className="drag-handle__project flex items-center justify-between border-b border-border px-[0.75em] py-[0.5em] cursor-grab active:cursor-grabbing">
+        <div className="flex items-center gap-[0.5em]">
+          <span className="text-[0.875em]">&#128193;</span>
+          <span className="text-[0.875em] font-medium text-theme-primary truncate max-w-[12.5em]">
             {project.name}
           </span>
         </div>
-        <div data-tour="project-header" className="flex items-center gap-1 nodrag">
+        <div data-tour="project-header" className="flex items-center gap-[0.25em] nodrag">
           <FontScaleControl nodeId={id} />
-          <div className="w-px h-3 bg-border mx-0.5" />
+          <div className="w-px h-[0.75em] bg-border mx-[0.125em]" />
           {/* Dock */}
           <button
             onClick={() => useOrbiterStore.getState().dockProject(id)}
             title="Dock — collapse all children"
-            className="p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border rounded transition"
+            className="p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border rounded transition"
             aria-label="Dock project"
           >
-            <svg viewBox="0 0 16 16" fill="none" className="w-4 h-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 16 16" fill="none" className="w-[1em] h-[1em]" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M4 2L8 6M12 2L8 6M4 14L8 10M12 14L8 10" />
             </svg>
           </button>
@@ -474,30 +597,30 @@ export function ProjectCard({ id }: NodeProps) {
             data-tour="focus-button"
             onClick={() => useOrbiterStore.getState().enterFocusMode(id)}
             title="Focus Mode"
-            className="p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border rounded transition"
+            className="p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border rounded transition"
             aria-label="Enter focus mode"
           >
-            <svg viewBox="0 0 16 16" fill="none" className="w-4 h-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 16 16" fill="none" className="w-[1em] h-[1em]" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4" />
             </svg>
           </button>
           {/* Collapse */}
           <button
             onClick={() => setCollapsed(!collapsed)}
-            className="p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border rounded transition"
+            className="p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border rounded transition"
             title={collapsed ? 'Expand' : 'Collapse'}
             aria-label={collapsed ? 'Expand card' : 'Collapse card'}
           >
-            <ChevronIcon collapsed={collapsed} className="w-4 h-4" />
+            <ChevronIcon collapsed={collapsed} className="w-[1em] h-[1em]" />
           </button>
           {/* Close */}
           <button
             onClick={() => useOrbiterStore.getState().dismissProject(id)}
             title="Close Project"
-            className="p-1 text-theme-faint hover:text-status-error hover:bg-status-error/10 rounded transition"
+            className="p-[0.25em] text-theme-faint hover:text-status-error hover:bg-status-error/10 rounded transition"
             aria-label="Close project"
           >
-            <svg viewBox="0 0 16 16" fill="none" className="w-4 h-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <svg viewBox="0 0 16 16" fill="none" className="w-[1em] h-[1em]" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <path d="M4 4l8 8M12 4l-8 8" />
             </svg>
           </button>
@@ -505,10 +628,10 @@ export function ProjectCard({ id }: NodeProps) {
       </div>
 
       {/* ─── Action Toolbar (always visible) ─── */}
-      <div className="nodrag flex items-center gap-1 px-2 py-1.5 border-b border-border-subtle overflow-visible relative z-10">
+      <div data-tour="project-toolbar" className="nodrag flex items-center gap-[0.25em] px-[0.5em] py-[0.375em] border-b border-border-subtle overflow-visible relative z-10">
         <button
           onClick={() => useOrbiterStore.getState().openQuickCommands(id)}
-          className="flex items-center gap-1 px-2 py-1 text-[10px] text-theme-muted hover:text-theme-secondary hover:bg-border-subtle rounded transition flex-shrink-0"
+          className="flex items-center gap-[0.25em] px-[0.5em] py-[0.25em] text-[0.625em] text-theme-muted hover:text-theme-secondary hover:bg-border-subtle rounded transition flex-shrink-0"
           aria-label="Quick Commands"
         >
           <span>&#9881;</span>
@@ -516,88 +639,34 @@ export function ProjectCard({ id }: NodeProps) {
         </button>
 
         <HeaderDropdown
-          title="Terminal & Claude"
+          title="Spawn"
           icon={
-            <span className="flex items-center gap-1 text-[10px]">
+            <span className="flex items-center gap-[0.25em]">
               <span className="font-mono font-bold">&gt;_</span>
-              <span>Terminal</span>
+              <span>Spawn</span>
             </span>
           }
         >
-          {(close) => {
-            const currentModel = getLastModel()
-            return (
-              <>
-                <DropdownItem
-                  onClick={() => { close(); useOrbiterStore.getState().openTerminal(project.path, id) }}
-                  label="Terminal"
-                  icon={<span className="text-[10px] font-mono">&gt;_</span>}
-                />
-                <DropdownSeparator />
-                {CLAUDE_MODELS.map((m) => (
-                  <DropdownItem
-                    key={m.value}
-                    onClick={() => {
-                      setLastModel(m.value)
-                      close()
-                      useOrbiterStore.getState().openTerminal(project.path, id, 'claude', m.value)
-                    }}
-                    label={`Claude ${m.shortLabel}`}
-                    icon={
-                      m.value === currentModel
-                        ? <span className="text-accent text-[10px]">&#10003;</span>
-                        : <span className="w-3" />
-                    }
-                    accent={m.value === currentModel}
-                  />
-                ))}
-                <DropdownSeparator />
-                <DropdownItem
-                  onClick={() => { close(); window.api.spawnClaude({ cwd: project.path, parentCardId: id }) }}
-                  label="Claude Card"
-                  icon={
-                    <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3" stroke="currentColor" strokeWidth="1.2">
-                      <circle cx="8" cy="8" r="3" />
-                      <ellipse cx="8" cy="8" rx="7" ry="3" transform="rotate(-30 8 8)" />
-                    </svg>
-                  }
-                  accent
-                />
-                <DropdownSeparator />
-                <DropdownItem
-                  onClick={() => { close(); useOrbiterStore.getState().createSdkChat(id) }}
-                  label="New Chat (SDK)"
-                  icon={<span className="text-[10px]">&#128172;</span>}
-                />
-                <DropdownItem
-                  onClick={() => {
-                    close()
-                    window.dispatchEvent(new CustomEvent('orbiter:open-agent-picker', { detail: { projectId: id } }))
-                  }}
-                  label="New Agent Card..."
-                  icon={<span className="text-[10px]">&#9679;</span>}
-                />
-              </>
-            )
-          }}
+          {(close) => <SpawnDropdownContent close={close} projectPath={project.path} cardId={id} />}
         </HeaderDropdown>
 
         <button
-          onClick={() => useOrbiterStore.getState().openBrowser('http://localhost:3000', id)}
-          className="flex items-center gap-1 px-2 py-1 text-[10px] text-theme-muted hover:text-theme-secondary hover:bg-border-subtle rounded transition flex-shrink-0"
-          aria-label="Open Browser"
+          onClick={() => useOrbiterStore.getState().openDatabaseCard(id)}
+          className="flex items-center gap-[0.25em] px-[0.5em] py-[0.25em] text-[0.625em] text-theme-muted hover:text-theme-secondary hover:bg-border-subtle rounded transition flex-shrink-0"
+          aria-label="Open Database"
         >
-          <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="8" cy="8" r="5" />
-            <path d="M3 8h10M8 3c-1.5 2-1.5 8 0 10M8 3c1.5 2 1.5 8 0 10" />
+          <svg viewBox="0 0 16 16" fill="none" className="w-[0.75em] h-[0.75em]" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <ellipse cx="8" cy="4" rx="5" ry="2" />
+            <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4" />
+            <path d="M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" />
           </svg>
-          <span>Browser</span>
+          <span>Database</span>
         </button>
 
         <HeaderDropdown
           title="File actions"
           icon={
-            <span className="flex items-center gap-1 text-[10px]">
+            <span className="flex items-center gap-[0.25em]">
               <span>&#128193;</span>
               <span>Files</span>
             </span>
@@ -634,10 +703,10 @@ export function ProjectCard({ id }: NodeProps) {
       </div>
 
       {!collapsed && (
-        <div className="flex flex-col" style={{ height: 'calc(100% - 77px)' }}>
+        <div className="flex flex-col" style={{ height: 'calc(100% - 4.8125em)' }}>
           {/* Search */}
-          <div className="nodrag flex items-center gap-1.5 px-2 py-1.5 border-b border-border-subtle">
-            <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3 flex-shrink-0 text-theme-faint" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <div className="nodrag flex items-center gap-[0.375em] px-[0.5em] py-[0.375em] border-b border-border-subtle">
+            <svg viewBox="0 0 16 16" fill="none" className="w-[0.75em] h-[0.75em] flex-shrink-0 text-theme-faint" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="7" cy="7" r="4.5" />
               <path d="M10.5 10.5L14 14" />
             </svg>
@@ -646,14 +715,14 @@ export function ProjectCard({ id }: NodeProps) {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter files..."
-              className="flex-1 bg-transparent text-xs text-theme-secondary placeholder:text-theme-faint outline-none font-mono min-w-0"
+              className="flex-1 bg-transparent text-[0.75em] text-theme-secondary placeholder:text-theme-faint outline-none font-mono min-w-0"
             />
             {search && (
               <button
                 onClick={() => setSearch('')}
                 className="text-theme-faint hover:text-theme-muted transition flex-shrink-0"
               >
-                <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <svg viewBox="0 0 16 16" fill="none" className="w-[0.75em] h-[0.75em]" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                   <path d="M4 4l8 8M12 4l-8 8" />
                 </svg>
               </button>
@@ -661,7 +730,7 @@ export function ProjectCard({ id }: NodeProps) {
             <button
               onClick={() => setShowHidden(!showHidden)}
               title={showHidden ? 'Hide dotfiles' : 'Show dotfiles'}
-              className={`flex-shrink-0 px-1 py-0.5 rounded text-[10px] font-mono font-bold transition ${
+              className={`flex-shrink-0 px-[0.25em] py-[0.125em] rounded text-[0.625em] font-mono font-bold transition ${
                 showHidden
                   ? 'text-accent bg-accent/10 hover:text-accent'
                   : 'text-theme-faint hover:text-theme-muted hover:bg-border-subtle'
@@ -672,7 +741,7 @@ export function ProjectCard({ id }: NodeProps) {
           </div>
 
           <div
-            className="nodrag nowheel overflow-y-auto px-2 py-2 text-xs font-mono flex-1 min-h-0"
+            className="nodrag nowheel overflow-y-auto px-[0.5em] py-[0.5em] text-[0.75em] font-mono flex-1 min-h-0"
             onContextMenu={(e) => handleContextMenu(e, null, project.path)}
           >
             {loading ? (

@@ -46,13 +46,3 @@ export function assembleToolPool(allowedTools?: string[]): ToolDefinition[] {
     .filter((t): t is ToolDefinition => t !== undefined)
 }
 
-/** Build API tool definitions from a tool pool (sent to Claude) */
-export function buildApiToolDefinitions(
-  tools: ToolDefinition[]
-): Array<{ name: string; description: string; input_schema: unknown }> {
-  return tools.map((t) => ({
-    name: t.name,
-    description: t.description,
-    input_schema: t.inputSchema,
-  }))
-}

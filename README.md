@@ -25,8 +25,10 @@ A desktop application for visual orchestration of Claude AI agents. Spawn, manag
 
 **SDK Tool Execution**
 - 10 native tools: Read, Glob, Grep, Edit, Write, Bash, WebFetch, WebSearch, AskUserQuestion, Agent (sub-agents)
-- Agentic loop: API call → tool_use detection → local execution → tool_result → repeat
-- Concurrency partitioning: read-only tools run in parallel, write tools run serially
+- Powered by Anthropic's `BetaToolRunner` — SDK-native agentic loop with streaming, iteration limits, and automatic tool dispatch
+- Tool adapter layer wraps each tool's `run()` with permission checks, hooks, sandbox enforcement, and CardEvent emission
+- Concurrency partitioning via shared mutex: read-only tools run in parallel, write tools run serially
+- CardEventChannel bridges tool execution callbacks with the engine's AsyncGenerator yield
 - Bash security classifier: safe/normal/dangerous/blocked command classification
 - Atomic file writes (temp file → rename) for Edit and Write tools
 
@@ -72,6 +74,20 @@ A desktop application for visual orchestration of Claude AI agents. Spawn, manag
 - Configurable compaction model (same as card or Haiku for cost savings)
 - Extended thinking support with configurable token budget
 
+**Database Cards**
+- Three card types: DatabaseCard (connect + schema browser), QueryCard (tabbed SQL editor + results grid), TableCard (paginated data viewer/editor)
+- Three drivers: PostgreSQL (pg), MySQL (mysql2), SQLite (better-sqlite3) with unified DriverAdapter interface
+- Tabbed QueryCard — each query tab has its own Monaco editor model, AG Grid results pane, and independent execution; tabs labeled `query-1.sql`, `query-2.sql`, etc.
+- Schema tree with lazy-loaded columns, context menu (Select Top 100, Run Query, Edit Table, Show Indexes, Copy Name)
+- Inline data editing in TableCard with dirty row tracking, save/discard, and primary key-based UPDATE statements
+- Cross-driver SQL portability: parameterized queries (`$N` for PG, `?` for MySQL/SQLite), portable SQL builders
+- Query classifier: read/write/ddl/admin classification with permission enforcement matrix
+- Read-only mode enforced per-connection via session settings
+- Credential lifecycle: persist session (card survives restart), persist credentials (encrypted via Electron safeStorage or in-memory)
+- IPv4 DNS resolution for IPv6-only hostnames (Supabase compatibility)
+- AG Grid Community v35 with dark theme, custom scrollbars, column separators
+- 60+ tests covering query classification, SQL utilities, and permission enforcement
+
 **Browser & DevTools Cards**
 - Embedded webview for localhost dev server previews
 - Viewport preset picker: 7 device presets + custom sizes + orientation toggle + save custom
@@ -100,8 +116,8 @@ A desktop application for visual orchestration of Claude AI agents. Spawn, manag
 
 **Canvas Workspace**
 - Drag, resize, and arrange cards freely on a ReactFlow canvas
-- Visual connections between projects, agents, terminals, browsers, and DevTools
-- Cascade close: terminal→browser→DevTools, project→everything
+- Visual connections between projects, agents, terminals, browsers, DevTools, and database cards
+- Cascade close: terminal→browser→DevTools, project→everything, database→query/table cards
 - SafeNode wrapper prevents hooks violations on card deletion
 - Interaction-aware streaming buffer — zero re-renders during canvas drag
 - Canvas decoupled from card content (only re-renders on add/remove/move)
@@ -127,8 +143,9 @@ A desktop application for visual orchestration of Claude AI agents. Spawn, manag
 - File tree browser with context menu including "Open Preview" for markdown files
 - Tab context menu: Close, Close Others, Close All, Copy Path, Open Preview/Source
 - Editor with "Saved" flash indicator and markdown preview rendering
-- Session persistence (cards, connections, conversations, font scales, themes)
+- Session persistence (cards, connections, conversations, font scales, themes, database cards with query tabs)
 - Browsers and DevTools intentionally not persisted (servers stop on restart)
+- Database cards auto-reconnect on session restore (if credentials persisted)
 
 **Integrated Terminals**
 - Ctrl+Shift+C/V for copy/paste, right-click to copy selection
@@ -202,8 +219,9 @@ Claude Orbiter
 │   │   ├── sdk-engine.ts          — Direct API engine with agentic loop
 │   │   ├── tools/
 │   │   │   ├── tool-definition.ts — ToolDefinition, ToolContext, ToolResult interfaces
-│   │   │   ├── tool-registry.ts   — Tool lookup, pool assembly, API schema builder
-│   │   │   ├── tool-executor.ts   — Dispatch with concurrency partitioning + sandbox
+│   │   │   ├── tool-registry.ts   — Tool lookup, pool assembly
+│   │   │   ├── tool-adapter.ts    — Wraps tools as BetaRunnableTool for SDK runner
+│   │   │   ├── card-event-channel.ts — Push-based async iterable bridging tools ↔ engine
 │   │   │   ├── permission-checker.ts — 5-gate permission model
 │   │   │   ├── permission-classifier.ts — AI-based auto-approve (Haiku)
 │   │   │   ├── permission-rules.ts — Session-scoped allow/deny rules
@@ -218,11 +236,22 @@ Claude Orbiter
 │   ├── file-server.ts             — HTTP static file server
 │   ├── settings-manager.ts        — Orbiter settings with deep merge
 │   ├── claude-settings-manager.ts — Claude Code settings (3 scopes)
+│   ├── database/
+│   │   ├── connection-manager.ts  — Connection pool, credential lifecycle, permission enforcement
+│   │   ├── driver-adapter.ts      — DriverAdapter interface + factory (PG, MySQL, SQLite)
+│   │   ├── drivers/               — postgresql.ts, mysql.ts, sqlite.ts
+│   │   ├── query-classifier.ts    — SQL statement classification (read/write/ddl/admin)
+│   │   └── ipc-handlers.ts        — db:* IPC handlers with input validation
 │   ├── auto-save-manager.ts       — Timer, rolling backups, crash recovery
-│   └── ipc-handlers.ts            — 60+ IPC channel handlers
+│   └── ipc-handlers.ts            — 70+ IPC channel handlers
+│
+├── Shared
+│   ├── types.ts                   — OrbiterAPI, CardEvent, SessionData interfaces
+│   ├── database-types.ts          — DatabaseConfig, QueryTab, SchemaInfo, ColumnInfo, QueryResult
+│   └── sql-utils.ts               — Portable SQL builders (quoteIdent, buildPagedSelect, buildUpdateStatement)
 │
 ├── Preload
-│   └── index.ts                   — contextBridge API (SDK, auth, templates, prompts, DevTools)
+│   └── index.ts                   — contextBridge API (SDK, auth, templates, prompts, DevTools, db)
 │
 └── Renderer (React + Zustand)
     ├── stores/
@@ -233,7 +262,8 @@ Claude Orbiter
     │   └── pipeline-store.ts      — Handoff connections, queuing, fan-out, feedback loops
     ├── components/
     │   ├── Card/                  — ClaudeCard, ProjectCard, TerminalCard, EditorCard,
-    │   │                            BrowserCard, DevToolsCard, SafeNode wrapper,
+    │   │                            BrowserCard, DevToolsCard, DatabaseCard, QueryCard,
+    │   │                            TableCard, DataGrid, SchemaTree, SafeNode wrapper,
     │   │                            PermissionDialog, AskUserWidget, PipelineIndicator,
     │   │                            QueueIndicator, HandoffContextMenu
     │   ├── AgentCards/            — AgentTemplatePicker, AgentEditor, ToolSelector
@@ -260,6 +290,8 @@ Claude Orbiter
 | Terminal | xterm.js 5.5, node-pty 1.0 |
 | AI SDK | @anthropic-ai/sdk 0.82 |
 | MCP | @modelcontextprotocol/sdk 1.29 |
+| Data Grid | AG Grid Community 35 |
+| Database | pg (PostgreSQL), mysql2 (MySQL), better-sqlite3 (SQLite) |
 | Tokenizer | js-tiktoken 1.0 |
 | State | Zustand 5 |
 | Styling | Tailwind CSS 3 |

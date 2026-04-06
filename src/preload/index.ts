@@ -15,8 +15,16 @@ const api: OrbiterAPI = {
     ipcRenderer.send('claude:stop', processId)
   },
 
+  respondToCliPermission: (processId: string, requestId: string, allow: boolean) => {
+    ipcRenderer.send('claude:permission-response', processId, requestId, allow)
+  },
+
   selectDirectory: () => {
     return ipcRenderer.invoke('dialog:select-directory')
+  },
+
+  selectFile: (filters?: { name: string; extensions: string[] }[]) => {
+    return ipcRenderer.invoke('dialog:select-file', filters)
   },
 
   listDirectory: (dirPath: string, depth?: number, showHidden?: boolean) => {
@@ -282,6 +290,32 @@ const api: OrbiterAPI = {
     }
     ipcRenderer.on(channel, handler)
     return () => ipcRenderer.removeListener(channel, handler)
+  },
+
+  // Database
+  db: {
+    connect: (req: import('../shared/database-types').DbConnectRequest) =>
+      ipcRenderer.invoke('db:connect', req),
+    disconnect: (connectionId: string) =>
+      ipcRenderer.invoke('db:disconnect', connectionId),
+    testConnection: (config: import('../shared/database-types').DatabaseConfig, password?: string) =>
+      ipcRenderer.invoke('db:test-connection', config, password),
+    getSchemas: (connectionId: string) =>
+      ipcRenderer.invoke('db:get-schemas', connectionId),
+    getTables: (connectionId: string, schema?: string) =>
+      ipcRenderer.invoke('db:get-tables', connectionId, schema),
+    getColumns: (connectionId: string, table: string, schema?: string) =>
+      ipcRenderer.invoke('db:get-columns', connectionId, table, schema),
+    getIndexes: (connectionId: string, table: string, schema?: string) =>
+      ipcRenderer.invoke('db:get-indexes', connectionId, table, schema),
+    getConstraints: (connectionId: string, table: string, schema?: string) =>
+      ipcRenderer.invoke('db:get-constraints', connectionId, table, schema),
+    getPrimaryKeys: (connectionId: string, table: string, schema?: string) =>
+      ipcRenderer.invoke('db:get-primary-keys', connectionId, table, schema),
+    executeQuery: (connectionId: string, sql: string, params?: unknown[]) =>
+      ipcRenderer.invoke('db:execute-query', connectionId, sql, params),
+    cancelQuery: (connectionId: string, queryId: string) =>
+      ipcRenderer.invoke('db:cancel-query', connectionId, queryId),
   },
 
   // Claude Settings (Claude Code's own settings files)

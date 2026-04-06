@@ -67,13 +67,17 @@ export const ARTIFACT_PATTERNS: Record<ArtifactType, RegExp[]> = {
   documentation: [/^#\s+/m],
 }
 
+// Neutral context framing — no directives. The destination card's system prompt
+// determines what to do with the content. These just label the source role.
 export const TEMPLATE_TRANSFORMS: Record<string, string> = {
-  planner: 'Implement the following plan step by step:\n\n{content}',
-  reviewer: 'Address the following review findings:\n\n{content}',
-  'security-auditor': 'Fix the following security issues in order of severity:\n\n{content}',
-  debugger: 'The root cause has been identified. Fix the following issue:\n\n{content}',
-  'test-writer': 'The following tests were written. Review and verify they pass:\n\n{content}',
-  researcher: 'Based on the following research, proceed with implementation:\n\n{content}',
+  planner: '{content}',
+  'cli-planner': '{content}',
+  reviewer: 'The following review findings were produced by the previous agent:\n\n{content}',
+  'security-auditor': 'The following security audit findings were produced by the previous agent:\n\n{content}',
+  debugger: 'The following diagnosis was produced by the previous agent:\n\n{content}',
+  'test-writer': 'The following test output was produced by the previous agent:\n\n{content}',
+  researcher: 'The following research was produced by the previous agent:\n\n{content}',
+  documenter: 'The following documentation was produced by the previous agent:\n\n{content}',
 }
 
 export const LOOP_EXIT_PATTERNS = [

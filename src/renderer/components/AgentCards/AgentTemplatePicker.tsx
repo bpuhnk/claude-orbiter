@@ -2,28 +2,35 @@ import { useState, useMemo } from 'react'
 import { useTemplateStore } from '../../stores/template-store'
 import { TemplateCard } from './TemplateCard'
 import type { AgentTemplate } from '../../../shared/agent-template-types'
+import { getEngineType } from '../../../shared/agent-template-types'
 
 interface AgentTemplatePickerProps {
   onSelect: (template: AgentTemplate) => void
   onCreateCustom: () => void
   onClose: () => void
+  initialEngineFilter?: 'all' | 'sdk' | 'cli'
 }
 
-export function AgentTemplatePicker({ onSelect, onCreateCustom, onClose }: AgentTemplatePickerProps) {
+export function AgentTemplatePicker({ onSelect, onCreateCustom, onClose, initialEngineFilter }: AgentTemplatePickerProps) {
   const templates = useTemplateStore((s) => s.templates)
   const [search, setSearch] = useState('')
+  const [engineFilter, setEngineFilter] = useState<'all' | 'sdk' | 'cli'>(initialEngineFilter ?? 'all')
 
   const filtered = useMemo(() => {
-    if (!search) return templates
+    let result = templates
+    if (engineFilter !== 'all') {
+      result = result.filter((t) => getEngineType(t) === engineFilter)
+    }
+    if (!search) return result
     const q = search.toLowerCase()
-    return templates.filter(
+    return result.filter(
       (t) =>
         t.name.toLowerCase().includes(q) ||
         t.description.toLowerCase().includes(q) ||
         t.category.toLowerCase().includes(q) ||
         t.tools.some((tool) => tool.toLowerCase().includes(q))
     )
-  }, [templates, search])
+  }, [templates, search, engineFilter])
 
   const recent = useMemo(
     () =>
@@ -42,7 +49,7 @@ export function AgentTemplatePicker({ onSelect, onCreateCustom, onClose }: Agent
       catMap.get(cat)!.push(t)
     }
     // Order: General, Planning, Coding, Analysis, Research, then Custom
-    const order = ['General', 'Planning', 'Coding', 'Analysis', 'Research', 'Setup', 'Debug', 'Custom']
+    const order = ['General', 'Planning', 'Coding', 'Analysis', 'Research', 'CLI', 'Setup', 'Debug', 'Custom']
     return [...catMap.entries()].sort(
       (a, b) => (order.indexOf(a[0]) ?? 99) - (order.indexOf(b[0]) ?? 99)
     )
@@ -56,7 +63,7 @@ export function AgentTemplatePicker({ onSelect, onCreateCustom, onClose }: Agent
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
-          <h2 className="text-sm font-medium text-theme-primary">New Agent Card</h2>
+          <h2 className="text-sm font-medium text-theme-primary">New from Template</h2>
           <button
             onClick={onClose}
             className="rounded p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
@@ -67,8 +74,8 @@ export function AgentTemplatePicker({ onSelect, onCreateCustom, onClose }: Agent
           </button>
         </div>
 
-        {/* Search */}
-        <div className="px-4 py-2 border-b border-border-subtle">
+        {/* Search + engine filter */}
+        <div className="px-4 py-2 border-b border-border-subtle space-y-2">
           <input
             type="text"
             value={search}
@@ -77,6 +84,21 @@ export function AgentTemplatePicker({ onSelect, onCreateCustom, onClose }: Agent
             className="w-full rounded border border-border bg-surface-elevated px-3 py-1.5 text-xs text-theme-primary placeholder-theme-muted outline-none focus:border-accent"
             autoFocus
           />
+          <div className="flex gap-1">
+            {(['all', 'sdk', 'cli'] as const).map((f) => (
+              <button
+                key={f}
+                onClick={() => setEngineFilter(f)}
+                className={`rounded px-2.5 py-0.5 text-[10px] font-medium transition ${
+                  engineFilter === f
+                    ? 'bg-accent text-white'
+                    : 'border border-border text-theme-muted hover:text-theme-secondary hover:border-accent/50'
+                }`}
+              >
+                {f === 'all' ? 'All' : f.toUpperCase()}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Template list */}

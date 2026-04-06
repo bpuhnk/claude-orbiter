@@ -8,7 +8,7 @@ import { useResizable } from '../../hooks/useResizable'
 import { useMonacoEditor } from '../../hooks/useMonacoEditor'
 import { CardHandles } from './CardHandles'
 import { ResizeGrip } from './ResizeGrip'
-import { FontScaleControl, useNodeZoom } from './FontScaleControl'
+import { FontScaleControl, useNodeScale } from './FontScaleControl'
 import type { EditorTab } from '../../../shared/types'
 
 function ChevronIcon({ collapsed, className }: { collapsed: boolean; className?: string }) {
@@ -92,7 +92,7 @@ function ImageViewer({ filePath }: { filePath: string }) {
 
   if (error) {
     return (
-      <div className="flex-1 flex items-center justify-center text-theme-muted text-xs">
+      <div className="flex-1 flex items-center justify-center text-theme-muted text-[0.75em]">
         {error}
       </div>
     )
@@ -100,7 +100,7 @@ function ImageViewer({ filePath }: { filePath: string }) {
 
   if (!dataUrl) {
     return (
-      <div className="flex-1 flex items-center justify-center text-theme-muted text-xs">
+      <div className="flex-1 flex items-center justify-center text-theme-muted text-[0.75em]">
         Loading...
       </div>
     )
@@ -109,10 +109,10 @@ function ImageViewer({ filePath }: { filePath: string }) {
   return (
     <div className="nodrag nowheel flex-1 min-h-0 flex flex-col">
       {/* Toolbar */}
-      <div className="flex items-center gap-1 px-2 py-1 border-b border-border-subtle flex-shrink-0">
+      <div className="flex items-center gap-[0.25em] px-[0.5em] py-[0.25em] border-b border-border-subtle flex-shrink-0">
         <button
           onClick={() => setZoom((z) => Math.min(z * 1.25, 20))}
-          className="px-1.5 py-0.5 rounded text-[10px] text-theme-muted hover:text-theme-secondary hover:bg-border transition"
+          className="px-[0.375em] py-[0.125em] rounded text-[0.625em] text-theme-muted hover:text-theme-secondary hover:bg-border transition"
           title="Zoom in"
           aria-label="Zoom in"
         >
@@ -120,7 +120,7 @@ function ImageViewer({ filePath }: { filePath: string }) {
         </button>
         <button
           onClick={() => setZoom((z) => Math.max(z * 0.8, 0.1))}
-          className="px-1.5 py-0.5 rounded text-[10px] text-theme-muted hover:text-theme-secondary hover:bg-border transition"
+          className="px-[0.375em] py-[0.125em] rounded text-[0.625em] text-theme-muted hover:text-theme-secondary hover:bg-border transition"
           title="Zoom out"
           aria-label="Zoom out"
         >
@@ -128,13 +128,13 @@ function ImageViewer({ filePath }: { filePath: string }) {
         </button>
         <button
           onClick={resetView}
-          className="px-1.5 py-0.5 rounded text-[10px] text-theme-muted hover:text-theme-secondary hover:bg-border transition"
+          className="px-[0.375em] py-[0.125em] rounded text-[0.625em] text-theme-muted hover:text-theme-secondary hover:bg-border transition"
           title="Reset view"
           aria-label="Reset view"
         >
           Fit
         </button>
-        <span className="text-[10px] text-theme-faint ml-1">{Math.round(zoom * 100)}%</span>
+        <span className="text-[0.625em] text-theme-faint ml-[0.25em]">{Math.round(zoom * 100)}%</span>
       </div>
 
       {/* Image canvas */}
@@ -166,17 +166,19 @@ function ImageViewer({ filePath }: { filePath: string }) {
 }
 
 // Extracted so useMonacoEditor hook only runs when not in focus mode
-function EditorContent({ editorId, tabs, activeTabIndex, onDirtyChange }: {
+function EditorContent({ editorId, tabs, activeTabIndex, onDirtyChange, scale }: {
   editorId: string
   tabs: EditorTab[]
   activeTabIndex: number
   onDirtyChange: (filePath: string, dirty: boolean) => void
+  scale?: number
 }) {
   const { containerRef, cursorPosition, conflictFile, resolveConflict, savedFlash } = useMonacoEditor({
     editorId,
     tabs,
     activeTabIndex,
     onDirtyChange,
+    scale,
   })
 
   const activeTab = tabs[activeTabIndex]
@@ -189,7 +191,7 @@ function EditorContent({ editorId, tabs, activeTabIndex, onDirtyChange }: {
     return (
       <>
         <MarkdownPreview filePath={activeTab.filePath} />
-        <div className="nodrag flex items-center justify-between px-3 py-1 border-t border-border-subtle text-[10px] text-theme-muted">
+        <div className="nodrag flex items-center justify-between px-[0.75em] py-[0.25em] border-t border-border-subtle text-[0.625em] text-theme-muted">
           <span>Preview: {activeTab.fileName}</span>
           <span>Markdown</span>
         </div>
@@ -201,17 +203,17 @@ function EditorContent({ editorId, tabs, activeTabIndex, onDirtyChange }: {
     <>
       {/* Conflict banner */}
       {conflictFile && (
-        <div className="nodrag flex items-center gap-2 px-3 py-1.5 bg-yellow-500/10 border-b border-yellow-500/20 text-[11px] text-yellow-300">
+        <div className="nodrag flex items-center gap-[0.5em] px-[0.75em] py-[0.375em] bg-yellow-500/10 border-b border-yellow-500/20 text-[0.6875em] text-yellow-300">
           <span className="flex-1 truncate">File changed on disk: {conflictFile.split('/').pop()}</span>
           <button
             onClick={() => resolveConflict('reload')}
-            className="px-2 py-0.5 rounded bg-yellow-500/20 hover:bg-yellow-500/30 text-yellow-200 transition"
+            className="px-[0.5em] py-[0.125em] rounded bg-yellow-500/20 hover:bg-yellow-500/30 text-yellow-200 transition"
           >
             Reload
           </button>
           <button
             onClick={() => resolveConflict('keep')}
-            className="px-2 py-0.5 rounded bg-border-subtle hover:bg-border text-theme-tertiary transition"
+            className="px-[0.5em] py-[0.125em] rounded bg-border-subtle hover:bg-border text-theme-tertiary transition"
           >
             Keep mine
           </button>
@@ -227,8 +229,8 @@ function EditorContent({ editorId, tabs, activeTabIndex, onDirtyChange }: {
       </div>
 
       {/* Status bar */}
-      <div className="nodrag flex items-center justify-between px-3 py-1 border-t border-border-subtle text-[10px] text-theme-muted">
-        <div className="flex items-center gap-3">
+      <div className="nodrag flex items-center justify-between px-[0.75em] py-[0.25em] border-t border-border-subtle text-[0.625em] text-theme-muted">
+        <div className="flex items-center gap-[0.75em]">
           {activeTab && (
             <>
               <span className="text-theme-muted">{activeTab.language}</span>
@@ -236,9 +238,9 @@ function EditorContent({ editorId, tabs, activeTabIndex, onDirtyChange }: {
             </>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-[0.5em]">
           {savedFlash && (
-            <span className="text-status-success text-[10px]">Saved</span>
+            <span className="text-status-success text-[0.625em]">Saved</span>
           )}
           <span>UTF-8</span>
         </div>
@@ -262,7 +264,7 @@ export function EditorCard({ id }: NodeProps) {
     useOrbiterStore.getState().markEditorDirty(id, filePath, dirty)
   }, [id])
 
-  const zoom = useNodeZoom(id)
+  const scale = useNodeScale(id)
 
   if (!editor) return null
 
@@ -273,18 +275,18 @@ export function EditorCard({ id }: NodeProps) {
       className={`relative rounded-xl border bg-surface-card shadow-2xl shadow-black/30 flex flex-col overflow-hidden ${
         isActive ? 'border-accent' : 'border-border'
       }`}
-      style={{ width: size.width / zoom, height: collapsed ? 'auto' : size.height / zoom, zoom }}
+      style={{ width: size.width, height: collapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
       onMouseDown={() => { if (!isActive) useOrbiterStore.getState().setActiveEditor(id) }}
     >
       <CardHandles />
 
       {/* Header with tabs */}
-      <div className="drag-handle__editor flex items-center border-b border-border cursor-grab active:cursor-grabbing min-h-[32px]">
+      <div className="drag-handle__editor flex items-center border-b border-border cursor-grab active:cursor-grabbing min-h-[2em]">
         <div className="flex-1 flex items-center min-w-0 overflow-x-auto scrollbar-none">
           {editor.tabs.map((tab, i) => (
             <div
               key={tab.filePath + (tab.isPreview ? '-preview' : '')}
-              className={`nodrag group/tab flex items-center gap-1 px-3 py-1.5 text-[11px] cursor-pointer border-r border-border-subtle min-w-0 flex-shrink-0 transition ${
+              className={`nodrag group/tab flex items-center gap-[0.25em] px-[0.75em] py-[0.375em] text-[0.6875em] cursor-pointer border-r border-border-subtle min-w-0 flex-shrink-0 transition ${
                 i === editor.activeTabIndex
                   ? 'bg-surface-card text-theme-primary border-b-2 border-b-accent'
                   : 'bg-transparent text-theme-muted hover:text-theme-tertiary hover:bg-border-subtle'
@@ -295,17 +297,17 @@ export function EditorCard({ id }: NodeProps) {
                 setTabContextMenu({ x: e.clientX, y: e.clientY, tabIndex: i, tab })
               }}
             >
-              {tab.isPreview && <span className="text-[9px] text-accent flex-shrink-0">Preview</span>}
+              {tab.isPreview && <span className="text-[0.5625em] text-accent flex-shrink-0">Preview</span>}
               {tab.isDirty && (
-                <span className="w-1.5 h-1.5 rounded-full bg-accent flex-shrink-0" />
+                <span className="w-[0.375em] h-[0.375em] rounded-full bg-accent flex-shrink-0" />
               )}
-              <span className="truncate max-w-[120px]">{tab.fileName}</span>
+              <span className="truncate max-w-[7.5em]">{tab.fileName}</span>
               <button
                 onClick={(e) => {
                   e.stopPropagation()
                   useOrbiterStore.getState().closeEditorTab(id, i)
                 }}
-                className="ml-0.5 opacity-0 group-hover/tab:opacity-100 text-theme-muted hover:text-theme-secondary transition flex-shrink-0"
+                className="ml-[0.125em] opacity-0 group-hover/tab:opacity-100 text-theme-muted hover:text-theme-secondary transition flex-shrink-0"
                 aria-label={`Close ${tab.fileName}`}
               >
                 &#10005;
@@ -313,15 +315,15 @@ export function EditorCard({ id }: NodeProps) {
             </div>
           ))}
         </div>
-        <div className="flex items-center gap-1 nodrag flex-shrink-0 px-1.5">
+        <div className="flex items-center gap-[0.25em] nodrag flex-shrink-0 px-[0.375em]">
           <FontScaleControl nodeId={id} />
           <button
             onClick={() => useOrbiterStore.getState().zoomToNode(id)}
-            className="rounded p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
+            className="rounded p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             title="Zoom to fit"
             aria-label="Zoom to fit"
           >
-            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 16 16" fill="none" className="w-[0.875em] h-[0.875em]" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="8" cy="8" r="6" />
               <circle cx="8" cy="8" r="2.5" />
               <path d="M8 2v1.5M8 12.5V14M2 8h1.5M12.5 8H14" />
@@ -329,15 +331,15 @@ export function EditorCard({ id }: NodeProps) {
           </button>
           <button
             onClick={() => setCollapsed(!collapsed)}
-            className="rounded p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
+            className="rounded p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             title={collapsed ? 'Expand' : 'Collapse'}
             aria-label={collapsed ? 'Expand' : 'Collapse'}
           >
-            <ChevronIcon collapsed={collapsed} className="w-3.5 h-3.5" />
+            <ChevronIcon collapsed={collapsed} className="w-[0.875em] h-[0.875em]" />
           </button>
           <button
             onClick={() => useOrbiterStore.getState().dismissEditor(id)}
-            className="rounded px-1.5 py-0.5 text-[10px] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
+            className="rounded px-[0.375em] py-[0.125em] text-[0.625em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             aria-label="Close"
           >
             &#10005;
@@ -349,17 +351,17 @@ export function EditorCard({ id }: NodeProps) {
         <>
           {editor.isTutorial ? (
             <div className="nodrag nowheel flex-1 min-h-0 flex flex-col">
-              <div className="flex-1 min-h-0 bg-surface-terminal p-4 font-mono text-xs text-theme-secondary overflow-hidden">
+              <div className="flex-1 min-h-0 bg-surface-terminal p-[1em] font-mono text-[0.75em] text-theme-secondary overflow-hidden">
                 <div className="text-accent-info/60">import</div>
                 <div><span className="text-accent-info/60">{'  '}</span><span className="text-yellow-300/60">{'{ createApp }'}</span> <span className="text-accent-info/60">from</span> <span className="text-status-running/60">'./app'</span></div>
                 <div className="text-accent-info/60">import</div>
                 <div><span className="text-accent-info/60">{'  '}</span><span className="text-yellow-300/60">{'{ router }'}</span> <span className="text-accent-info/60">from</span> <span className="text-status-running/60">'./routes'</span></div>
-                <div className="mt-2"><span className="text-accent-info/60">const</span> <span className="text-theme-secondary">app</span> = <span className="text-yellow-300/60">createApp</span>()</div>
+                <div className="mt-[0.5em]"><span className="text-accent-info/60">const</span> <span className="text-theme-secondary">app</span> = <span className="text-yellow-300/60">createApp</span>()</div>
                 <div><span className="text-theme-secondary">app</span>.<span className="text-yellow-300/60">use</span>(<span className="text-theme-secondary">router</span>)</div>
                 <div><span className="text-theme-secondary">app</span>.<span className="text-yellow-300/60">listen</span>(<span className="text-status-modified">3000</span>)</div>
               </div>
-              <div className="nodrag flex items-center justify-between px-3 py-1 border-t border-border-subtle text-[10px] text-theme-muted">
-                <div className="flex items-center gap-3">
+              <div className="nodrag flex items-center justify-between px-[0.75em] py-[0.25em] border-t border-border-subtle text-[0.625em] text-theme-muted">
+                <div className="flex items-center gap-[0.75em]">
                   <span className="text-theme-muted">typescript</span>
                   <span>Ln 7, Col 1</span>
                 </div>
@@ -369,7 +371,7 @@ export function EditorCard({ id }: NodeProps) {
           ) : (
             <>
               {inFocusMode && (
-                <div className="absolute inset-0 top-[32px] z-10 flex items-center justify-center bg-surface-card text-theme-faint text-xs">
+                <div className="absolute inset-0 top-[2em] z-10 flex items-center justify-center bg-surface-card text-theme-faint text-[0.75em]">
                   Viewing in Focus Mode
                 </div>
               )}
@@ -378,6 +380,7 @@ export function EditorCard({ id }: NodeProps) {
                 tabs={editor.tabs}
                 activeTabIndex={editor.activeTabIndex}
                 onDirtyChange={onDirtyChange}
+                scale={scale}
               />
             </>
           )}
@@ -515,15 +518,15 @@ function MarkdownPreview({ filePath }: { filePath: string }) {
   }, [filePath])
 
   if (error) {
-    return <div className="p-4 text-xs text-status-error">{error}</div>
+    return <div className="p-[1em] text-[0.75em] text-status-error">{error}</div>
   }
   if (content === null) {
-    return <div className="p-4 text-xs text-theme-muted">Loading...</div>
+    return <div className="p-[1em] text-[0.75em] text-theme-muted">Loading...</div>
   }
 
   return (
-    <div className="nodrag nowheel flex-1 min-h-0 overflow-y-auto px-6 py-4">
-      <div className="markdown-body max-w-[700px]">
+    <div className="nodrag nowheel flex-1 min-h-0 overflow-y-auto px-[1.5em] py-[1em]">
+      <div className="markdown-body max-w-[43.75em]">
         <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
           {content}
         </ReactMarkdown>

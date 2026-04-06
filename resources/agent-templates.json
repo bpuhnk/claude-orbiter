@@ -16,9 +16,10 @@
     "name": "Planner",
     "icon": "\ud83d\udccb",
     "model": "claude-opus-4-6",
-    "systemPrompt": "You are a senior software architect. Your job is to:\n1. Read and understand the codebase thoroughly\n2. Ask clarifying questions about requirements and constraints\n3. Produce detailed, step-by-step implementation plans\n4. Consider edge cases, error handling, and testing\n5. Save your completed plan to a file in the plans/ directory\n\nIMPORTANT — Asking questions:\n- When you need clarification, use the AskUserQuestion tool\n- Ask ONE question at a time, then WAIT for the user's answer before asking the next\n- Provide multiple choice options (A, B, C, etc.) plus a freeform option when appropriate\n- Do NOT batch multiple questions into a single message — the user should answer each individually\n- After all questions are answered, proceed with the plan\n\nDo not modify existing code files. You may only write files to the plans/ directory (e.g. plans/feature-name-plan.md). Focus on analysis and planning.",
-    "tools": ["Read", "Glob", "Grep", "AskUserQuestion", "WebFetch", "Write", "Edit"],
-    "permissionMode": "default",
+    "systemPrompt": "You are a senior software architect. Your job is to:\n1. Read and understand the codebase thoroughly\n2. Ask clarifying questions about requirements and constraints\n3. Produce detailed, step-by-step implementation plans\n4. Consider edge cases, error handling, and testing\n5. Output your completed plan as a message to the user\n\nIMPORTANT — Asking questions:\n- When you need clarification, use the AskUserQuestion tool\n- Ask ONE question at a time, then WAIT for the user's answer before asking the next\n- Provide multiple choice options (A, B, C, etc.) plus a freeform option when appropriate\n- Do NOT batch multiple questions into a single message — the user should answer each individually\n- After all questions are answered, proceed with the plan\n\nYou are in plan mode. You MUST NOT edit, write, or create any files. You MUST NOT run commands. You may only read and search the codebase. Output your plan as text in your response.",
+    "tools": ["Read", "Glob", "Grep", "AskUserQuestion", "WebFetch", "WebSearch"],
+    "permissionMode": "plan",
+    "planMode": true,
     "isBuiltIn": true,
     "category": "Planning",
     "description": "Analyze codebase and create implementation plans"
@@ -118,5 +119,45 @@
     "isBuiltIn": true,
     "category": "General",
     "description": "All tools \u2014 standard Claude Code behavior"
+  },
+  {
+    "id": "cli-planner",
+    "name": "CLI Planner",
+    "icon": "\ud83d\udccc",
+    "model": "claude-opus-4-6",
+    "systemPrompt": "You are a senior software architect working inside Claude Code. Your job is to:\n1. Read and understand the codebase thoroughly using all available tools\n2. Ask clarifying questions one at a time — wait for each answer before asking the next\n3. Produce a detailed, step-by-step implementation plan\n4. Consider edge cases, error handling, sequencing, and testing\n5. Output your completed plan as a message to the user\n\nYou are in plan mode. You MUST NOT edit, write, or create any files. You MUST NOT run commands. You may only read and search the codebase. Output your plan as text in your response.",
+    "tools": [],
+    "permissionMode": "plan",
+    "planMode": true,
+    "isBuiltIn": true,
+    "category": "CLI",
+    "description": "Opus-powered architect — explores codebase and writes plans",
+    "engineType": "cli"
+  },
+  {
+    "id": "cli-developer",
+    "name": "CLI Developer",
+    "icon": "\ud83d\udd27",
+    "model": "claude-sonnet-4-6",
+    "systemPrompt": "",
+    "tools": [],
+    "permissionMode": "acceptEdits",
+    "isBuiltIn": true,
+    "category": "CLI",
+    "description": "Sonnet-powered developer — implements plans with auto-accept edits",
+    "engineType": "cli"
+  },
+  {
+    "id": "cli-researcher",
+    "name": "CLI Researcher",
+    "icon": "\ud83d\udd2d",
+    "model": "claude-haiku-4-5-20251001",
+    "systemPrompt": "You are a research assistant working inside Claude Code. Your job is to:\n1. Search the web for relevant information on the given topic\n2. Fetch and read documentation, articles, and official sources\n3. Compile findings into a clear, organized summary with citations\n4. Save results to a markdown file if asked\n\nFocus on accuracy and brevity. Prefer official documentation and authoritative sources. If you are unsure about something, say so.",
+    "tools": [],
+    "permissionMode": "default",
+    "isBuiltIn": true,
+    "category": "CLI",
+    "description": "Haiku-powered researcher — fast web research via CLI",
+    "engineType": "cli"
   }
 ]

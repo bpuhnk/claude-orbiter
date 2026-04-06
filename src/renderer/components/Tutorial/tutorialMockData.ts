@@ -65,6 +65,25 @@ function getBasePosition(state: StoreSnapshot): { x: number; y: number } {
   return { x: maxRight + 80, y: bestY }
 }
 
+const plannerMessages: ConversationMessage[] = [
+  {
+    id: 'tutorial-planner-msg-1',
+    role: 'user',
+    content: [{ type: 'text', text: 'Create a plan to add user authentication with OAuth2' }],
+    timestamp: Date.now() - 90000,
+  },
+  {
+    id: 'tutorial-planner-msg-2',
+    role: 'assistant',
+    content: [
+      { type: 'thinking', thinking: 'Let me analyze the codebase to understand the current auth setup and routing structure...' },
+      { type: 'text', text: "I'll analyze the codebase and create a step-by-step plan for adding OAuth2 authentication. Let me start by examining the project structure." },
+      { type: 'tool_use', id: 'tutorial-planner-tool-1', name: 'Glob', input: { pattern: 'src/**/*.ts' } },
+    ],
+    timestamp: Date.now() - 85000,
+  },
+]
+
 const sampleMessages: ConversationMessage[] = [
   {
     id: 'tutorial-msg-1',
@@ -108,6 +127,38 @@ export function createTutorialMockData(state: StoreSnapshot) {
   }
 
   const cards: Record<string, CardState> = {
+    'tutorial-agent-1': {
+      id: 'tutorial-agent-1',
+      engineType: 'sdk',
+      engineId: 'tutorial-sdk-engine-1',
+      processId: '',
+      sessionId: null,
+      parentCardId: null,
+      parentToolUseId: null,
+      taskId: null,
+      status: 'idle',
+      model: 'claude-opus-4-6',
+      cwd: '/home/user/projects/my-web-app',
+      label: 'Planner',
+      icon: '\ud83d\udccb',
+      templateId: 'planner',
+      messages: plannerMessages,
+      streamingText: '',
+      currentToolUse: null,
+      costUsd: 0.0128,
+      tokenUsage: { input: 8400, output: 3200, cacheRead: 1200, cacheWrite: 600 },
+      startedAt: Date.now() - 90000,
+      completedAt: null,
+      childCardIds: [],
+      contextFiles: [],
+      pinnedFiles: ['/home/user/projects/my-web-app/README.md'],
+      planMode: false,
+      permissionMode: 'default',
+      allowedTools: ['Read', 'Glob', 'Grep', 'AskUserQuestion', 'WebFetch', 'Write', 'Edit'],
+      position: { x: base.x + 400, y: base.y - 460 },
+      size: { width: 400, height: 420 },
+      isTutorial: true,
+    },
     'tutorial-claude-1': {
       id: 'tutorial-claude-1',
       engineType: 'cli',
@@ -196,11 +247,13 @@ export function createTutorialMockData(state: StoreSnapshot) {
   }
 
   const connections: Connection[] = [
+    { source: 'tutorial-project-1', target: 'tutorial-agent-1', toolUseId: 'tutorial-conn-6' },
     { source: 'tutorial-project-1', target: 'tutorial-claude-1', toolUseId: 'tutorial-conn-1' },
     { source: 'tutorial-project-1', target: 'tutorial-terminal-1', toolUseId: 'tutorial-conn-2' },
     { source: 'tutorial-project-1', target: 'tutorial-quickcmds-1', toolUseId: 'tutorial-conn-3' },
     { source: 'tutorial-project-1', target: 'tutorial-editor-1', toolUseId: 'tutorial-conn-4' },
     { source: 'tutorial-project-1', target: 'tutorial-browser-1', toolUseId: 'tutorial-conn-5' },
+    { source: 'tutorial-agent-1', target: 'tutorial-claude-1', toolUseId: 'tutorial-handoff-1' },
   ]
 
   return { projects, cards, terminals, quickCommands, editors, browsers, connections }

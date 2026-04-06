@@ -12,10 +12,10 @@ export function PinnedFiles({ cardId, pinnedFiles, projectPath }: {
   if (pinnedFiles.length === 0) return null
 
   return (
-    <div className="border-b border-border">
+    <div data-tour="pinned-files" className="border-b border-border">
       <button
         onClick={() => setCollapsed(!collapsed)}
-        className="flex items-center gap-1.5 w-full px-3 py-1.5 text-[10px] text-theme-muted hover:text-theme-tertiary transition"
+        className="flex items-center gap-[0.375em] w-full px-[0.75em] py-[0.375em] text-[0.625em] text-theme-muted hover:text-theme-tertiary transition"
       >
         <span>{collapsed ? '\u25B8' : '\u25BE'}</span>
         <span className="font-semibold">Pinned Files</span>
@@ -23,15 +23,15 @@ export function PinnedFiles({ cardId, pinnedFiles, projectPath }: {
       </button>
 
       {!collapsed && (
-        <div className="px-3 pb-2 space-y-0.5">
+        <div className="px-[0.75em] pb-[0.5em] space-y-[0.125em]">
           {pinnedFiles.map((filePath) => {
             const displayName = projectPath
               ? filePath.replace(projectPath + '/', '')
               : filePath.split('/').pop() || filePath
 
             return (
-              <div key={filePath} className="flex items-center gap-1.5 group">
-                <span className="text-[10px] text-theme-faint">\uD83D\uDCCC</span>
+              <div key={filePath} className="flex items-center gap-[0.375em] group">
+                <span className="text-[0.625em] text-theme-faint">{'\uD83D\uDCCC'}</span>
                 <button
                   onClick={() => {
                     // Open in editor
@@ -41,14 +41,14 @@ export function PinnedFiles({ cardId, pinnedFiles, projectPath }: {
                       state.openFileInEditor(conn.source, filePath)
                     }
                   }}
-                  className="text-[10px] text-theme-secondary hover:text-accent transition truncate flex-1 text-left font-mono"
+                  className="text-[0.625em] text-theme-secondary hover:text-accent transition truncate flex-1 text-left font-mono"
                   title={filePath}
                 >
                   {displayName}
                 </button>
                 <button
                   onClick={() => unpinFile(cardId, filePath)}
-                  className="text-theme-faint hover:text-status-error transition text-[9px] opacity-0 group-hover:opacity-100"
+                  className="text-theme-faint hover:text-status-error transition text-[0.5625em] opacity-0 group-hover:opacity-100"
                   title="Unpin"
                 >
                   &#10005;

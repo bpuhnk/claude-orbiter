@@ -79,6 +79,7 @@ export const useTemplateStore = create<TemplateStore>((set, get) => ({
       maxTurns: source.maxTurns,
       category: source.category,
       description: source.description,
+      engineType: source.engineType,
     })
   },
 
@@ -123,6 +124,7 @@ export const useTemplateStore = create<TemplateStore>((set, get) => ({
         maxTurns: parsed.maxTurns,
         category: parsed.category,
         description: parsed.description,
+        engineType: parsed.engineType,
       })
     } catch {
       return null

@@ -11,6 +11,7 @@ import { CostDashboard } from './components/CostDashboard'
 import { SetupWizard } from './components/SetupWizard'
 import { AgentTemplatePicker } from './components/AgentCards/AgentTemplatePicker'
 import { AgentEditor } from './components/AgentCards/AgentEditor'
+import { getEngineType } from '../shared/agent-template-types'
 import { PromptLibrary } from './components/PromptLibrary/PromptLibrary'
 import { PromptEditor } from './components/PromptLibrary/PromptEditor'
 import { HandoffContextMenu } from './components/Card/HandoffContextMenu'
@@ -18,6 +19,7 @@ import { initializeIpcListeners, useOrbiterStore } from './stores/orbiter-store'
 import { useSettingsStore } from './stores/settings-store'
 import { useTemplateStore } from './stores/template-store'
 import { usePromptStore } from './stores/prompt-store'
+import { usePipelineStore } from './stores/pipeline-store'
 
 function buildSessionData(state: ReturnType<typeof useOrbiterStore.getState>): import('../shared/types').SessionData | null {
   const cards = Object.values(state.cards).filter((c) => !c.isTutorial)
@@ -53,44 +55,16 @@ function buildSessionData(state: ReturnType<typeof useOrbiterStore.getState>): i
   }
 }
 
-function RecoveryBanner({ savedAt, onRestore, onDismiss }: {
-  savedAt: number
-  onRestore: () => void
-  onDismiss: () => void
-}) {
-  const timeAgo = Math.round((Date.now() - savedAt) / 60_000)
-  const label = timeAgo < 1 ? 'just now' : timeAgo < 60 ? `${timeAgo}m ago` : `${Math.round(timeAgo / 60)}h ago`
-
-  return (
-    <div className="fixed top-0 left-0 right-0 z-[200] flex items-center justify-center bg-amber-500/90 px-4 py-2 shadow-lg">
-      <span className="text-sm text-black font-medium mr-3">
-        Auto-saved session found ({label}). Restore it?
-      </span>
-      <button
-        onClick={onRestore}
-        className="rounded bg-black/20 px-3 py-1 text-xs text-black font-semibold hover:bg-black/30 transition mr-2"
-      >
-        Restore
-      </button>
-      <button
-        onClick={onDismiss}
-        className="rounded px-3 py-1 text-xs text-black/70 hover:text-black transition"
-      >
-        Start Fresh
-      </button>
-    </div>
-  )
-}
 
 export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [costDashboardOpen, setCostDashboardOpen] = useState(false)
-  const [showRecovery, setShowRecovery] = useState(false)
-  const [recoverySavedAt, setRecoverySavedAt] = useState(0)
   const [showSetupWizard, setShowSetupWizard] = useState(false)
   const [showAgentPicker, setShowAgentPicker] = useState(false)
   const [agentPickerProjectId, setAgentPickerProjectId] = useState<string | undefined>(undefined)
   const [agentPickerHandoffMessage, setAgentPickerHandoffMessage] = useState<string | undefined>(undefined)
+  const [agentPickerEngineFilter, setAgentPickerEngineFilter] = useState<'all' | 'sdk' | 'cli' | undefined>(undefined)
+  const [agentPickerPipelineSourceId, setAgentPickerPipelineSourceId] = useState<string | undefined>(undefined)
   const [showAgentEditor, setShowAgentEditor] = useState(false)
   const [agentEditorInitial, setAgentEditorInitial] = useState<Record<string, unknown> | undefined>(undefined)
   const [showPromptLibrary, setShowPromptLibrary] = useState(false)
@@ -123,6 +97,8 @@ export default function App() {
       const detail = (e as CustomEvent).detail
       setAgentPickerProjectId(detail?.projectId || undefined)
       setAgentPickerHandoffMessage(detail?.handoffMessage || undefined)
+      setAgentPickerEngineFilter(detail?.engineFilter || undefined)
+      setAgentPickerPipelineSourceId(detail?.pipelineSourceCardId || undefined)
       setShowAgentPicker(true)
     }
     const handleAgentEditor = (e: Event) => {
@@ -145,6 +121,10 @@ export default function App() {
     }
     window.addEventListener('orbiter:save-as-prompt', handleSaveAsPrompt)
     window.addEventListener('orbiter:handoff-context-menu', handleHandoffContextMenu)
+    const handleOpenPalette = () => setPaletteOpen(true)
+    const handleClosePalette = () => setPaletteOpen(false)
+    window.addEventListener('orbiter:open-command-palette', handleOpenPalette)
+    window.addEventListener('orbiter:close-command-palette', handleClosePalette)
     window.addEventListener('orbiter:cost-dashboard', handleCostDashboard)
 
     // Auto-save: respond to main process requests for session data
@@ -165,16 +145,10 @@ export default function App() {
       if (document.hidden) handleBlur()
     })
 
-    // Check for auto-save recovery on startup
-    window.api.autoSave.checkRecovery().then((result) => {
-      if (result.available && result.savedAt) {
-        setRecoverySavedAt(result.savedAt)
-        setShowRecovery(true)
-      }
-    })
-
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload)
+      window.removeEventListener('orbiter:open-command-palette', handleOpenPalette)
+      window.removeEventListener('orbiter:close-command-palette', handleClosePalette)
       window.removeEventListener('orbiter:cost-dashboard', handleCostDashboard)
       window.removeEventListener('orbiter:open-agent-picker', handleAgentPicker)
       window.removeEventListener('orbiter:open-agent-editor', handleAgentEditor)
@@ -294,31 +268,56 @@ export default function App() {
       )}
       {showAgentPicker && (
         <AgentTemplatePicker
+          initialEngineFilter={agentPickerEngineFilter}
           onSelect={(template) => {
             const pendingMessage = agentPickerHandoffMessage
+            const projectId = agentPickerProjectId
+            const pipelineSourceId = agentPickerPipelineSourceId
             setShowAgentPicker(false)
             setAgentPickerProjectId(undefined)
             setAgentPickerHandoffMessage(undefined)
-            useOrbiterStore.getState().spawnAgentCard(template, agentPickerProjectId)
-            // If there's a handoff message, send it to the new card after a short delay
-            if (pendingMessage) {
+            setAgentPickerEngineFilter(undefined)
+            setAgentPickerPipelineSourceId(undefined)
+
+            // Helper: after the card is created, auto-create pipeline connection
+            const createPipelineToNewest = (pipelineSource: string) => {
               setTimeout(() => {
                 const state = useOrbiterStore.getState()
-                // Find the most recently created agent card
-                const agentCards = Object.values(state.cards).filter((c) => c.engineType === 'sdk')
-                const newest = agentCards.sort((a, b) => b.startedAt - a.startedAt)[0]
-                if (newest) {
-                  state.addUserMessage(newest.id, pendingMessage)
-                  state.sendCardMessage(newest.id, pendingMessage)
+                const allCards = Object.values(state.cards)
+                const newest = allCards.sort((a, b) => b.startedAt - a.startedAt)[0]
+                if (newest && newest.id !== pipelineSource) {
+                  // Open handoff setup dialog via custom event
+                  window.dispatchEvent(new CustomEvent('orbiter:open-handoff-setup', {
+                    detail: { sourceId: pipelineSource, targetId: newest.id },
+                  }))
                 }
-              }, 1000) // wait for engine to initialize
+              }, 500)
+            }
+
+            if (getEngineType(template) === 'cli') {
+              useOrbiterStore.getState().spawnCliFromTemplate(template, projectId, pendingMessage)
+              if (pipelineSourceId) createPipelineToNewest(pipelineSourceId)
+            } else {
+              useOrbiterStore.getState().spawnAgentCard(template, projectId)
+              if (pendingMessage) {
+                setTimeout(() => {
+                  const state = useOrbiterStore.getState()
+                  const agentCards = Object.values(state.cards).filter((c) => c.engineType === 'sdk')
+                  const newest = agentCards.sort((a, b) => b.startedAt - a.startedAt)[0]
+                  if (newest) {
+                    state.addUserMessage(newest.id, pendingMessage)
+                    state.sendCardMessage(newest.id, pendingMessage)
+                  }
+                }, 1000)
+              }
+              if (pipelineSourceId) createPipelineToNewest(pipelineSourceId)
             }
           }}
           onCreateCustom={() => {
             setShowAgentPicker(false)
             setShowAgentEditor(true)
           }}
-          onClose={() => { setShowAgentPicker(false); setAgentPickerProjectId(undefined); setAgentPickerHandoffMessage(undefined) }}
+          onClose={() => { setShowAgentPicker(false); setAgentPickerProjectId(undefined); setAgentPickerHandoffMessage(undefined); setAgentPickerEngineFilter(undefined); setAgentPickerPipelineSourceId(undefined) }}
         />
       )}
       {showAgentEditor && (
@@ -327,7 +326,11 @@ export default function App() {
           onSave={(template) => {
             setShowAgentEditor(false)
             setAgentEditorInitial(undefined)
-            useOrbiterStore.getState().spawnAgentCard(template)
+            if (getEngineType(template) === 'cli') {
+              useOrbiterStore.getState().spawnCliFromTemplate(template)
+            } else {
+              useOrbiterStore.getState().spawnAgentCard(template)
+            }
           }}
           onClose={() => { setShowAgentEditor(false); setAgentEditorInitial(undefined) }}
         />
@@ -356,19 +359,6 @@ export default function App() {
         <PromptEditor
           initial={promptEditorInitial}
           onClose={() => { setShowPromptEditor(false); setPromptEditorInitial(undefined) }}
-        />
-      )}
-      {showRecovery && (
-        <RecoveryBanner
-          savedAt={recoverySavedAt}
-          onRestore={async () => {
-            const result = await window.api.autoSave.load()
-            if (result.success && result.data) {
-              await useOrbiterStore.getState().restoreSession('__autosave__')
-            }
-            setShowRecovery(false)
-          }}
-          onDismiss={() => setShowRecovery(false)}
         />
       )}
     </div>

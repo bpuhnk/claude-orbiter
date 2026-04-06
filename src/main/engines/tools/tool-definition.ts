@@ -33,6 +33,28 @@ export interface ToolDefinition {
   maxResultChars?: number
 }
 
+export interface SubAgentConfig {
+  prompt: string
+  model?: string
+  systemPrompt?: string
+  tools?: string[]
+  maxTurns?: number
+  label?: string
+  icon?: string
+  templateId?: string
+}
+
+export interface SubAgentResult {
+  text: string
+  engineId: string
+  usage: {
+    inputTokens: number
+    outputTokens: number
+    cacheReadTokens: number
+    cacheWriteTokens: number
+  }
+}
+
 export interface ToolContext {
   /** Working directory for file operations */
   cwd: string
@@ -42,6 +64,8 @@ export interface ToolContext {
   onProgress: (event: CardEvent) => void
   /** For AskUserQuestion: callback that waits for user response */
   waitForUserResponse?: (question: UserQuestion) => Promise<string>
+  /** Spawn a visible sub-agent card on the canvas and wait for its result */
+  spawnSubAgent?: (config: SubAgentConfig) => Promise<SubAgentResult>
 }
 
 export interface ToolResult {

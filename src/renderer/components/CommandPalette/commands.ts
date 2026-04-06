@@ -304,15 +304,21 @@ export function getCommands(): Command[] {
   // Dynamic: one command per template
   try {
     const { useTemplateStore } = require('../../stores/template-store')
+    const { getEngineType } = require('../../../shared/agent-template-types')
     const templates = useTemplateStore.getState().templates
     for (const template of templates) {
+      const isCli = getEngineType(template) === 'cli'
       commands.push({
         id: `agent:${template.id}`,
-        label: `Agent: New ${template.name}`,
+        label: isCli ? `CLI: New ${template.name}` : `Agent: New ${template.name}`,
         category: 'Agent',
         keywords: `${template.description} ${template.tools.join(' ')} ${template.category}`,
         action: () => {
-          useOrbiterStore.getState().spawnAgentCard(template)
+          if (isCli) {
+            useOrbiterStore.getState().spawnCliFromTemplate(template)
+          } else {
+            useOrbiterStore.getState().spawnAgentCard(template)
+          }
         },
       })
     }

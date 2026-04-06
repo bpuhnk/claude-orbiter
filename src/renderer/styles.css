@@ -41,10 +41,18 @@ body {
   cursor: auto;
 }
 
+/* Disable text selection globally while dragging a connection between nodes */
+body.connecting-drag,
+body.connecting-drag .nodrag,
+body.connecting-drag .react-flow__node {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
 /* Markdown body inside cards */
 .markdown-body {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 0.75em;
   line-height: 1.6;
   word-wrap: break-word;
 }
@@ -86,7 +94,7 @@ body {
 .markdown-body pre code {
   background: transparent;
   padding: 0;
-  font-size: 11px;
+  font-size: 0.917em;
   line-height: 1.5;
 }
 

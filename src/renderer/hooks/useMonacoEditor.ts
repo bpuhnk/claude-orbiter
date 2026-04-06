@@ -8,6 +8,7 @@ interface UseMonacoEditorOptions {
   tabs: EditorTab[]
   activeTabIndex: number
   onDirtyChange: (filePath: string, dirty: boolean) => void
+  scale?: number
 }
 
 interface CursorPosition {
@@ -75,7 +76,7 @@ const savedContentStore = new Map<string, string>()
 const viewStateStore = new Map<string, monaco.editor.ICodeEditorViewState | null>()
 
 export function useMonacoEditor(options: UseMonacoEditorOptions) {
-  const { editorId, tabs, activeTabIndex, onDirtyChange } = options
+  const { editorId, tabs, activeTabIndex, onDirtyChange, scale = 1 } = options
   const containerRef = useRef<HTMLDivElement>(null)
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const contentChangeDisposableRef = useRef<monaco.IDisposable | null>(null)
@@ -84,6 +85,9 @@ export function useMonacoEditor(options: UseMonacoEditorOptions) {
   const [cursorPosition, setCursorPosition] = useState<CursorPosition>({ line: 1, column: 1 })
   const [conflictFile, setConflictFile] = useState<string | null>(null)
   const [savedFlash, setSavedFlash] = useState(false)
+
+  const scaleRef = useRef(scale)
+  useEffect(() => { scaleRef.current = scale }, [scale])
 
   const activeTab = tabs[activeTabIndex] || null
   const activeFilePath = activeTab?.filePath || null
@@ -101,7 +105,7 @@ export function useMonacoEditor(options: UseMonacoEditorOptions) {
       editor = monaco.editor.create(containerRef.current, {
         theme: getCurrentMonacoThemeName(),
         minimap: { enabled: editorSettings.minimap, scale: 1 },
-        fontSize: editorSettings.fontSize,
+        fontSize: Math.round(editorSettings.fontSize * scale),
         fontFamily: editorSettings.fontFamily,
         fontLigatures: true,
         scrollBeyondLastLine: false,
@@ -161,7 +165,7 @@ export function useMonacoEditor(options: UseMonacoEditorOptions) {
         const ed = editorRef.current
         if (!ed) return
         ed.updateOptions({
-          fontSize: state.editor.fontSize,
+          fontSize: Math.round(state.editor.fontSize * scaleRef.current),
           fontFamily: state.editor.fontFamily,
           tabSize: state.editor.tabSize,
           wordWrap: state.editor.wordWrap ? 'on' : 'off',
@@ -275,6 +279,14 @@ export function useMonacoEditor(options: UseMonacoEditorOptions) {
       trackedFilesRef.current.clear()
     }
   }, [])
+
+  // Update Monaco font size when card scale changes (A+/A-)
+  useEffect(() => {
+    const ed = editorRef.current
+    if (!ed) return
+    const baseFontSize = useSettingsStore.getState().editor.fontSize
+    ed.updateOptions({ fontSize: Math.round(baseFontSize * scale) })
+  }, [scale])
 
   // File watching for external changes
   useEffect(() => {

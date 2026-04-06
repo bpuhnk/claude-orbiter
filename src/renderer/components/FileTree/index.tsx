@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import type { FileTreeEntry, FsChangeEvent } from '../../../shared/types'
 
 // ─── Helpers ───
@@ -139,7 +140,7 @@ export function ContextMenu({
 
   const targetDir = menu.entry?.isDirectory ? menu.entry.path : menu.parentPath
 
-  return (
+  return createPortal(
     <div
       ref={ref}
       className="fixed z-[100] min-w-[160px] rounded-lg border border-border bg-surface-elevated shadow-xl py-1 text-xs"
@@ -211,7 +212,8 @@ export function ContextMenu({
           </button>
         </>
       )}
-    </div>
+    </div>,
+    document.body
   )
 }
 
@@ -245,13 +247,13 @@ export function InlineInput({
   }
 
   return (
-    <div className="flex items-center py-0.5" style={{ paddingLeft: `${depth * 12 + 4}px` }}>
+    <div className="flex items-center py-[0.125em]" style={{ paddingLeft: `${depth * 0.75 + 0.25}em` }}>
       <input
         ref={inputRef}
         defaultValue={defaultValue}
         onKeyDown={handleKeyDown}
         onBlur={onCancel}
-        className="flex-1 bg-border border border-accent rounded px-1 py-0.5 text-xs text-theme-primary outline-none font-mono"
+        className="flex-1 bg-border border border-accent rounded px-[0.25em] py-[0.125em] text-[0.75em] text-theme-primary outline-none font-mono"
       />
     </div>
   )
@@ -314,8 +316,8 @@ function FileTreeNode({
   return (
     <div>
       <div
-        className={`group flex items-center gap-1 py-0.5 rounded hover:bg-border-subtle transition cursor-pointer`}
-        style={{ paddingLeft: `${depth * 12 + 4}px` }}
+        className={`group flex items-center gap-[0.25em] py-[0.125em] rounded hover:bg-border-subtle transition cursor-pointer`}
+        style={{ paddingLeft: `${depth * 0.75 + 0.25}em` }}
         onClick={entry.isDirectory ? () => setOpen(!open) : () => onFileClick(entry.path)}
         onContextMenu={(e) => onContextMenu(e, entry, dirname(entry.path))}
         onDoubleClick={(e) => {
@@ -325,12 +327,12 @@ function FileTreeNode({
       >
         {entry.isDirectory ? (
           <>
-            <span className="text-[10px] text-theme-muted w-3 text-center">{open ? '\u25BC' : '\u25B6'}</span>
+            <span className="text-[0.625em] text-theme-muted w-[0.75em] text-center">{open ? '\u25BC' : '\u25B6'}</span>
             <span className="text-status-spawning">&#128193;</span>
           </>
         ) : (
           <>
-            <span className="w-3" />
+            <span className="w-[0.75em]" />
             <span className="text-theme-muted">&#128196;</span>
           </>
         )}
@@ -343,7 +345,7 @@ function FileTreeNode({
               e.stopPropagation()
               onFolderTerminal(entry.path)
             }}
-            className="opacity-0 group-hover:opacity-100 ml-auto px-1 text-[10px] text-theme-faint hover:text-accent font-mono transition"
+            className="opacity-0 group-hover:opacity-100 ml-auto px-[0.25em] text-[0.625em] text-theme-faint hover:text-accent font-mono transition"
             title="Open terminal here"
           >
             &gt;_

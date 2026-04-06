@@ -398,9 +398,9 @@ export function CardInput({ card }: { card: CardState }) {
   const hasToolsOrNonDefault = card.permissionMode !== 'default' || card.allowedTools.length > 0
 
   return (
-    <div className="border-t border-border p-2">
+    <div className="border-t border-border p-[0.5em]">
       {card.contextFiles.length > 0 && (
-        <div className="flex flex-wrap gap-1 mb-2">
+        <div className="flex flex-wrap gap-[0.25em] mb-[0.5em]">
           {card.contextFiles.map((filePath) => (
             <ContextFileChip
               key={filePath}
@@ -414,16 +414,16 @@ export function CardInput({ card }: { card: CardState }) {
 
       {/* Permissions & Tools Toolbar */}
       {showToolbar && (
-        <div className="mb-2 rounded-md border border-border bg-border-subtle p-2 space-y-2">
+        <div className="mb-[0.5em] rounded-md border border-border bg-border-subtle p-[0.5em] space-y-[0.5em]">
           {/* Permission Mode */}
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] text-theme-muted w-16 flex-shrink-0">Permissions</span>
-            <div className="flex gap-1">
+          <div className="flex items-center gap-[0.5em]">
+            <span className="text-[0.625em] text-theme-muted w-[4em] flex-shrink-0">Permissions</span>
+            <div className="flex gap-[0.25em]">
               {PERMISSION_MODE_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
                   onClick={() => setCardPermissionMode(card.id, opt.value)}
-                  className={`rounded px-2 py-0.5 text-[10px] transition ${
+                  className={`rounded px-[0.5em] py-[0.125em] text-[0.625em] transition ${
                     card.permissionMode === opt.value
                       ? 'bg-accent-subtle text-accent border border-accent'
                       : 'text-theme-muted hover:text-theme-tertiary hover:bg-border-subtle border border-transparent'
@@ -437,19 +437,19 @@ export function CardInput({ card }: { card: CardState }) {
           </div>
 
           {/* Allowed Tools */}
-          <div className="flex items-start gap-2">
-            <span className="text-[10px] text-theme-muted w-16 flex-shrink-0 mt-1">Tools</span>
+          <div className="flex items-start gap-[0.5em]">
+            <span className="text-[0.625em] text-theme-muted w-[4em] flex-shrink-0 mt-[0.25em]">Tools</span>
             <div className="flex-1 min-w-0">
-              <div className="flex flex-wrap gap-1 items-center">
+              <div className="flex flex-wrap gap-[0.25em] items-center">
                 {card.allowedTools.map((tool) => (
                   <span
                     key={tool}
-                    className="inline-flex items-center gap-0.5 rounded bg-accent-success/15 border border-accent-success/20 px-1.5 py-0.5 text-[10px] text-accent-success"
+                    className="inline-flex items-center gap-[0.125em] rounded bg-accent-success/15 border border-accent-success/20 px-[0.375em] py-[0.125em] text-[0.625em] text-accent-success"
                   >
                     {tool}
                     <button
                       onClick={() => removeTool(tool)}
-                      className="text-accent-success/50 hover:text-accent-success transition text-[9px] leading-none ml-0.5"
+                      className="text-accent-success/50 hover:text-accent-success transition text-[0.5625em] leading-none ml-[0.125em]"
                       aria-label={`Remove ${tool} tool`}
                     >
                       &#10005;
@@ -466,17 +466,17 @@ export function CardInput({ card }: { card: CardState }) {
                     onFocus={() => setShowToolPresets(true)}
                     onBlur={() => setTimeout(() => setShowToolPresets(false), 150)}
                     placeholder={card.allowedTools.length === 0 ? 'Add tools (e.g. Write, Edit, Bash)...' : 'Add...'}
-                    className="bg-transparent border-none outline-none text-[10px] text-theme-secondary placeholder-theme-muted w-[140px] py-0.5"
+                    className="bg-transparent border-none outline-none text-[0.625em] text-theme-secondary placeholder-theme-muted w-[8.75em] py-[0.125em]"
                   />
                   {showToolPresets && (
-                    <div className="absolute bottom-full left-0 mb-1 rounded-md border border-border bg-surface-elevated shadow-lg py-1 z-50 max-h-[160px] overflow-y-auto w-[140px]">
+                    <div className="absolute bottom-full left-0 mb-[0.25em] rounded-md border border-border bg-surface-elevated shadow-lg py-[0.25em] z-50 max-h-[10em] overflow-y-auto w-[8.75em]">
                       {COMMON_TOOLS.filter(
                         (t) => !card.allowedTools.includes(t) && t.toLowerCase().includes(toolInput.toLowerCase())
                       ).map((tool) => (
                         <button
                           key={tool}
                           onMouseDown={(e) => { e.preventDefault(); addTool(tool) }}
-                          className="block w-full text-left px-2 py-1 text-[10px] text-theme-tertiary hover:bg-border-subtle hover:text-theme-secondary transition"
+                          className="block w-full text-left px-[0.5em] py-[0.25em] text-[0.625em] text-theme-tertiary hover:bg-border-subtle hover:text-theme-secondary transition"
                         >
                           {tool}
                         </button>
@@ -486,7 +486,7 @@ export function CardInput({ card }: { card: CardState }) {
                 </div>
               </div>
               {card.allowedTools.length === 0 && (
-                <p className="text-[9px] text-theme-faint mt-0.5">Pre-approve specific tools. Leave empty to use permission mode defaults.</p>
+                <p className="text-[0.5625em] text-theme-faint mt-[0.125em]">Pre-approve specific tools. Leave empty to use permission mode defaults.</p>
               )}
             </div>
           </div>
@@ -495,7 +495,7 @@ export function CardInput({ card }: { card: CardState }) {
 
       {/* Image previews */}
       {pendingImages.length > 0 && (
-        <div className="flex flex-wrap gap-2 mb-2">
+        <div className="flex flex-wrap gap-[0.5em] mb-[0.5em]">
           {pendingImages.map((img) => (
             <div key={img.id} className="relative group/img">
               <img
@@ -505,7 +505,7 @@ export function CardInput({ card }: { card: CardState }) {
               />
               <button
                 onClick={() => removeImage(img.id)}
-                className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-surface-card border border-border text-[9px] text-theme-muted hover:text-status-error flex items-center justify-center opacity-0 group-hover/img:opacity-100 transition"
+                className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-surface-card border border-border text-[0.5625em] text-theme-muted hover:text-status-error flex items-center justify-center opacity-0 group-hover/img:opacity-100 transition"
               >
                 x
               </button>
@@ -522,7 +522,7 @@ export function CardInput({ card }: { card: CardState }) {
             onSelect={selectItem}
           />
         )}
-        <div className="flex flex-wrap gap-1.5 items-end">
+        <div className="flex flex-wrap gap-[0.375em] items-end">
           <div className="flex-1 relative">
             {/* Highlight overlay — only active when backticks present */}
             {input.includes('`') && (
@@ -534,9 +534,9 @@ export function CardInput({ card }: { card: CardState }) {
                   left: 0,
                   right: 0,
                   bottom: 0,
-                  padding: '6px 10px', // match textarea px-2.5 py-1.5
+                  padding: '0.375em 0.625em', // match textarea px-2.5 py-1.5
                   border: '1px solid transparent', // match textarea border space
-                  fontSize: '12px', // text-xs
+                  fontSize: '0.75em', // text-xs
                   lineHeight: '1.625', // leading-relaxed
                   fontFamily: 'inherit',
                   wordBreak: 'break-word',
@@ -554,7 +554,7 @@ export function CardInput({ card }: { card: CardState }) {
               onPaste={handlePaste}
               placeholder={pendingImages.length > 0 ? 'Add a message about the image(s)...' : 'Message... (@ files, / commands, paste images)'}
               rows={1}
-              className="relative w-full rounded-md border border-border bg-border-subtle px-2.5 py-1.5 text-xs placeholder-theme-muted outline-none focus:border-accent resize-none leading-relaxed"
+              className="relative w-full rounded-md border border-border bg-border-subtle px-[0.625em] py-[0.375em] text-[0.75em] placeholder-theme-muted outline-none focus:border-accent resize-none leading-relaxed"
               style={{
                 caretColor: 'var(--text-primary)',
                 color: input.includes('`') ? 'transparent' : 'var(--text-primary)',
@@ -564,11 +564,11 @@ export function CardInput({ card }: { card: CardState }) {
           {/* Tool Browser */}
           <button
             onClick={() => setShowToolBrowser(true)}
-            className="rounded-md px-2 py-1.5 transition flex-shrink-0 text-theme-muted hover:text-theme-tertiary hover:bg-border-subtle"
+            className="rounded-md px-[0.5em] py-[0.375em] transition flex-shrink-0 text-theme-muted hover:text-theme-tertiary hover:bg-border-subtle"
             title="Browse Tools"
             aria-label="Browse Tools"
           >
-            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 16 16" fill="none" className="w-[0.875em] h-[0.875em]" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <rect x="1" y="3" width="14" height="10" rx="1.5" />
               <path d="M1 6h14M4 9h3M4 11h5" />
             </svg>
@@ -576,7 +576,7 @@ export function CardInput({ card }: { card: CardState }) {
           {/* Permissions/Tools toggle */}
           <button
             onClick={() => setShowToolbar(!showToolbar)}
-            className={`rounded-md px-2 py-1.5 transition flex-shrink-0 ${
+            className={`rounded-md px-[0.5em] py-[0.375em] transition flex-shrink-0 ${
               showToolbar || hasToolsOrNonDefault
                 ? 'bg-accent-success/20 text-accent-success'
                 : 'text-theme-muted hover:text-theme-tertiary hover:bg-border-subtle'
@@ -584,20 +584,20 @@ export function CardInput({ card }: { card: CardState }) {
             title={`Permissions: ${permLabel}${card.allowedTools.length > 0 ? ` | Tools: ${card.allowedTools.join(', ')}` : ''}`}
             aria-label={`Permissions: ${permLabel}${card.allowedTools.length > 0 ? ` | Tools: ${card.allowedTools.join(', ')}` : ''}`}
           >
-            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 16 16" fill="none" className="w-[0.875em] h-[0.875em]" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M8 1v2M8 13v2M1 8h2M13 8h2" />
               <circle cx="8" cy="8" r="3" />
             </svg>
           </button>
           <button
             onClick={() => useOrbiterStore.getState().togglePlanMode(card.id)}
-            className={`rounded-md px-2 py-1.5 transition flex-shrink-0 ${
+            className={`rounded-md px-[0.5em] py-[0.375em] transition flex-shrink-0 ${
               card.planMode ? 'bg-accent-subtle text-accent' : 'text-theme-muted hover:text-theme-tertiary hover:bg-border-subtle'
             }`}
             title={card.planMode ? 'Plan Mode (on)' : 'Plan Mode (off)'}
             aria-label={card.planMode ? 'Plan Mode (on)' : 'Plan Mode (off)'}
           >
-            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 16 16" fill="none" className="w-[0.875em] h-[0.875em]" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <rect x="2" y="1.5" width="12" height="13" rx="1.5" />
               <path d="M5 5h6M5 8h6M5 11h3" />
             </svg>
@@ -605,7 +605,7 @@ export function CardInput({ card }: { card: CardState }) {
           <button
             onClick={handleSubmit}
             disabled={!input.trim() && card.contextFiles.length === 0 && pendingImages.length === 0}
-            className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white transition hover:bg-accent/80 disabled:opacity-30 flex-shrink-0"
+            className="rounded-md bg-accent px-[0.75em] py-[0.375em] text-[0.75em] font-medium text-white transition hover:bg-accent/80 disabled:opacity-30 flex-shrink-0"
           >
             Send
           </button>
@@ -652,22 +652,22 @@ function AutocompleteDropdown({
   return (
     <div
       ref={listRef}
-      className="absolute bottom-full left-0 right-0 mb-1 max-h-[240px] overflow-y-auto rounded-lg border border-border bg-surface-elevated shadow-xl py-1 z-50"
+      className="absolute bottom-full left-0 right-0 mb-[0.25em] max-h-[15em] overflow-y-auto rounded-lg border border-border bg-surface-elevated shadow-xl py-[0.25em] z-50"
     >
       {items.map((item, i) => (
         <div
           key={item.id}
           onMouseDown={(e) => { e.preventDefault(); onSelect(item) }}
-          className={`flex items-center gap-2 px-2.5 py-1.5 cursor-pointer text-xs transition ${
+          className={`flex items-center gap-[0.5em] px-[0.625em] py-[0.375em] cursor-pointer text-[0.75em] transition ${
             i === selectedIndex ? 'bg-accent-subtle text-theme-primary' : 'text-theme-tertiary hover:bg-border-subtle'
           }`}
         >
-          <span className="text-[10px] flex-shrink-0 w-4 text-center">{item.icon}</span>
+          <span className="text-[0.625em] flex-shrink-0 w-[1em] text-center">{item.icon}</span>
           <span className={`${item.type === 'command' ? 'font-semibold text-accent' : ''} truncate`}>
             {item.label}
           </span>
           {item.description && (
-            <span className="text-[10px] text-theme-muted truncate ml-auto flex-shrink-0">{item.description}</span>
+            <span className="text-[0.625em] text-theme-muted truncate ml-auto flex-shrink-0">{item.description}</span>
           )}
         </div>
       ))}
@@ -681,11 +681,11 @@ function ContextFileChip({ filePath, projectPath, onRemove }: { filePath: string
   const displayName = projectPath ? filePath.replace(projectPath + '/', '') : filePath.split('/').pop() || filePath
 
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-accent-subtle border border-accent px-2 py-0.5 text-[10px] text-accent max-w-[200px]">
+    <span className="inline-flex items-center gap-[0.25em] rounded-full bg-accent-subtle border border-accent px-[0.5em] py-[0.125em] text-[0.625em] text-accent max-w-[12.5em]">
       <span className="truncate" title={filePath}>{displayName}</span>
       <button
         onClick={onRemove}
-        className="flex-shrink-0 text-accent-muted hover:text-accent transition text-xs leading-none"
+        className="flex-shrink-0 text-accent-muted hover:text-accent transition text-[0.75em] leading-none"
         aria-label={`Remove ${displayName}`}
       >
         &#10005;

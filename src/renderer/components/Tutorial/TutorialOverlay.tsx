@@ -17,6 +17,7 @@ interface SpotlightRect {
 
 function getNodeType(nodeId: string): string {
   if (nodeId.includes('project')) return 'projectCard'
+  if (nodeId.includes('agent')) return 'claudeCard'
   if (nodeId.includes('claude')) return 'claudeCard'
   if (nodeId.includes('terminal')) return 'terminalCard'
   if (nodeId.includes('quickcmds')) return 'quickCommandsCard'

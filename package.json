@@ -12,7 +12,9 @@
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
     "typecheck": "pnpm typecheck:node && pnpm typecheck:web",
-    "postinstall": "electron-rebuild -f -w node-pty"
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "postinstall": "electron-rebuild -f -w node-pty && electron-rebuild -f -w better-sqlite3"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.82.0",
@@ -21,11 +23,16 @@
     "@xterm/addon-web-links": "^0.11.0",
     "@xterm/xterm": "^5.5.0",
     "@xyflow/react": "^12.6.0",
+    "ag-grid-community": "^35.2.0",
+    "ag-grid-react": "^35.2.0",
+    "better-sqlite3": "^12.8.0",
     "chokidar": "^5.0.0",
     "highlight.js": "^11.11.1",
     "js-tiktoken": "^1.0.21",
     "monaco-editor": "^0.55.1",
+    "mysql2": "^3.20.0",
     "node-pty": "^1.0.0",
+    "pg": "^8.20.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-markdown": "^10.1.0",
@@ -37,12 +44,15 @@
     "onlyBuiltDependencies": [
       "electron",
       "esbuild",
-      "node-pty"
+      "node-pty",
+      "better-sqlite3"
     ]
   },
   "devDependencies": {
     "@electron-toolkit/utils": "^3.0.0",
     "@electron/rebuild": "^3.7.1",
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/pg": "^8.20.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.4.1",
@@ -51,6 +61,7 @@
     "electron-vite": "^3.1.0",
     "postcss": "^8.5.3",
     "tailwindcss": "^3.4.17",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "vitest": "^4.1.2"
   }
 }

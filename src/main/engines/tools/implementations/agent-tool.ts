@@ -1,13 +1,13 @@
 import type { ToolDefinition, ToolContext } from '../tool-definition'
-import type { SdkEngineConfig } from '../../sdk-engine'
 
 const MAX_DEPTH = 8
 
 export const AgentTool: ToolDefinition = {
   name: 'Agent',
   description:
-    'Launch a sub-agent to handle a complex task autonomously. The sub-agent runs in the background ' +
-    'and returns its result when complete. Use this for tasks that require multiple steps or independent work.',
+    'Launch a sub-agent to handle a complex task autonomously. The sub-agent appears as a visible ' +
+    'card on the canvas and returns its result when complete. Use this for tasks that require ' +
+    'multiple steps or independent research.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -27,12 +27,8 @@ export const AgentTool: ToolDefinition = {
 
   async execute(input, context) {
     const prompt = input.prompt as string
-    const modelOverride = input.model as string | undefined
-    const toolsOverride = input.tools as string[] | undefined
-    const maxTurns = (input.maxTurns as number) || 10
-
-    // Check nesting depth
     const depth = (context as ToolContext & { depth?: number }).depth || 1
+
     if (depth >= MAX_DEPTH) {
       return {
         content: `Maximum agent nesting depth (${MAX_DEPTH}) reached. Cannot spawn sub-agent.`,
@@ -40,53 +36,30 @@ export const AgentTool: ToolDefinition = {
       }
     }
 
-    // Get parent engine config from context
-    const parentConfig = (context as ToolContext & { engineConfig?: SdkEngineConfig }).engineConfig
-    if (!parentConfig) {
+    if (!context.spawnSubAgent) {
       return { content: 'Sub-agent spawning not available in this context.', isError: true }
     }
 
     try {
-      // Dynamically import to avoid circular dependency
-      const { SdkEngine } = await import('../../sdk-engine')
-
-      const childEngine = new SdkEngine({
-        auth: parentConfig.auth,
-        model: modelOverride || parentConfig.model,
-        systemPrompt: parentConfig.systemPrompt,
-        cwd: parentConfig.cwd,
-        allowedTools: toolsOverride || parentConfig.allowedTools,
-        maxTurns,
-        permissionMode: parentConfig.permissionMode,
+      const result = await context.spawnSubAgent({
+        prompt,
+        model: input.model as string | undefined,
+        tools: input.tools as string[] | undefined,
+        maxTurns: (input.maxTurns as number) || 10,
       })
 
-      // Run the sub-agent to completion
-      let resultText = ''
-      for await (const event of childEngine.sendMessage(prompt)) {
-        if (event.type === 'text_delta' && event.text) {
-          resultText += event.text
-        }
-        if (event.type === 'error') {
-          resultText += `\nError: ${event.error}`
-        }
-      }
-
-      // Clean up
-      childEngine.destroy()
-
       // Roll up token usage to parent
-      const childUsage = childEngine.getUsage()
       context.onProgress({
         type: 'usage',
         usage: {
-          inputTokens: childUsage.inputTokens,
-          outputTokens: childUsage.outputTokens,
-          cacheReadTokens: childUsage.cacheReadTokens,
-          cacheWriteTokens: childUsage.cacheWriteTokens,
+          inputTokens: result.usage.inputTokens,
+          outputTokens: result.usage.outputTokens,
+          cacheReadTokens: result.usage.cacheReadTokens,
+          cacheWriteTokens: result.usage.cacheWriteTokens,
         },
       })
 
-      return { content: resultText || '[Sub-agent completed with no output]' }
+      return { content: result.text || '[Sub-agent completed with no output]' }
     } catch (err: unknown) {
       const error = err as Error
       return { content: `Sub-agent error: ${error.message}`, isError: true }

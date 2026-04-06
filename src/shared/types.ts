@@ -42,11 +42,21 @@ export interface CLITaskNotificationEvent {
   usage: { total_tokens: number; tool_uses: number; duration_ms: number }
 }
 
+export interface CLIPermissionRequestEvent {
+  type: 'system'
+  subtype: 'permission_request'
+  id: string
+  tool_name: string
+  tool_input: Record<string, unknown>
+  description?: string
+}
+
 export type CLISystemEvent =
   | CLISystemInitEvent
   | CLITaskStartedEvent
   | CLITaskProgressEvent
   | CLITaskNotificationEvent
+  | CLIPermissionRequestEvent
 
 export interface TextBlock {
   type: 'text'
@@ -164,6 +174,7 @@ export interface CardEvent {
     | 'user_question'
     | 'permission_request'
     | 'permission_response'
+    | 'sub_agent_spawn'
 
   text?: string
   thinking?: string
@@ -192,6 +203,17 @@ export interface CardEvent {
     suggestedScope?: string
   }
   permissionDecision?: 'allow' | 'deny'
+  // Sub-agent spawn event
+  subAgent?: {
+    engineId: string
+    parentEngineId: string
+    label: string
+    icon?: string
+    templateId?: string
+    model?: string
+    tools?: string[]
+    depth: number
+  }
 }
 
 // ─── Card State ───
@@ -252,6 +274,7 @@ export type MessageContent =
   | { type: 'thinking'; thinking: string }
   | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
   | { type: 'tool_result'; toolUseId: string; content: string; isError?: boolean }
+  | { type: 'cli_permission'; requestId: string; toolName: string; filePath?: string; resolved?: boolean; decision?: 'allow' | 'deny' }
 
 export interface ActiveToolUse {
   id: string
@@ -381,7 +404,9 @@ export interface OrbiterAPI {
   spawnClaude: (config: SpawnConfig) => void
   sendMessage: (processId: string, message: string, extraArgs?: string[]) => void
   stopClaude: (processId: string) => void
+  respondToCliPermission: (processId: string, requestId: string, allow: boolean) => void
   selectDirectory: () => Promise<string | null>
+  selectFile: (filters?: { name: string; extensions: string[] }[]) => Promise<string | null>
   listDirectory: (dirPath: string, depth?: number, showHidden?: boolean) => Promise<FileTreeEntry[]>
   watchDirectory: (dirPath: string) => void
   unwatchDirectory: (dirPath: string) => void
@@ -465,6 +490,21 @@ export interface OrbiterAPI {
   sdkTestConnection: () => Promise<{ success: boolean; error?: string; model?: string }>
   onSdkEvent: (engineId: string, callback: (event: CardEvent) => void) => () => void
 
+  // Database
+  db: {
+    connect: (req: import('./database-types').DbConnectRequest) => Promise<import('./database-types').DbConnectResponse>
+    disconnect: (connectionId: string) => Promise<void>
+    testConnection: (config: import('./database-types').DatabaseConfig, password?: string) => Promise<{ success: boolean; error?: string; latencyMs?: number }>
+    getSchemas: (connectionId: string) => Promise<import('./database-types').SchemaInfo[]>
+    getTables: (connectionId: string, schema?: string) => Promise<import('./database-types').TableInfo[]>
+    getColumns: (connectionId: string, table: string, schema?: string) => Promise<import('./database-types').ColumnInfo[]>
+    getIndexes: (connectionId: string, table: string, schema?: string) => Promise<import('./database-types').IndexInfo[]>
+    getConstraints: (connectionId: string, table: string, schema?: string) => Promise<import('./database-types').ConstraintInfo[]>
+    getPrimaryKeys: (connectionId: string, table: string, schema?: string) => Promise<string[]>
+    executeQuery: (connectionId: string, sql: string, params?: unknown[]) => Promise<import('./database-types').QueryResult>
+    cancelQuery: (connectionId: string, queryId: string) => Promise<void>
+  }
+
   // Claude Settings (Claude Code's own settings files)
   claudeSettings: {
     readAll: (projectPath: string) => Promise<import('./claude-settings-types').ScopedClaudeSettings>
@@ -527,6 +567,14 @@ export interface SerializedQuickCommands {
   size?: { width: number; height: number }
 }
 
+export interface SerializedPipelineConnection {
+  sourceCardId: string
+  targetCardId: string
+  mode: string
+  transformPrompt?: string
+  maxIterations?: number
+}
+
 export interface SessionData {
   version: 1
   name: string
@@ -538,6 +586,10 @@ export interface SessionData {
   editors?: SerializedEditor[]
   browsers?: SerializedBrowser[]
   connections: SerializedConnection[]
+  pipelineConnections?: SerializedPipelineConnection[]
+  databases?: import('./database-types').SerializedDatabaseCard[]
+  queryCards?: import('./database-types').SerializedQueryCard[]
+  tableCards?: import('./database-types').SerializedTableCard[]
   globalFontScale?: number
   fontScales?: Record<string, number>
   activeThemeName?: string

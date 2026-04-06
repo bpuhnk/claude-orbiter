@@ -4,7 +4,7 @@ import { useOrbiterStore } from '../../stores/orbiter-store'
 import { useResizable } from '../../hooks/useResizable'
 import { CardHandles } from './CardHandles'
 import { ResizeGrip } from './ResizeGrip'
-import { FontScaleControl, useNodeZoom } from './FontScaleControl'
+import { FontScaleControl, useNodeScale } from './FontScaleControl'
 
 function ChevronIcon({ collapsed, className }: { collapsed: boolean; className?: string }) {
   return (
@@ -26,7 +26,7 @@ export function DevToolsCard({ id }: NodeProps) {
   const onResizeEnd = useCallback((s: { width: number; height: number }) => useOrbiterStore.getState().updateNodeSize(id, s), [id])
   const { size, onResizeStart } = useResizable({ defaultWidth: 700, defaultHeight: 500, initialSize: devtools?.size, onResizeEnd })
 
-  const zoom = useNodeZoom(id)
+  const scale = useNodeScale(id)
 
   // Attach DevTools once webview is ready
   useEffect(() => {
@@ -72,36 +72,36 @@ export function DevToolsCard({ id }: NodeProps) {
       role="region"
       aria-label={`DevTools: ${devtools.label}`}
       className="relative rounded-xl border border-border bg-surface-terminal shadow-2xl shadow-black/30"
-      style={{ width: size.width / zoom, height: collapsed ? 'auto' : size.height / zoom, zoom }}
+      style={{ width: size.width, height: collapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
     >
       <CardHandles />
 
       {/* Header */}
-      <div className="drag-handle__devtools flex items-center justify-between border-b border-border px-3 py-2 cursor-grab active:cursor-grabbing">
-        <div className="flex items-center gap-2 min-w-0">
-          <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5 flex-shrink-0 text-accent" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <div className="drag-handle__devtools flex items-center justify-between border-b border-border px-[0.75em] py-[0.5em] cursor-grab active:cursor-grabbing">
+        <div className="flex items-center gap-[0.5em] min-w-0">
+          <svg viewBox="0 0 16 16" fill="none" className="w-[0.875em] h-[0.875em] flex-shrink-0 text-accent" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
             <rect x="2" y="2" width="12" height="12" rx="1.5" />
             <path d="M5 6l2 2-2 2M8 10h3" />
           </svg>
-          <span className="text-xs font-semibold text-theme-primary truncate">
+          <span className="text-[0.75em] font-semibold text-theme-primary truncate">
             {devtools.label}
           </span>
           {!attached && (
-            <span className="text-[9px] text-status-warning animate-pulse">Connecting...</span>
+            <span className="text-[0.5625em] text-status-warning animate-pulse">Connecting...</span>
           )}
         </div>
-        <div className="flex items-center gap-1 nodrag flex-shrink-0">
+        <div className="flex items-center gap-[0.25em] nodrag flex-shrink-0">
           <FontScaleControl nodeId={id} />
           <button
             onClick={() => setCollapsed(!collapsed)}
-            className="rounded p-1 text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
+            className="rounded p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             title={collapsed ? 'Expand' : 'Collapse'}
           >
-            <ChevronIcon collapsed={collapsed} className="w-3.5 h-3.5" />
+            <ChevronIcon collapsed={collapsed} className="w-[0.875em] h-[0.875em]" />
           </button>
           <button
             onClick={() => useOrbiterStore.getState().dismissDevTools(id)}
-            className="rounded px-1.5 py-0.5 text-[10px] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
+            className="rounded px-[0.375em] py-[0.125em] text-[0.625em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             aria-label="Close"
           >
             &#10005;
@@ -111,7 +111,7 @@ export function DevToolsCard({ id }: NodeProps) {
 
       {/* DevTools webview */}
       {!collapsed && (
-        <div className="nodrag nowheel" style={{ height: 'calc(100% - 37px)' }}>
+        <div className="nodrag nowheel" style={{ height: 'calc(100% - 2.3125em)' }}>
           <webview
             ref={webviewRef as any}
             src="about:blank"
