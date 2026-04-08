@@ -255,7 +255,28 @@ Claude Orbiter
 │
 └── Renderer (React + Zustand)
     ├── stores/
-    │   ├── orbiter-store.ts       — Workspace state, SDK card management, cascade close
+    │   ├── orbiter-store.ts       — Store composition from slices
+    │   ├── orbiter-store-types.ts — Unified type definitions for all slices
+    │   ├── card-registry.ts       — Dynamic card type registration (node types, drag handles)
+    │   ├── slices/                — Domain-specific Zustand slices
+    │   │   ├── card-slice.ts      — Claude card state, streaming, SDK/CLI lifecycle
+    │   │   ├── project-slice.ts   — Project CRUD, spawn, quick commands
+    │   │   ├── terminal-slice.ts  — Terminal PTY state
+    │   │   ├── editor-slice.ts    — Editor card state
+    │   │   ├── browser-slice.ts   — Browser card state
+    │   │   ├── database-slice.ts  — Database/Query/Table card state
+    │   │   ├── connection-slice.ts — Edge connections between cards
+    │   │   ├── canvas-slice.ts    — Viewport, zoom, minimap, filter
+    │   │   ├── focus-mode-slice.ts — Focus mode state
+    │   │   ├── session-slice.ts   — Session save/restore
+    │   │   └── tutorial-slice.ts  — Interactive tutorial state
+    │   ├── lib/                   — Store utilities (non-slice)
+    │   │   ├── streaming-buffer.ts — Batched streaming text flush
+    │   │   ├── ipc-init.ts        — IPC listener setup, auto-save subscriber
+    │   │   ├── event-processor.ts — Claude event → store action mapping
+    │   │   ├── graph-utils.ts     — Connection graph traversal
+    │   │   ├── position.ts        — Card positioning helpers
+    │   │   └── file-detection.ts  — File path extraction from messages
     │   ├── settings-store.ts      — Persistent user preferences
     │   ├── template-store.ts      — Agent template CRUD + persistence
     │   ├── prompt-store.ts        — Prompt library CRUD + persistence

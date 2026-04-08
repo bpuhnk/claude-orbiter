@@ -11,7 +11,19 @@ import { DataGrid } from './DataGrid'
 // ─── QueryCard (tabbed) ───
 
 export function QueryCard({ id }: NodeProps) {
-  const queryCard = useOrbiterStore((s) => s.queryCards?.[id])
+  // Custom equality: skip re-render when only tab sql content changes (Monaco owns that state)
+  const queryCard = useOrbiterStore((s) => s.queryCards?.[id], (a, b) => {
+    if (a === b) return true
+    if (!a || !b) return false
+    if (a.connectionId !== b.connectionId || a.activeTabIndex !== b.activeTabIndex) return false
+    if (a.size !== b.size || a.position !== b.position) return false
+    if (a.tabs.length !== b.tabs.length) return false
+    for (let i = 0; i < a.tabs.length; i++) {
+      const ta = a.tabs[i], tb = b.tabs[i]
+      if (ta.id !== tb.id || ta.label !== tb.label || ta.isExecuting !== tb.isExecuting || ta.error !== tb.error || ta.result !== tb.result) return false
+    }
+    return true
+  })
   const initialSize = queryCard?.size
   const { size, onResizeStart } = useResizable({ defaultWidth: 600, defaultHeight: 500, initialSize, onResizeEnd: (s) => useOrbiterStore.getState().updateNodeSize(id, s) })
   const scale = useNodeScale(id)
@@ -25,6 +37,7 @@ export function QueryCard({ id }: NodeProps) {
   const monacoContainerRef = useRef<HTMLDivElement>(null)
   const modelsRef = useRef<Map<string, monaco.editor.ITextModel>>(new Map())
   const viewStatesRef = useRef<Map<string, monaco.editor.ICodeEditorViewState | null>>(new Map())
+  const storeSyncTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
 
   const tabs = queryCard?.tabs || []
   const activeTabIndex = queryCard?.activeTabIndex ?? 0
@@ -33,7 +46,8 @@ export function QueryCard({ id }: NodeProps) {
   // Create Monaco editor once
   useEffect(() => {
     if (!monacoContainerRef.current || editorRef.current) return
-    const editor = monaco.editor.create(monacoContainerRef.current, {
+    const container = monacoContainerRef.current
+    const editor = monaco.editor.create(container, {
       language: 'sql',
       theme: 'vs-dark',
       minimap: { enabled: false },
@@ -43,10 +57,20 @@ export function QueryCard({ id }: NodeProps) {
       scrollBeyondLastLine: false,
       renderLineHighlight: 'line',
       tabSize: 2,
-      automaticLayout: true,
+      automaticLayout: false,
     })
     editorRef.current = editor
+
+    // Manual ResizeObserver for layout — avoids thrash from re-renders
+    const resizeObserver = new ResizeObserver(() => {
+      editorRef.current?.layout()
+    })
+    resizeObserver.observe(container)
+
     return () => {
+      resizeObserver.disconnect()
+      for (const timer of storeSyncTimersRef.current.values()) clearTimeout(timer)
+      storeSyncTimersRef.current.clear()
       editor.dispose()
       editorRef.current = null
       // Dispose all models
@@ -78,11 +102,16 @@ export function QueryCard({ id }: NodeProps) {
       model = monaco.editor.createModel(activeTab.sql, 'sql')
       modelsRef.current.set(activeTab.id, model)
 
-      // Listen for changes and sync back to store
+      // Listen for changes and debounce sync back to store (per-tab timers)
       const tabId = activeTab.id
       model.onDidChangeContent(() => {
-        const value = model!.getValue()
-        useOrbiterStore.getState().updateQueryTab(id, tabId, { sql: value })
+        const existing = storeSyncTimersRef.current.get(tabId)
+        if (existing) clearTimeout(existing)
+        storeSyncTimersRef.current.set(tabId, setTimeout(() => {
+          storeSyncTimersRef.current.delete(tabId)
+          const value = model!.getValue()
+          useOrbiterStore.getState().updateQueryTab(id, tabId, { sql: value })
+        }, 300))
       })
     }
 
@@ -97,11 +126,13 @@ export function QueryCard({ id }: NodeProps) {
     editor.focus()
   }, [activeTab?.id, id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Clean up models for removed tabs
+  // Clean up models and timers for removed tabs
   useEffect(() => {
     const tabIds = new Set(tabs.map((t) => t.id))
     for (const [tabId, model] of modelsRef.current.entries()) {
       if (!tabIds.has(tabId)) {
+        const timer = storeSyncTimersRef.current.get(tabId)
+        if (timer) { clearTimeout(timer); storeSyncTimersRef.current.delete(tabId) }
         model.dispose()
         modelsRef.current.delete(tabId)
         viewStatesRef.current.delete(tabId)
@@ -109,13 +140,23 @@ export function QueryCard({ id }: NodeProps) {
     }
   }, [tabs])
 
-  // Execute query for a specific tab
+  // Execute query for a specific tab — reads SQL from Monaco model (source of truth)
   const executeTab = useCallback(async (tabId: string, sqlText: string, params?: unknown[]) => {
-    if (!queryCard?.connectionId || !sqlText.trim()) return
+    if (!queryCard?.connectionId) return
+    // Read latest SQL from Monaco model, falling back to passed-in text
+    const model = modelsRef.current.get(tabId)
+    const currentSql = model ? model.getValue() : sqlText
+    if (!currentSql.trim()) return
+    // Flush any pending debounced store sync for this tab
+    const pendingTimer = storeSyncTimersRef.current.get(tabId)
+    if (pendingTimer) {
+      clearTimeout(pendingTimer)
+      storeSyncTimersRef.current.delete(tabId)
+    }
     const store = useOrbiterStore.getState()
-    store.updateQueryTab(id, tabId, { isExecuting: true, error: null })
+    store.updateQueryTab(id, tabId, { sql: currentSql, isExecuting: true, error: null })
     try {
-      const result = await window.api.db.executeQuery(queryCard.connectionId, sqlText.trim(), params)
+      const result = await window.api.db.executeQuery(queryCard.connectionId, currentSql.trim(), params)
       store.updateQueryTab(id, tabId, { result, isExecuting: false, error: null })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -168,7 +209,7 @@ export function QueryCard({ id }: NodeProps) {
   return (
     <div
       ref={cardRef}
-      className="rounded-xl border border-border bg-card shadow-lg flex flex-col overflow-hidden"
+      className="rounded-xl border border-border bg-surface-card shadow-lg flex flex-col overflow-hidden"
       style={{ width: size.width, height: size.height, fontSize: `${16 * scale}px` }}
     >
       <CardHandles />
@@ -238,7 +279,7 @@ export function QueryCard({ id }: NodeProps) {
       <div className="flex items-center gap-[0.3em] px-[0.5em] py-[0.2em] bg-surface border-b border-border">
         <button
           onClick={() => activeTab && executeTab(activeTab.id, activeTab.sql)}
-          disabled={activeTab?.isExecuting || !activeTab?.sql.trim()}
+          disabled={activeTab?.isExecuting}
           className="px-[0.5em] py-[0.15em] text-[0.65em] text-white bg-green-600 hover:bg-green-500 rounded transition disabled:opacity-50 flex items-center gap-[0.3em]"
         >
           {activeTab?.isExecuting ? (

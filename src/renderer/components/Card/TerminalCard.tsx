@@ -140,30 +140,28 @@ export function TerminalCard({ id }: NodeProps) {
         </div>
       </div>
 
-      {!collapsed && (
-        <div style={{ height: 'calc(100% - 2.3125em)' }}>
-          {terminal.isTutorial ? (
-            <div className="flex flex-col h-full bg-surface-terminal p-[0.75em] font-mono text-[0.75em] text-theme-secondary overflow-hidden">
-              <div className="text-status-running/70">user@dev:~/my-web-app$<span className="text-theme-tertiary"> npm run dev</span></div>
-              <div className="mt-[0.25em] text-theme-muted">&#9656; Starting development server...</div>
-              <div className="text-theme-muted">&#9656; Local: http://localhost:3000</div>
-              <div className="text-theme-muted">&#9656; Ready in 1.2s</div>
-              <div className="mt-[0.5em] text-status-running/70">user@dev:~/my-web-app$<span className="animate-pulse text-theme-tertiary"> &#9608;</span></div>
-            </div>
-          ) : inFocusMode ? (
-            <div className="flex items-center justify-center h-full text-theme-faint text-[0.75em]">
-              Viewing in Focus Mode
-            </div>
-          ) : (
-            <TerminalContent
-              ptyId={terminal.ptyId}
-              status={terminal.status}
-              scrollback={terminal.scrollback}
-              zoom={scale}
-            />
-          )}
-        </div>
-      )}
+      <div style={{ height: collapsed ? 0 : 'calc(100% - 2.3125em)', overflow: 'hidden' }}>
+        {terminal.isTutorial ? (
+          <div className="flex flex-col h-full bg-surface-terminal p-[0.75em] font-mono text-[0.75em] text-theme-secondary overflow-hidden">
+            <div className="text-status-running/70">user@dev:~/my-web-app$<span className="text-theme-tertiary"> npm run dev</span></div>
+            <div className="mt-[0.25em] text-theme-muted">&#9656; Starting development server...</div>
+            <div className="text-theme-muted">&#9656; Local: http://localhost:3000</div>
+            <div className="text-theme-muted">&#9656; Ready in 1.2s</div>
+            <div className="mt-[0.5em] text-status-running/70">user@dev:~/my-web-app$<span className="animate-pulse text-theme-tertiary"> &#9608;</span></div>
+          </div>
+        ) : inFocusMode ? (
+          <div className="flex items-center justify-center h-full text-theme-faint text-[0.75em]">
+            Viewing in Focus Mode
+          </div>
+        ) : (
+          <TerminalContent
+            ptyId={terminal.ptyId}
+            status={terminal.status}
+            scrollback={terminal.scrollback}
+            zoom={scale}
+          />
+        )}
+      </div>
 
       {!collapsed && <ResizeGrip onMouseDown={onResizeStart} />}
     </div>

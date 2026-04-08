@@ -19,16 +19,26 @@ const DEFAULT_PORTS: Record<DatabaseType, number> = {
 
 // ─── Connection Form ───
 
+interface SavedConnectionEntry {
+  id: string
+  label: string
+  config: DatabaseConfig
+}
+
 function ConnectionForm({
   onConnect,
   onTest,
   isConnecting,
   error,
+  savedConnections,
+  onDeleteSaved,
 }: {
   onConnect: (config: DatabaseConfig, password: string) => void
   onTest: (config: DatabaseConfig, password: string) => void
   isConnecting: boolean
   error: string | null
+  savedConnections: SavedConnectionEntry[]
+  onDeleteSaved: (id: string) => void
 }) {
   const [dbType, setDbType] = useState<DatabaseType>('postgresql')
   const [useConnectionString, setUseConnectionString] = useState(false)
@@ -44,6 +54,30 @@ function ConnectionForm({
   const [persistSession, setPersistSession] = useState(true)
   const [persistCredentials, setPersistCredentials] = useState(false)
   const [testResult, setTestResult] = useState<{ success: boolean; error?: string; latencyMs?: number } | null>(null)
+
+  const loadSavedConnection = (saved: SavedConnectionEntry) => {
+    const c = saved.config
+    setDbType(c.type)
+    setSsl(c.ssl || 'prefer')
+    setPermissionLevel(c.permissionLevel)
+    setPersistSession(c.persistSession)
+    setPersistCredentials(c.persistCredentials)
+    if (c.filePath) {
+      setFilePath(c.filePath)
+      setUseConnectionString(false)
+    } else if (c.connectionString) {
+      setConnectionString(c.connectionString)
+      setUseConnectionString(true)
+    } else {
+      setHost(c.host || 'localhost')
+      setPort(String(c.port || DEFAULT_PORTS[c.type]))
+      setDatabase(c.database || '')
+      setUsername(c.username || '')
+      setUseConnectionString(false)
+    }
+    setPassword('')
+    setTestResult(null)
+  }
 
   const isSQLite = dbType === 'sqlite'
 
@@ -77,6 +111,37 @@ function ConnectionForm({
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-[0.5em] p-[0.6em]">
+      {/* Saved Connections */}
+      {savedConnections.length > 0 && (
+        <div>
+          <label className={labelClass}>Saved Connections</label>
+          <div className="flex flex-col gap-[0.2em]">
+            {savedConnections.map((sc) => (
+              <div key={sc.id} className="flex items-center gap-[0.3em] group">
+                <button
+                  type="button"
+                  onClick={() => loadSavedConnection(sc)}
+                  className="flex-1 text-left px-[0.5em] py-[0.25em] text-[0.7em] text-theme-secondary bg-surface border border-border rounded hover:bg-border-subtle hover:text-theme-primary transition truncate"
+                  title={sc.config.connectionString || `${sc.config.host || sc.config.filePath || ''}/${sc.config.database || ''}`}
+                >
+                  <span className="font-medium">{sc.label}</span>
+                  <span className="text-theme-muted ml-[0.3em]">({sc.config.type})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDeleteSaved(sc.id)}
+                  className="opacity-0 group-hover:opacity-100 px-[0.25em] py-[0.1em] text-[0.6em] text-theme-muted hover:text-red-400 transition"
+                  title="Remove saved connection"
+                >
+                  &#10005;
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="border-b border-border mt-[0.4em]" />
+        </div>
+      )}
+
       {/* Database Type */}
       <div>
         <label className={labelClass}>Database</label>
@@ -274,9 +339,12 @@ function PermissionBadge({ level }: { level: DatabasePermissionLevel }) {
 
 export function DatabaseCard({ id }: NodeProps) {
   const dbCard = useOrbiterStore((s) => s.databases?.[id])
+  const savedConnections = useOrbiterStore((s) => s.savedConnections)
   const initialSize = dbCard?.size
   const { size, onResizeStart } = useResizable({ defaultWidth: 320, defaultHeight: 420, initialSize, onResizeEnd: (s) => useOrbiterStore.getState().updateNodeSize(id, s) })
   const scale = useNodeScale(id)
+
+  const [collapsed, setCollapsed] = useState(false)
 
   // Local state
   const [isConnecting, setIsConnecting] = useState(false)
@@ -306,6 +374,9 @@ export function DatabaseCard({ id }: NodeProps) {
         latencyMs: result.latencyMs,
         config,
       })
+
+      // Auto-save this connection for future use
+      useOrbiterStore.getState().saveConnection(config)
 
       // Load schema
       const [schemasResult, tablesResult] = await Promise.all([
@@ -417,8 +488,8 @@ export function DatabaseCard({ id }: NodeProps) {
 
   return (
     <div
-      className="rounded-xl border border-border bg-card shadow-lg flex flex-col overflow-hidden"
-      style={{ width: size.width, height: size.height, fontSize: `${16 * scale}px` }}
+      className="rounded-xl border border-border bg-surface-card shadow-lg flex flex-col overflow-hidden"
+      style={{ width: size.width, height: collapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
     >
       <CardHandles />
 
@@ -443,6 +514,16 @@ export function DatabaseCard({ id }: NodeProps) {
         )}
         <FontScaleControl nodeId={id} />
         <button
+          onClick={() => setCollapsed(!collapsed)}
+          className="rounded p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
+          title={collapsed ? 'Expand' : 'Collapse'}
+          aria-label={collapsed ? 'Expand' : 'Collapse'}
+        >
+          <svg viewBox="0 0 16 16" fill="none" className="w-[0.875em] h-[0.875em]" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            {collapsed ? <path d="M6 4l4 4-4 4" /> : <path d="M4 6l4 4 4-4" />}
+          </svg>
+        </button>
+        <button
           onClick={() => { if (connectionId) window.api.db.disconnect(connectionId).catch(() => {}); useOrbiterStore.getState().dismissDatabaseCard(id) }}
           className="rounded px-[0.375em] py-[0.125em] text-[0.625em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
           aria-label="Close"
@@ -452,57 +533,61 @@ export function DatabaseCard({ id }: NodeProps) {
       </div>
 
       {/* Body */}
-      <div className="nodrag nowheel flex-1 min-h-0 flex flex-col overflow-hidden" onWheel={(e) => e.stopPropagation()}>
-        {!isConnected ? (
-          <ConnectionForm
-            onConnect={handleConnect}
-            onTest={handleTest}
-            isConnecting={isConnecting}
-            error={error}
-          />
-        ) : (
-          <>
-            {/* Connected header bar */}
-            <div className="flex items-center gap-[0.3em] px-[0.5em] py-[0.25em] bg-surface border-b border-border text-[0.6em]">
-              <span className="text-theme-muted truncate flex-1" title={serverVersion || ''}>
-                {serverVersion?.split(' ').slice(0, 2).join(' ') || 'Connected'}
-              </span>
-              <button
-                onClick={() => handleContextAction('run-query', {} as TableInfo, 'public')}
-                className="px-[0.4em] py-[0.15em] text-theme-secondary hover:text-theme-primary hover:bg-border-subtle rounded transition"
-                title="New Query"
-              >
-                + Query
-              </button>
-              <button
-                onClick={handleRefreshSchema}
-                className="px-[0.4em] py-[0.15em] text-theme-secondary hover:text-theme-primary hover:bg-border-subtle rounded transition"
-                title="Refresh Schema"
-              >
-                Refresh
-              </button>
-              <button
-                onClick={handleDisconnect}
-                className="px-[0.4em] py-[0.15em] text-red-400 hover:text-red-300 hover:bg-red-900/20 rounded transition"
-                title="Disconnect"
-              >
-                Disconnect
-              </button>
-            </div>
-
-            {/* Schema tree */}
-            <SchemaTree
-              connectionId={connectionId}
-              schemas={schemas}
-              tables={tables}
-              onContextAction={handleContextAction}
-              onRefresh={handleRefreshSchema}
+      {!collapsed && (
+        <div className="nodrag nowheel flex-1 min-h-0 flex flex-col overflow-hidden" onWheel={(e) => e.stopPropagation()}>
+          {!isConnected ? (
+            <ConnectionForm
+              onConnect={handleConnect}
+              onTest={handleTest}
+              isConnecting={isConnecting}
+              error={error}
+              savedConnections={savedConnections}
+              onDeleteSaved={(scId) => useOrbiterStore.getState().deleteSavedConnection(scId)}
             />
-          </>
-        )}
-      </div>
+          ) : (
+            <>
+              {/* Connected header bar */}
+              <div className="flex items-center gap-[0.3em] px-[0.5em] py-[0.25em] bg-surface border-b border-border text-[0.6em]">
+                <span className="text-theme-muted truncate flex-1" title={serverVersion || ''}>
+                  {serverVersion?.split(' ').slice(0, 2).join(' ') || 'Connected'}
+                </span>
+                <button
+                  onClick={() => handleContextAction('run-query', {} as TableInfo, 'public')}
+                  className="px-[0.4em] py-[0.15em] text-theme-secondary hover:text-theme-primary hover:bg-border-subtle rounded transition"
+                  title="New Query"
+                >
+                  + Query
+                </button>
+                <button
+                  onClick={handleRefreshSchema}
+                  className="px-[0.4em] py-[0.15em] text-theme-secondary hover:text-theme-primary hover:bg-border-subtle rounded transition"
+                  title="Refresh Schema"
+                >
+                  Refresh
+                </button>
+                <button
+                  onClick={handleDisconnect}
+                  className="px-[0.4em] py-[0.15em] text-red-400 hover:text-red-300 hover:bg-red-900/20 rounded transition"
+                  title="Disconnect"
+                >
+                  Disconnect
+                </button>
+              </div>
 
-      <ResizeGrip onMouseDown={onResizeStart} />
+              {/* Schema tree */}
+              <SchemaTree
+                connectionId={connectionId}
+                schemas={schemas}
+                tables={tables}
+                onContextAction={handleContextAction}
+                onRefresh={handleRefreshSchema}
+              />
+            </>
+          )}
+        </div>
+      )}
+
+      {!collapsed && <ResizeGrip onMouseDown={onResizeStart} />}
     </div>
   )
 }

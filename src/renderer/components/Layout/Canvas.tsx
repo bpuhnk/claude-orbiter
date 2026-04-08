@@ -15,40 +15,15 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { useOrbiterStore } from '../../stores/orbiter-store'
-import { ClaudeCard } from '../Card/ClaudeCard'
-import { ProjectCard } from '../Card/ProjectCard'
-import { TerminalCard } from '../Card/TerminalCard'
-import { QuickCommandsCard } from '../Card/QuickCommandsCard'
-import { EditorCard } from '../Card/EditorCard'
-import { BrowserCard } from '../Card/BrowserCard'
-import { DevToolsCard } from '../Card/DevToolsCard'
-import { DatabaseCard } from '../Card/DatabaseCard'
-import { QueryCard } from '../Card/QueryCard'
-import { TableCard } from '../Card/TableCard'
-import { createSafeNode } from '../Card/SafeNode'
+import { buildNodeTypes, buildNodesFromRegistry, getNodeDimensions } from '../../stores/card-registry'
 import { TutorialCanvasController } from '../Tutorial/TutorialOverlay'
 import { HandoffEdge, HandoffArrowMarker } from '../Canvas/HandoffEdge'
 import { HandoffSetupDialog } from '../Canvas/HandoffSetupDialog'
 import { usePipelineStore } from '../../stores/pipeline-store'
 
-// Wrap all card types with SafeNode to prevent hooks violations on deletion
-const nodeTypes = {
-  claudeCard: createSafeNode(ClaudeCard, (s, id) => !!s.cards[id]),
-  projectCard: createSafeNode(ProjectCard, (s, id) => !!s.projects[id]),
-  terminalCard: createSafeNode(TerminalCard, (s, id) => !!s.terminals[id]),
-  quickCommandsCard: createSafeNode(QuickCommandsCard, (s, id) => !!s.quickCommands[id]),
-  editorCard: createSafeNode(EditorCard, (s, id) => !!s.editors[id]),
-  browserCard: createSafeNode(BrowserCard, (s, id) => !!s.browsers[id]),
-  devToolsCard: createSafeNode(DevToolsCard, (s, id) => !!s.devtools[id]),
-  databaseCard: createSafeNode(DatabaseCard, (s, id) => !!s.databases[id]),
-  queryCard: createSafeNode(QueryCard, (s, id) => !!s.queryCards[id]),
-  tableCard: createSafeNode(TableCard, (s, id) => !!s.tableCards[id]),
-}
+// Built from card-registry.ts — each slice registers its card type(s) at import time
+const nodeTypes = buildNodeTypes()
 const edgeTypes = { handoff: HandoffEdge }
-
-// Approximate card dimensions for center-point calculation
-const NODE_WIDTHS: Record<string, number> = { claudeCard: 380, projectCard: 400, terminalCard: 480, quickCommandsCard: 300, editorCard: 600, browserCard: 640, devToolsCard: 700, databaseCard: 320, queryCard: 600, tableCard: 700 }
-const NODE_HEIGHTS: Record<string, number> = { claudeCard: 400, projectCard: 380, terminalCard: 320, quickCommandsCard: 320, editorCard: 450, browserCard: 480, devToolsCard: 500, databaseCard: 420, queryCard: 500, tableCard: 500 }
 
 function getHandlePair(
   sourceNode: Node | undefined,
@@ -58,10 +33,12 @@ function getHandlePair(
     return { sourceHandle: 'bottom', targetHandle: 'top' }
   }
 
-  const sw = NODE_WIDTHS[sourceNode.type || ''] || 380
-  const sh = NODE_HEIGHTS[sourceNode.type || ''] || 400
-  const tw = NODE_WIDTHS[targetNode.type || ''] || 380
-  const th = NODE_HEIGHTS[targetNode.type || ''] || 400
+  const sDim = getNodeDimensions(sourceNode.type || '')
+  const tDim = getNodeDimensions(targetNode.type || '')
+  const sw = sDim.width
+  const sh = sDim.height
+  const tw = tDim.width
+  const th = tDim.height
 
   // Center points
   const sx = sourceNode.position.x + sw / 2
@@ -90,118 +67,7 @@ function getHandlePair(
   }
 }
 
-function buildNodes(
-  cards: Record<string, { id: string; position?: { x: number; y: number } }>,
-  projects: Record<string, { id: string; position?: { x: number; y: number }; docked?: boolean }>,
-  terminals: Record<string, { id: string; position?: { x: number; y: number } }>,
-  quickCommands: Record<string, { id: string; position?: { x: number; y: number } }>,
-  editors: Record<string, { id: string; position?: { x: number; y: number } }>,
-  browsers: Record<string, { id: string; position?: { x: number; y: number } }>,
-  devtools: Record<string, { id: string; position?: { x: number; y: number } }>,
-  databases: Record<string, { id: string; position?: { x: number; y: number } }>,
-  queryCardEntries: Record<string, { id: string; position?: { x: number; y: number } }>,
-  tableCardEntries: Record<string, { id: string; position?: { x: number; y: number } }>,
-  dockedChildIds?: Set<string>
-): Node[] {
-  const isHidden = (id: string) => dockedChildIds?.has(id) || false
-
-  const cardNodes = Object.values(cards).map((card, i) => ({
-    id: card.id,
-    type: 'claudeCard',
-    position: card.position || { x: 100 + i * 420, y: 100 },
-    data: {},
-    draggable: true,
-    dragHandle: '.drag-handle__claude',
-    hidden: isHidden(card.id)
-  }))
-
-  const projectNodes = Object.values(projects).map((project) => ({
-    id: project.id,
-    type: 'projectCard',
-    position: project.position || { x: 100, y: 100 },
-    data: {},
-    draggable: true,
-    dragHandle: '.drag-handle__project'
-  }))
-
-  const terminalNodes = Object.values(terminals).map((terminal) => ({
-    id: terminal.id,
-    type: 'terminalCard',
-    position: terminal.position || { x: 100, y: 100 },
-    data: {},
-    draggable: true,
-    dragHandle: '.drag-handle__terminal',
-    hidden: isHidden(terminal.id)
-  }))
-
-  const quickCommandNodes = Object.values(quickCommands).map((qc) => ({
-    id: qc.id,
-    type: 'quickCommandsCard',
-    position: qc.position || { x: 50, y: 100 },
-    data: {},
-    draggable: true,
-    dragHandle: '.drag-handle__quickcmds',
-    hidden: isHidden(qc.id)
-  }))
-
-  const editorNodes = Object.values(editors).map((editor) => ({
-    id: editor.id,
-    type: 'editorCard',
-    position: editor.position || { x: 100, y: 100 },
-    data: {},
-    draggable: true,
-    dragHandle: '.drag-handle__editor',
-    hidden: isHidden(editor.id)
-  }))
-
-  const browserNodes = Object.values(browsers).map((browser) => ({
-    id: browser.id,
-    type: 'browserCard',
-    position: browser.position || { x: 100, y: 100 },
-    data: {},
-    draggable: true,
-    dragHandle: '.drag-handle__browser',
-    hidden: isHidden(browser.id)
-  }))
-
-  const devtoolsNodes = Object.values(devtools).map((dt) => ({
-    id: dt.id,
-    type: 'devToolsCard',
-    position: dt.position || { x: 800, y: 100 },
-    data: {},
-    draggable: true,
-    dragHandle: '.drag-handle__devtools',
-  }))
-
-  const databaseNodes = Object.values(databases).map((db) => ({
-    id: db.id,
-    type: 'databaseCard',
-    position: db.position || { x: 100, y: 100 },
-    data: {},
-    draggable: true,
-    dragHandle: '.drag-handle__database',
-  }))
-
-  const queryCardNodes = Object.values(queryCardEntries).map((qc) => ({
-    id: qc.id,
-    type: 'queryCard',
-    position: qc.position || { x: 500, y: 100 },
-    data: {},
-    draggable: true,
-    dragHandle: '.drag-handle__queryCard',
-  }))
-
-  const tableCardNodes = Object.values(tableCardEntries).map((tc) => ({
-    id: tc.id,
-    type: 'tableCard',
-    position: tc.position || { x: 500, y: 300 },
-    data: {},
-    draggable: true,
-    dragHandle: '.drag-handle__tableCard',
-  }))
-
-  return [...projectNodes, ...cardNodes, ...terminalNodes, ...quickCommandNodes, ...editorNodes, ...browserNodes, ...devtoolsNodes, ...databaseNodes, ...queryCardNodes, ...tableCardNodes]
-}
+// buildNodes is now registry-driven via buildNodesFromRegistry() from card-registry.ts
 
 // Extract only structural data the canvas needs — avoids re-render on streamingText/messages changes
 type NodeLayout = { id: string; position?: { x: number; y: number } }
@@ -375,8 +241,9 @@ function CanvasInner() {
   const browsers = useOrbiterStore((s) => s.browsers)
   const devtools = useOrbiterStore((s) => s.devtools)
   const databases = useOrbiterStore((s) => s.databases)
-  const queryCardEntries = useOrbiterStore((s) => s.queryCards)
-  const tableCardEntries = useOrbiterStore((s) => s.tableCards)
+  // Only re-render when queryCard/tableCard entries are added or removed, not on content changes
+  const queryCardEntries = useOrbiterStore((s) => s.queryCards, (a, b) => Object.keys(a).join() === Object.keys(b).join())
+  const tableCardEntries = useOrbiterStore((s) => s.tableCards, (a, b) => Object.keys(a).join() === Object.keys(b).join())
   const connections = useOrbiterStore((s) => s.connections)
   const focusNodeId = useOrbiterStore((s) => s.focusNodeId)
   const zoomToNodeId = useOrbiterStore((s) => s.zoomToNodeId)
@@ -431,12 +298,13 @@ function CanvasInner() {
     return ids
   }, [canvasFilter, cards, connections, projects])
 
-  const [nodes, setNodes] = useState<Node[]>(() => buildNodes(cards, projects, terminals, quickCommands, editors, browsers, devtools, databases, queryCardEntries, tableCardEntries, dockedChildIds))
+  const buildStoreState = () => ({ cards, projects, terminals, quickCommands, editors, browsers, devtools, databases, queryCards: queryCardEntries, tableCards: tableCardEntries })
+  const [nodes, setNodes] = useState<Node[]>(() => buildNodesFromRegistry(buildStoreState(), dockedChildIds))
   const knownIds = useRef<Set<string>>(new Set())
 
   // Sync new/removed nodes from store, preserve drag positions for existing nodes
   useEffect(() => {
-    const storeNodes = buildNodes(cards, projects, terminals, quickCommands, editors, browsers, devtools, databases, queryCardEntries, tableCardEntries, dockedChildIds)
+    const storeNodes = buildNodesFromRegistry(buildStoreState(), dockedChildIds)
     const newIds = new Set(storeNodes.map((n) => n.id))
 
     setNodes((prev) => {
@@ -463,8 +331,9 @@ function CanvasInner() {
     const node = nodes.find((n) => n.id === focusNodeId)
     if (!node) return
 
-    const w = NODE_WIDTHS[node.type || ''] || 380
-    const h = NODE_HEIGHTS[node.type || ''] || 400
+    const dim = getNodeDimensions(node.type || '')
+    const w = dim.width
+    const h = dim.height
     const x = node.position.x + w / 2
     const y = node.position.y + h / 2
 
@@ -481,8 +350,9 @@ function CanvasInner() {
       return
     }
 
-    const w = NODE_WIDTHS[node.type || ''] || 380
-    const h = NODE_HEIGHTS[node.type || ''] || 400
+    const dim = getNodeDimensions(node.type || '')
+    const w = dim.width
+    const h = dim.height
     reactFlow.fitBounds(
       { x: node.position.x, y: node.position.y, width: w, height: h },
       { duration: 400, padding: 0.08 }
@@ -648,9 +518,11 @@ function CanvasInner() {
   // Keyboard shortcuts for canvas zoom (using keys that don't conflict with Electron)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't intercept if user is typing in an input/textarea
-      const tag = (e.target as HTMLElement)?.tagName
+      // Don't intercept if user is typing in an input, textarea, or code editor
+      const target = e.target as HTMLElement
+      const tag = target?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA') return
+      if (target?.closest?.('.monaco-editor')) return
 
       // F key: fit all nodes in view
       if (e.key === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -702,6 +574,7 @@ function CanvasInner() {
       defaultEdgeOptions={{ animated: true }}
       nodesDraggable={true}
       selectNodesOnDrag={false}
+      panActivationKeyCode={null}
       minZoom={0.2}
       maxZoom={2}
     >

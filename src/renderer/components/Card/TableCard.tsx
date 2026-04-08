@@ -136,7 +136,7 @@ export function TableCard({ id }: NodeProps) {
 
   return (
     <div
-      className="rounded-xl border border-border bg-card shadow-lg flex flex-col overflow-hidden"
+      className="rounded-xl border border-border bg-surface-card shadow-lg flex flex-col overflow-hidden"
       style={{ width: size.width, height: size.height, fontSize: `${16 * scale}px` }}
     >
       <CardHandles />

@@ -1,0 +1,358 @@
+// ─── Session Slice ───
+// Save and restore session state.
+
+import type { StateCreator } from 'zustand'
+import type { OrbiterStore, SessionSlice, ProjectState, DatabaseCardStoreEntry, QueryCardStoreEntry, TableCardStoreEntry, SavedConnection, CardState, EditorState, TerminalState, QuickCommandsState, BrowserState } from '../orbiter-store-types'
+import type {
+  SessionData, SerializedCard, SerializedProject, SerializedTerminal,
+  SerializedQuickCommands, SerializedEditor, SerializedConnection,
+  SerializedPipelineConnection, TerminalSpawnConfig,
+} from '../../../shared/types'
+import { getThemeByName, applyTheme } from '../../lib/theme-engine'
+import { applyMonacoTheme } from '../../lib/monaco-setup'
+
+import { setCardCounter } from '../lib/position'
+
+export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice> = (set, get) => ({
+  sessionName: 'default',
+
+  saveSession: async () => {
+    const state = get()
+    // Skip tutorial mock data
+    const realCards = Object.values(state.cards).filter((c) => !c.isTutorial)
+    const realProjects = Object.values(state.projects).filter((p) => !p.isTutorial)
+    const realTerminals = Object.values(state.terminals).filter((t) => !t.isTutorial)
+    const realQuickCommands = Object.values(state.quickCommands).filter((qc) => !qc.isTutorial)
+    const realEditors = Object.values(state.editors).filter((e) => !e.isTutorial)
+    const realBrowsers = Object.values(state.browsers).filter((b) => !b.isTutorial)
+    const tutorialIds = new Set([
+      ...Object.values(state.cards).filter((c) => c.isTutorial).map((c) => c.id),
+      ...Object.values(state.projects).filter((p) => p.isTutorial).map((p) => p.id),
+      ...Object.values(state.terminals).filter((t) => t.isTutorial).map((t) => t.id),
+      ...Object.values(state.quickCommands).filter((qc) => qc.isTutorial).map((qc) => qc.id),
+      ...Object.values(state.editors).filter((e) => e.isTutorial).map((e) => e.id),
+      ...Object.values(state.browsers).filter((b) => b.isTutorial).map((b) => b.id),
+    ])
+    const realConnections = state.connections.filter((c) => !tutorialIds.has(c.source) && !tutorialIds.has(c.target))
+
+    const serializedCards: SerializedCard[] = realCards.map((card) => ({
+      id: card.id, sessionId: card.sessionId, parentCardId: card.parentCardId,
+      parentToolUseId: card.parentToolUseId, taskId: card.taskId,
+      status: card.status, model: card.model, cwd: card.cwd, label: card.label,
+      messages: card.messages, costUsd: card.costUsd, tokenUsage: card.tokenUsage,
+      startedAt: card.startedAt, completedAt: card.completedAt,
+      childCardIds: card.childCardIds, contextFiles: card.contextFiles,
+      planMode: card.planMode, permissionMode: card.permissionMode,
+      allowedTools: card.allowedTools.length > 0 ? card.allowedTools : undefined,
+      position: card.position, size: card.size,
+    }))
+
+    const serializedProjects: SerializedProject[] = realProjects.map((p) => ({
+      id: p.id, name: p.name, path: p.path,
+      position: p.position, size: p.size,
+      docked: p.docked || undefined, dockedChildOffsets: p.dockedChildOffsets || undefined,
+    }))
+
+    const serializedTerminals: SerializedTerminal[] = await Promise.all(
+      realTerminals.map(async (t) => {
+        let scrollback = t.scrollback || ''
+        if (t.ptyId && t.status === 'running') {
+          try { scrollback = await window.api.getTerminalScrollback(t.ptyId) } catch { /* use existing */ }
+        }
+        return {
+          id: t.id, cwd: t.cwd, shell: t.shell, model: t.model, label: t.label,
+          parentProjectId: t.parentProjectId, position: t.position, size: t.size, scrollback,
+        }
+      })
+    )
+
+    const serializedConnections: SerializedConnection[] = realConnections.map((c) => ({
+      source: c.source, target: c.target, toolUseId: c.toolUseId,
+    }))
+
+    const serializedQuickCommands: SerializedQuickCommands[] = realQuickCommands.map((qc) => ({
+      id: qc.id, parentProjectId: qc.parentProjectId, label: qc.label,
+      position: qc.position, size: qc.size,
+    }))
+
+    const serializedEditors: SerializedEditor[] = realEditors.map((e) => ({
+      id: e.id, parentProjectId: e.parentProjectId,
+      tabs: e.tabs.map((t) => ({ filePath: t.filePath, fileName: t.fileName })),
+      activeTabIndex: e.activeTabIndex, position: e.position, size: e.size,
+    }))
+
+    let serializedPipelineConnections: SerializedPipelineConnection[] = []
+    try {
+      const { usePipelineStore } = await import('../../stores/pipeline-store')
+      const pipelineState = usePipelineStore.getState()
+      serializedPipelineConnections = pipelineState.connections.map((c) => ({
+        sourceCardId: c.sourceCardId, targetCardId: c.targetCardId,
+        mode: c.mode, transformPrompt: c.transformPrompt, maxIterations: c.maxIterations,
+      }))
+    } catch { /* pipeline store not available */ }
+
+    const serializedBrowsers = realBrowsers.map((b) => ({
+      id: b.id, url: b.url, label: b.label, parentProjectId: b.parentProjectId,
+      linkedTerminalId: b.linkedTerminalId, position: b.position, size: b.size,
+    }))
+
+    const data: SessionData = {
+      version: 1, name: state.sessionName, savedAt: Date.now(),
+      cards: serializedCards, projects: serializedProjects,
+      terminals: serializedTerminals, quickCommands: serializedQuickCommands,
+      editors: serializedEditors,
+      browsers: [],
+      connections: serializedConnections.filter((c) =>
+        !c.source.startsWith('browser-') && !c.target.startsWith('browser-') &&
+        !c.source.startsWith('devtools-') && !c.target.startsWith('devtools-')
+      ),
+      databases: Object.values(state.databases)
+        .filter((db) => db.config?.persistSession)
+        .map((db) => ({ id: db.id, config: db.config!, position: db.position, size: db.size })),
+      queryCards: Object.values(state.databases)
+        .filter((db) => db.config?.persistSession)
+        .flatMap((db) => Object.values(state.queryCards)
+          .filter((qc) => qc.parentDatabaseId === db.id)
+          .map((qc) => ({
+            id: qc.id, parentDatabaseId: qc.parentDatabaseId,
+            tabs: qc.tabs.map((t) => ({ id: t.id, label: t.label, sql: t.sql })),
+            activeTabIndex: qc.activeTabIndex, position: qc.position, size: qc.size,
+          }))
+        ),
+      tableCards: Object.values(state.databases)
+        .filter((db) => db.config?.persistSession)
+        .flatMap((db) => Object.values(state.tableCards)
+          .filter((tc) => tc.parentDatabaseId === db.id)
+          .map((tc) => ({
+            id: tc.id, parentDatabaseId: tc.parentDatabaseId,
+            tableName: tc.tableName, schema: tc.schema,
+            position: tc.position, size: tc.size,
+          }))
+        ),
+      savedConnections: state.savedConnections.length > 0 ? state.savedConnections : undefined,
+      pipelineConnections: serializedPipelineConnections.length > 0 ? serializedPipelineConnections : undefined,
+      globalFontScale: state.globalFontScale !== 1 ? state.globalFontScale : undefined,
+      fontScales: Object.keys(state.fontScales).length > 0 ? state.fontScales : undefined,
+      activeThemeName: state.activeThemeName !== 'Orbiter Dark' ? state.activeThemeName : undefined,
+    }
+
+    await window.api.saveSession(data)
+  },
+
+  restoreSession: async (name?: string) => {
+    const result = name
+      ? await window.api.loadSessionByName(name)
+      : await window.api.loadSession()
+
+    if (!result.success || !result.data) return false
+
+    const data = result.data
+    const cards: Record<string, CardState> = {}
+    let maxCounter = 0
+
+    for (const sc of data.cards) {
+      const num = parseInt(sc.id.replace('card-', ''), 10)
+      if (num > maxCounter) maxCounter = num
+      const isSubAgent = sc.parentCardId !== null
+      let restoredStatus = sc.status
+      if (sc.status === 'running' || sc.status === 'spawning') {
+        restoredStatus = isSubAgent ? 'completed' : 'idle'
+      }
+      cards[sc.id] = {
+        ...sc, engineType: sc.engineType || 'cli', engineId: null, processId: '',
+        streamingText: '', currentToolUse: null, planMode: sc.planMode ?? false,
+        permissionMode: sc.permissionMode ?? 'default', allowedTools: sc.allowedTools ?? [],
+        pinnedFiles: sc.pinnedFiles ?? [], status: restoredStatus,
+      }
+    }
+
+    const projects: Record<string, ProjectState> = {}
+    for (const sp of data.projects) {
+      const num = parseInt(sp.id.replace('project-', ''), 10)
+      if (num > maxCounter) maxCounter = num
+      projects[sp.id] = {
+        id: sp.id, name: sp.name, path: sp.path, model: sp.model,
+        position: sp.position, size: sp.size, docked: sp.docked,
+        dockedChildOffsets: sp.dockedChildOffsets,
+      }
+    }
+
+    const terminals: Record<string, TerminalState> = {}
+    const terminalSpawnPromises: { id: string; config: TerminalSpawnConfig; st: any }[] = []
+    for (const st of data.terminals || []) {
+      const num = parseInt(st.id.replace('terminal-', ''), 10)
+      if (num > maxCounter) maxCounter = num
+      terminals[st.id] = {
+        id: st.id, ptyId: '', cwd: st.cwd, shell: st.shell, model: st.model,
+        label: st.label, parentProjectId: st.parentProjectId, status: 'running',
+        position: st.position, size: st.size, scrollback: st.scrollback, createdAt: Date.now(),
+      }
+      terminalSpawnPromises.push({
+        id: st.id,
+        config: {
+          cwd: st.cwd, shell: st.shell === 'claude' ? 'claude' : undefined,
+          model: st.model, parentProjectId: st.parentProjectId || undefined, label: st.label,
+        },
+        st,
+      })
+    }
+
+    const quickCommands: Record<string, QuickCommandsState> = {}
+    for (const sqc of data.quickCommands || []) {
+      const num = parseInt(sqc.id.replace('quickcmds-', ''), 10)
+      if (num > maxCounter) maxCounter = num
+      quickCommands[sqc.id] = {
+        id: sqc.id, parentProjectId: sqc.parentProjectId, label: sqc.label,
+        position: sqc.position, size: sqc.size,
+      }
+    }
+
+    const editors: Record<string, EditorState> = {}
+    for (const se of data.editors || []) {
+      const num = parseInt(se.id.replace('editor-', ''), 10)
+      if (num > maxCounter) maxCounter = num
+      const imageExts = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico', 'avif'])
+      editors[se.id] = {
+        id: se.id, parentProjectId: se.parentProjectId,
+        tabs: se.tabs.map((t) => {
+          const ext = t.fileName.split('.').pop()?.toLowerCase() || ''
+          return { filePath: t.filePath, fileName: t.fileName, isDirty: false, language: 'plaintext', isImage: imageExts.has(ext) }
+        }),
+        activeTabIndex: se.activeTabIndex, position: se.position, size: se.size,
+      }
+    }
+
+    const browsers: Record<string, BrowserState> = {}
+    for (const sb of data.browsers || []) {
+      const num = parseInt(sb.id.replace('browser-', ''), 10)
+      if (num > maxCounter) maxCounter = num
+      browsers[sb.id] = {
+        id: sb.id, url: sb.url, label: sb.label, parentProjectId: sb.parentProjectId,
+        linkedTerminalId: sb.linkedTerminalId, position: sb.position, size: sb.size,
+      }
+    }
+
+    const restoredSavedConnections: SavedConnection[] = data.savedConnections || []
+
+    const restoredDatabases: Record<string, DatabaseCardStoreEntry> = {}
+    const restoredQueryCards: Record<string, QueryCardStoreEntry> = {}
+    const restoredTableCards: Record<string, TableCardStoreEntry> = {}
+
+    if (data.databases) {
+      for (const sdb of data.databases) {
+        restoredDatabases[sdb.id] = {
+          id: sdb.id, config: sdb.config, status: 'disconnected',
+          connectionId: null, serverVersion: null, latencyMs: null, error: null,
+          position: sdb.position, size: sdb.size,
+        }
+      }
+    }
+    if (data.queryCards) {
+      for (const sqc of data.queryCards) {
+        if (restoredDatabases[sqc.parentDatabaseId]) {
+          restoredQueryCards[sqc.id] = {
+            id: sqc.id, parentDatabaseId: sqc.parentDatabaseId, connectionId: '',
+            tabs: (sqc.tabs || []).map((t: { id: string; label: string; sql: string }) => ({
+              id: t.id, label: t.label, sql: t.sql, result: null, error: null, isExecuting: false,
+            })),
+            activeTabIndex: sqc.activeTabIndex, position: sqc.position, size: sqc.size,
+          }
+        }
+      }
+    }
+    if (data.tableCards) {
+      for (const stc of data.tableCards) {
+        if (restoredDatabases[stc.parentDatabaseId]) {
+          restoredTableCards[stc.id] = {
+            id: stc.id, parentDatabaseId: stc.parentDatabaseId, connectionId: '',
+            tableName: stc.tableName, schema: stc.schema,
+            position: stc.position, size: stc.size,
+          }
+        }
+      }
+    }
+
+    // Update counter — use a module-level workaround since cardCounter is let
+    // The position module exports cardCounter as let, we need to set it
+    setCardCounter(maxCounter)
+
+    set({
+      cards, projects, terminals, quickCommands, editors, browsers,
+      databases: restoredDatabases, queryCards: restoredQueryCards,
+      tableCards: restoredTableCards, savedConnections: restoredSavedConnections,
+      connections: data.connections, selectedCardId: null,
+      sessionName: data.name || 'default',
+      globalFontScale: data.globalFontScale ?? 1,
+      fontScales: data.fontScales ?? {},
+      activeThemeName: data.activeThemeName ?? 'Orbiter Dark',
+    })
+
+    // Restore pipeline connections
+    if (data.pipelineConnections && data.pipelineConnections.length > 0) {
+      import('../../stores/pipeline-store').then(({ usePipelineStore }) => {
+        const pipelineStore = usePipelineStore.getState()
+        for (const pc of data.pipelineConnections!) {
+          if (cards[pc.sourceCardId] && cards[pc.targetCardId]) {
+            pipelineStore.addConnection({
+              sourceCardId: pc.sourceCardId, targetCardId: pc.targetCardId,
+              mode: pc.mode as import('../../../shared/handoff-types').HandoffMode,
+              transformPrompt: pc.transformPrompt, maxIterations: pc.maxIterations,
+            })
+          }
+        }
+      }).catch((err) => {
+        console.error('[Session] Failed to restore pipeline connections:', err)
+      })
+    }
+
+    // Apply restored theme
+    const themeName = data.activeThemeName ?? 'Orbiter Dark'
+    const theme = getThemeByName(themeName)
+    if (theme) { applyTheme(theme); applyMonacoTheme(theme) }
+
+    // Spawn new PTYs for restored terminals
+    for (const { id, config } of terminalSpawnPromises) {
+      window.api.spawnTerminal(config).then((ptyId) => {
+        set((state) => {
+          const t = state.terminals[id]
+          if (!t) return state
+          return { terminals: { ...state.terminals, [id]: { ...t, ptyId, status: 'running' } } }
+        })
+      }).catch((err) => {
+        console.error(`[Session] Failed to restart terminal ${id}:`, err)
+        set((state) => {
+          const t = state.terminals[id]
+          if (!t) return state
+          return { terminals: { ...state.terminals, [id]: { ...t, status: 'stopped' } } }
+        })
+      })
+    }
+
+    // Auto-reconnect databases with persisted credentials
+    for (const db of Object.values(restoredDatabases)) {
+      if (db.config && db.config.persistCredentials) {
+        window.api.db.connect({ config: db.config, cardId: db.id }).then((result) => {
+          set((state) => {
+            const updated = { ...state.databases[db.id], status: 'connected' as const, connectionId: result.connectionId, serverVersion: result.serverVersion, latencyMs: result.latencyMs, error: null }
+            const qCards = { ...state.queryCards }
+            const tCards = { ...state.tableCards }
+            for (const qc of Object.values(qCards)) {
+              if (qc.parentDatabaseId === db.id) qCards[qc.id] = { ...qc, connectionId: result.connectionId }
+            }
+            for (const tc of Object.values(tCards)) {
+              if (tc.parentDatabaseId === db.id) tCards[tc.id] = { ...tc, connectionId: result.connectionId }
+            }
+            return { databases: { ...state.databases, [db.id]: updated }, queryCards: qCards, tableCards: tCards }
+          })
+        }).catch((err) => {
+          console.error(`[Session] Failed to reconnect database ${db.id}:`, err)
+          set((state) => ({
+            databases: { ...state.databases, [db.id]: { ...state.databases[db.id], status: 'error' as const, error: err instanceof Error ? err.message : String(err) } }
+          }))
+        })
+      }
+    }
+
+    return true
+  },
+})

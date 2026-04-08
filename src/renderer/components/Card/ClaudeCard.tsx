@@ -28,11 +28,14 @@ export function ClaudeCard({ id }: NodeProps) {
   const scale = useNodeScale(id)
 
   // Keep card expanded when it transitions from alive → dead (e.g. user clicks Stop)
+  // Reset expanded when card comes back alive (e.g. after error recovery)
   useEffect(() => {
     if (!card) return
     const isDead = terminalStatuses.has(card.status)
     if (isDead && !wasDead.current) {
       setExpanded(true)
+    } else if (!isDead && wasDead.current) {
+      setExpanded(false)
     }
     wasDead.current = isDead
   }, [card?.status])

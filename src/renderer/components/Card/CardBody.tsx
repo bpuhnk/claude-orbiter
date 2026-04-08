@@ -12,6 +12,16 @@ import { PermissionDialog } from './PermissionDialog'
 const remarkPlugins = [remarkGfm]
 const rehypePlugins = [rehypeHighlight]
 
+// ─── External link handler — opens in system browser instead of navigating Electron ───
+
+function ExternalLink({ href, children, ...props }: { href?: string; children?: ReactNode; [key: string]: unknown }) {
+  const handleClick = (e: React.MouseEvent) => {
+    e.preventDefault()
+    if (href) window.open(href, '_blank')
+  }
+  return <a href={href} onClick={handleClick} {...props}>{children}</a>
+}
+
 // ─── "Add to Quick Commands" button on code blocks ───
 
 function extractText(node: ReactNode): string {
@@ -47,12 +57,13 @@ async function saveToQuickCommands(projectPath: string, text: string): Promise<b
   return result.success
 }
 
-function SaveCmdButton({ text, projectPath, position }: { text: string; projectPath: string; position: 'block' | 'inline' }) {
+function SaveCmdButton({ text, getText, projectPath, position }: { text?: string; getText?: () => string; projectPath: string; position: 'block' | 'inline' }) {
   const [saved, setSaved] = useState(false)
 
   const handleSave = async (e: React.MouseEvent) => {
     e.stopPropagation()
-    const ok = await saveToQuickCommands(projectPath, text)
+    const value = getText ? getText() : text || ''
+    const ok = await saveToQuickCommands(projectPath, value)
     if (ok) {
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
@@ -82,12 +93,13 @@ function SaveCmdButton({ text, projectPath, position }: { text: string; projectP
   )
 }
 
-function CopyButton({ text, position }: { text: string; position: 'block' | 'inline' }) {
+function CopyButton({ text, getText, position }: { text?: string; getText?: () => string; position: 'block' | 'inline' }) {
   const [copied, setCopied] = useState(false)
 
   const handleCopy = (e: React.MouseEvent) => {
     e.stopPropagation()
-    navigator.clipboard.writeText(text.trim())
+    const value = getText ? getText() : text || ''
+    navigator.clipboard.writeText(value.trim())
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }
@@ -116,21 +128,21 @@ function CopyButton({ text, position }: { text: string; position: 'block' | 'inl
 }
 
 function CodeBlockWrapper({ children, projectPath }: { children: ReactNode; projectPath: string | null }) {
-  const text = extractText(children)
+  const preRef = useRef<HTMLPreElement>(null)
+  const getText = () => preRef.current?.textContent || ''
   return (
     <div className="relative group/code">
-      <pre>{children}</pre>
-      {text.trim() && (
-        <div className="absolute top-[0.375em] right-[0.375em] flex gap-[0.25em]">
-          <CopyButton text={text} position="block" />
-          {projectPath && <SaveCmdButton text={text} projectPath={projectPath} position="block" />}
-        </div>
-      )}
+      <pre ref={preRef}>{children}</pre>
+      <div className="absolute top-[0.375em] right-[0.375em] flex gap-[0.25em]">
+        <CopyButton getText={getText} position="block" />
+        {projectPath && <SaveCmdButton getText={getText} projectPath={projectPath} position="block" />}
+      </div>
     </div>
   )
 }
 
 function InlineCodeWrapper({ children, projectPath }: { children: ReactNode; projectPath: string | null; className?: string }) {
+  const codeRef = useRef<HTMLElement>(null)
   const text = extractText(children)
   // Only show the button for text that looks like a command (has spaces or starts with common command prefixes)
   const looksLikeCommand = /\s/.test(text.trim()) || /^(npm|npx|pnpm|yarn|pip|python|node|cargo|go |make|docker|git|curl|wget|brew|apt|sudo|cd |ls |cat |mkdir|rm |cp |mv |chmod|ssh|scp)/.test(text.trim())
@@ -139,11 +151,13 @@ function InlineCodeWrapper({ children, projectPath }: { children: ReactNode; pro
     return <code>{children}</code>
   }
 
+  const getText = () => codeRef.current?.textContent || ''
+
   return (
     <span className="group/inline inline-flex items-baseline">
-      <code>{children}</code>
-      <CopyButton text={text} position="inline" />
-      <SaveCmdButton text={text} projectPath={projectPath} position="inline" />
+      <code ref={codeRef}>{children}</code>
+      <CopyButton getText={getText} position="inline" />
+      <SaveCmdButton getText={getText} projectPath={projectPath} position="inline" />
     </span>
   )
 }
@@ -194,6 +208,7 @@ export function CardBody({ card }: { card: CardState }) {
   }, [card.messages, card.streamingText, card.currentToolUse, isThinking])
 
   const markdownComponents = useMemo(() => ({
+    a: ExternalLink,
     pre: ({ children }: { children?: ReactNode }) => (
       <CodeBlockWrapper projectPath={projectPath}>{children}</CodeBlockWrapper>
     ),
@@ -712,6 +727,7 @@ function PlanFileDisplay({ input, projectPath, cardId }: { input: Record<string,
   }
 
   const markdownComponents = useMemo(() => ({
+    a: ExternalLink,
     pre: ({ children }: { children?: ReactNode }) => (
       <CodeBlockWrapper projectPath={projectPath}>{children}</CodeBlockWrapper>
     ),
@@ -789,6 +805,20 @@ function ExitPlanModeDisplay({ cardId }: { cardId: string }) {
   const [submitted, setSubmitted] = useState(false)
   const disabled = submitted || cardStatus === 'running'
 
+  // Check for pipeline connections from this card
+  const pipelineTargets = useMemo(() => {
+    try {
+      // Dynamic import to avoid circular dependency — use require pattern
+      const { usePipelineStore } = require('../../stores/pipeline-store')
+      const connections = usePipelineStore.getState().getConnectionsFrom(cardId) as Array<{ targetId: string; mode: string }>
+      if (!connections || connections.length === 0) return []
+      const cards = useOrbiterStore.getState().cards
+      return connections
+        .map((c) => ({ id: c.targetId, label: cards[c.targetId]?.label || 'Card', mode: c.mode }))
+        .filter((t) => t.label)
+    } catch { return [] }
+  }, [cardId])
+
   const handleConfirm = (answer: string) => {
     if (disabled) return
     setSubmitted(true)
@@ -797,32 +827,79 @@ function ExitPlanModeDisplay({ cardId }: { cardId: string }) {
     store.sendCardMessage(cardId, answer)
   }
 
+  const handleSendToPipeline = () => {
+    if (disabled) return
+    setSubmitted(true)
+    // The pipeline auto-forward will trigger when the card goes idle after the plan is finalized.
+    // Send a message to the card so it completes its turn, which triggers onCardCompleted.
+    const store = useOrbiterStore.getState()
+    store.addUserMessage(cardId, 'yes')
+    store.sendCardMessage(cardId, 'yes')
+  }
+
+  const hasAutoTargets = pipelineTargets.some((t) => t.mode === 'auto')
+  const targetNames = pipelineTargets.map((t) => t.label).join(', ')
+
   return (
     <div className="my-[0.5em] rounded-lg border border-accent bg-accent/5 p-[0.625em]">
-      <div className="text-[0.6875em] text-theme-secondary mb-[0.5em]">Exit plan mode and start implementing?</div>
-      <div className="flex gap-[0.375em]">
-        <button
-          disabled={disabled}
-          onClick={() => handleConfirm('yes')}
-          className={`px-[0.75em] py-[0.25em] rounded-md text-[0.6875em] border transition ${
-            disabled
-              ? 'border-border-subtle text-theme-faint cursor-default'
-              : 'border-accent text-accent hover:bg-accent-subtle'
-          }`}
-        >
-          Yes, implement
-        </button>
-        <button
-          disabled={disabled}
-          onClick={() => handleConfirm('no')}
-          className={`px-[0.75em] py-[0.25em] rounded-md text-[0.6875em] border transition ${
-            disabled
-              ? 'border-border-subtle text-theme-faint cursor-default'
-              : 'border-border text-theme-tertiary hover:bg-border-subtle'
-          }`}
-        >
-          Stay in plan mode
-        </button>
+      <div className="text-[0.6875em] text-theme-secondary mb-[0.5em]">
+        {pipelineTargets.length > 0
+          ? `Plan complete. ${hasAutoTargets ? `Sending to ${targetNames}` : `Send to ${targetNames}?`}`
+          : 'Exit plan mode and start implementing?'
+        }
+      </div>
+      <div className="flex gap-[0.375em] flex-wrap">
+        {pipelineTargets.length > 0 ? (
+          <>
+            <button
+              disabled={disabled}
+              onClick={handleSendToPipeline}
+              className={`px-[0.75em] py-[0.25em] rounded-md text-[0.6875em] border transition ${
+                disabled
+                  ? 'border-border-subtle text-theme-faint cursor-default'
+                  : 'border-accent text-accent hover:bg-accent-subtle'
+              }`}
+            >
+              {hasAutoTargets ? `Send to ${targetNames}` : `Yes, send to ${targetNames}`}
+            </button>
+            <button
+              disabled={disabled}
+              onClick={() => handleConfirm('no')}
+              className={`px-[0.75em] py-[0.25em] rounded-md text-[0.6875em] border transition ${
+                disabled
+                  ? 'border-border-subtle text-theme-faint cursor-default'
+                  : 'border-border text-theme-tertiary hover:bg-border-subtle'
+              }`}
+            >
+              Stay in plan mode
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              disabled={disabled}
+              onClick={() => handleConfirm('yes')}
+              className={`px-[0.75em] py-[0.25em] rounded-md text-[0.6875em] border transition ${
+                disabled
+                  ? 'border-border-subtle text-theme-faint cursor-default'
+                  : 'border-accent text-accent hover:bg-accent-subtle'
+              }`}
+            >
+              Yes, implement
+            </button>
+            <button
+              disabled={disabled}
+              onClick={() => handleConfirm('no')}
+              className={`px-[0.75em] py-[0.25em] rounded-md text-[0.6875em] border transition ${
+                disabled
+                  ? 'border-border-subtle text-theme-faint cursor-default'
+                  : 'border-border text-theme-tertiary hover:bg-border-subtle'
+              }`}
+            >
+              Stay in plan mode
+            </button>
+          </>
+        )}
       </div>
     </div>
   )
@@ -830,6 +907,7 @@ function ExitPlanModeDisplay({ cardId }: { cardId: string }) {
 
 function ContentRenderer({ content, isUserMessage, cardId, projectPath }: { content: MessageContent; isUserMessage?: boolean; cardId: string; projectPath: string | null }) {
   const markdownComponents = useMemo(() => ({
+    a: ExternalLink,
     pre: ({ children }: { children?: ReactNode }) => (
       <CodeBlockWrapper projectPath={projectPath}>{children}</CodeBlockWrapper>
     ),

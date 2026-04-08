@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
 import { ToolSelector } from './ToolSelector'
 import { useTemplateStore } from '../../stores/template-store'
 import type { AgentTemplate } from '../../../shared/agent-template-types'
@@ -31,7 +31,8 @@ interface AgentEditorProps {
 }
 
 export function AgentEditor({ initial, onSave, onClose }: AgentEditorProps) {
-  const builtInTemplates = useTemplateStore((s) => s.getBuiltIn())
+  const templates = useTemplateStore((s) => s.templates)
+  const builtInTemplates = useMemo(() => templates.filter((t) => t.isBuiltIn), [templates])
   const createTemplate = useTemplateStore((s) => s.createTemplate)
   const updateTemplate = useTemplateStore((s) => s.updateTemplate)
 
