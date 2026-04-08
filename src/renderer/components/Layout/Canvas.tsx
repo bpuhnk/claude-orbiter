@@ -15,7 +15,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { useOrbiterStore } from '../../stores/orbiter-store'
-import { buildNodeTypes, buildNodesFromRegistry, getNodeDimensions } from '../../stores/card-registry'
+import { buildNodeTypes, buildNodesFromRegistry, getNodeDimensions, getGroupCategory, resolveTypeId } from '../../stores/card-registry'
 import { TutorialCanvasController } from '../Tutorial/TutorialOverlay'
 import { HandoffEdge, HandoffArrowMarker } from '../Canvas/HandoffEdge'
 import { HandoffSetupDialog } from '../Canvas/HandoffSetupDialog'
@@ -249,6 +249,7 @@ function CanvasInner() {
   const zoomToNodeId = useOrbiterStore((s) => s.zoomToNodeId)
   const canvasFilter = useOrbiterStore((s) => s.canvasFilter)
   const setCanvasFilter = useOrbiterStore((s) => s.setCanvasFilter)
+  const groups = useOrbiterStore((s) => s.groups)
   const pipelineConnections = usePipelineStore((s) => s.connections)
   const reactFlow = useReactFlow()
 
@@ -271,6 +272,19 @@ function CanvasInner() {
     }
     return { dockedChildIds: childIds, dockedChildToProject: childToProject }
   }, [projects, connections])
+
+  // Compute which cards are inside groups
+  const { groupedCardIds, cardToGroupMap } = useMemo(() => {
+    const ids = new Set<string>()
+    const map = new Map<string, string>()
+    for (const group of Object.values(groups)) {
+      for (const tab of group.tabs) {
+        ids.add(tab.cardId)
+        map.set(tab.cardId, group.id)
+      }
+    }
+    return { groupedCardIds: ids, cardToGroupMap: map }
+  }, [groups])
 
   // Build a set of node IDs that match the canvas filter
   const filterMatchIds = useMemo(() => {
@@ -295,16 +309,20 @@ function CanvasInner() {
     }
     // Always show projects
     for (const p of Object.values(projects)) ids.add(p.id)
+    // If a filtered card is inside a group, include the group node
+    for (const g of Object.values(groups)) {
+      if (g.tabs.some((t) => ids.has(t.cardId))) ids.add(g.id)
+    }
     return ids
-  }, [canvasFilter, cards, connections, projects])
+  }, [canvasFilter, cards, connections, projects, groups])
 
-  const buildStoreState = () => ({ cards, projects, terminals, quickCommands, editors, browsers, devtools, databases, queryCards: queryCardEntries, tableCards: tableCardEntries })
-  const [nodes, setNodes] = useState<Node[]>(() => buildNodesFromRegistry(buildStoreState(), dockedChildIds))
+  const buildStoreState = () => ({ cards, projects, terminals, quickCommands, editors, browsers, devtools, databases, queryCards: queryCardEntries, tableCards: tableCardEntries, groups })
+  const [nodes, setNodes] = useState<Node[]>(() => buildNodesFromRegistry(buildStoreState(), dockedChildIds, groupedCardIds))
   const knownIds = useRef<Set<string>>(new Set())
 
   // Sync new/removed nodes from store, preserve drag positions for existing nodes
   useEffect(() => {
-    const storeNodes = buildNodesFromRegistry(buildStoreState(), dockedChildIds)
+    const storeNodes = buildNodesFromRegistry(buildStoreState(), dockedChildIds, groupedCardIds)
     const newIds = new Set(storeNodes.map((n) => n.id))
 
     setNodes((prev) => {
@@ -323,7 +341,7 @@ function CanvasInner() {
       knownIds.current = newIds
       return merged
     })
-  }, [cards, projects, terminals, quickCommands, editors, browsers, devtools, databases, queryCardEntries, tableCardEntries, dockedChildIds, filterMatchIds])
+  }, [cards, projects, terminals, quickCommands, editors, browsers, devtools, databases, queryCardEntries, tableCardEntries, groups, dockedChildIds, groupedCardIds, filterMatchIds])
 
   // Focus on a node when focusNodeId changes
   useEffect(() => {
@@ -371,8 +389,12 @@ function CanvasInner() {
       const targetProject = dockedChildToProject.get(conn.target)
       if (sourceProject && targetProject && sourceProject === targetProject) continue
 
-      const source = sourceProject || conn.source
-      const target = targetProject || conn.target
+      // Remap grouped cards to their group container
+      const sourceGroup = cardToGroupMap.get(conn.source)
+      const targetGroup = cardToGroupMap.get(conn.target)
+
+      const source = sourceGroup || sourceProject || conn.source
+      const target = targetGroup || targetProject || conn.target
       if (source === target) continue
 
       // Read status directly from store — avoids subscribing to full card objects
@@ -420,19 +442,102 @@ function CanvasInner() {
     }
 
     return result
-  }, [connections, terminals, nodes, dockedChildToProject, pipelineConnections])
+  }, [connections, terminals, nodes, dockedChildToProject, cardToGroupMap, pipelineConnections])
+
+  // Drop target for drag-to-group (ref only — visual highlight applied inside setNodes)
+  const dropTargetRef = useRef<string | null>(null)
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
-    setNodes((nds) => applyNodeChanges(changes, nds))
+    setNodes((nds) => {
+      const updated = applyNodeChanges(changes, nds)
 
-    // Persist final drag positions and handle node removal
+      // Check for drag-to-group overlap during dragging
+      for (const change of changes) {
+        if (change.type === 'position' && change.dragging && change.position) {
+          const draggedNode = updated.find((n) => n.id === change.id)
+          if (!draggedNode) continue
+
+          const stateObj = useOrbiterStore.getState() as unknown as Record<string, any>
+          const draggedTypeId = resolveTypeId(stateObj, change.id) || draggedNode.type || ''
+          const draggedCat = getGroupCategory(draggedTypeId)
+
+          // Only standalone cards with a group category can be dragged into groups
+          if (!draggedCat) {
+            if (dropTargetRef.current) { dropTargetRef.current = null }
+            continue
+          }
+
+          const dDim = getNodeDimensions(draggedNode.type || '')
+          const cx = change.position.x + dDim.width / 2
+          const cy = change.position.y + dDim.height / 2
+
+          let foundTarget: string | null = null
+          for (const other of updated) {
+            if (other.id === change.id || other.hidden) continue
+            const oDim = getNodeDimensions(other.type || '')
+
+            // Check center-in-bounds
+            if (
+              cx > other.position.x && cx < other.position.x + oDim.width &&
+              cy > other.position.y && cy < other.position.y + oDim.height
+            ) {
+              // Compatibility check
+              if (other.type === 'groupCard') {
+                const group = (stateObj as any).groups?.[other.id]
+                if (group && group.tabs.length < 5 && draggedCat === group.category) {
+                  foundTarget = other.id
+                }
+              } else {
+                const otherTypeId = resolveTypeId(stateObj, other.id) || other.type || ''
+                const otherCat = getGroupCategory(otherTypeId)
+                if (otherCat && otherCat === draggedCat) {
+                  foundTarget = other.id
+                }
+              }
+              break
+            }
+          }
+
+          if (foundTarget !== dropTargetRef.current) {
+            dropTargetRef.current = foundTarget
+          }
+        }
+      }
+
+      // Apply drop target highlight
+      if (dropTargetRef.current) {
+        return updated.map((n) =>
+          n.id === dropTargetRef.current
+            ? { ...n, style: { ...n.style, outline: '2px solid var(--accent)', outlineOffset: '4px' } }
+            : n
+        )
+      }
+
+      return updated
+    })
+
+    // Persist final drag positions and handle node removal / group creation
     const store = useOrbiterStore.getState()
     for (const change of changes) {
       if (change.type === 'position' && !change.dragging && change.position) {
-        store.updateNodePosition(change.id, change.position)
+        // Check if we should create/join a group on drop
+        if (dropTargetRef.current) {
+          const targetId = dropTargetRef.current
+          dropTargetRef.current = null
+
+          const targetGroup = store.groups[targetId]
+          if (targetGroup) {
+            // Drop onto existing group — add tab
+            store.addTabToGroup(targetId, change.id)
+          } else {
+            // Drop onto standalone card — create new group
+            store.createGroup(change.id, targetId)
+          }
+        } else {
+          store.updateNodePosition(change.id, change.position)
+        }
       }
       if (change.type === 'remove') {
-        // Clean up database-related cards on node deletion
         if (store.databases[change.id]) store.dismissDatabaseCard(change.id)
         else if (store.queryCards[change.id]) store.dismissQueryCard(change.id)
         else if (store.tableCards[change.id]) store.dismissTableCard(change.id)
@@ -591,6 +696,7 @@ function CanvasInner() {
             editorCard: 'var(--status-info)',
             browserCard: 'var(--accent-secondary, var(--accent-primary))',
             quickCommandsCard: 'var(--theme-muted)',
+            groupCard: 'var(--status-warning)',
           }
           return colors[node.type || ''] || 'var(--theme-muted)'
         }}

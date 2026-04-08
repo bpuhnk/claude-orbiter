@@ -186,6 +186,13 @@ export function getCommands(): Command[] {
     action: () => state.enterSettings('claude'),
   })
   commands.push({
+    id: 'settings-agents',
+    label: 'Settings: Agents',
+    category: 'General',
+    keywords: 'agent template custom create manage',
+    action: () => state.enterSettings('agents'),
+  })
+  commands.push({
     id: 'settings-editor',
     label: 'Settings: Editor',
     category: 'General',

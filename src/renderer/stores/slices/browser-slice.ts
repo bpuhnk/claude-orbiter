@@ -39,6 +39,7 @@ registerCardType({
   exists: (state, id) => !!state.quickCommands[id],
   canHide: true,
   storeKey: 'quickCommands',
+  groupCategory: 'workspace',
 })
 
 export const createBrowserSlice: StateCreator<OrbiterStore, [], [], BrowserSlice> = (set, get) => ({
@@ -167,8 +168,17 @@ export const createBrowserSlice: StateCreator<OrbiterStore, [], [], BrowserSlice
   dismissQuickCommands: (id) => {
     set((state) => {
       const { [id]: _, ...rest } = state.quickCommands
+      // Clean up groups referencing this quick commands card
+      const newGroups = { ...state.groups }
+      for (const [gid, group] of Object.entries(newGroups)) {
+        const remaining = group.tabs.filter((t) => t.cardId !== id)
+        if (remaining.length < 2) delete newGroups[gid]
+        else if (remaining.length !== group.tabs.length) {
+          newGroups[gid] = { ...group, tabs: remaining, activeTabIndex: Math.min(group.activeTabIndex, remaining.length - 1) }
+        }
+      }
       return {
-        quickCommands: rest,
+        quickCommands: rest, groups: newGroups,
         connections: state.connections.filter((c) => c.source !== id && c.target !== id),
       }
     })

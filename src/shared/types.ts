@@ -590,9 +590,20 @@ export interface SessionData {
   databases?: import('./database-types').SerializedDatabaseCard[]
   queryCards?: import('./database-types').SerializedQueryCard[]
   tableCards?: import('./database-types').SerializedTableCard[]
+  groups?: SerializedGroup[]
+  savedConnections?: any[]
   globalFontScale?: number
   fontScales?: Record<string, number>
   activeThemeName?: string
+}
+
+export interface SerializedGroup {
+  id: string
+  category: 'workspace' | 'terminal'
+  tabs: { cardId: string; typeId: string }[]
+  activeTabIndex: number
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
 }
 
 export interface SerializedCard {

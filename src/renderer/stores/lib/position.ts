@@ -38,6 +38,11 @@ export function getRightmostEdge(state: {
   for (const e of Object.values(state.editors)) check(e.position, e.size?.width ?? 600)
   for (const b of Object.values(state.browsers)) check(b.position, b.size?.width ?? 640)
   for (const q of Object.values(state.quickCommands)) check(q.position, q.size?.width ?? 260)
+  if ('groups' in state) {
+    for (const g of Object.values(state.groups as Record<string, { position?: { x: number; y: number }; size?: { width: number; height: number } }>)) {
+      check(g.position, g.size?.width ?? 480)
+    }
+  }
 
   return maxRight === -Infinity ? null : { x: maxRight, y: bestY }
 }

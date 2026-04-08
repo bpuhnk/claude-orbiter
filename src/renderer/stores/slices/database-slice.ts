@@ -15,6 +15,7 @@ registerCardType({
   defaultPosition: { x: 100, y: 100 },
   exists: (state, id) => !!state.databases[id],
   storeKey: 'databases',
+  groupCategory: 'workspace',
 })
 
 registerCardType({
@@ -86,7 +87,16 @@ export const createDatabaseSlice: StateCreator<OrbiterStore, [], [], DatabaseSli
       const connections = state.connections.filter(
         (c) => !childIds.has(c.source) && !childIds.has(c.target)
       )
-      return { databases: rest, queryCards, tableCards, connections }
+      // Clean up groups referencing this database card
+      const newGroups = { ...state.groups }
+      for (const [gid, group] of Object.entries(newGroups)) {
+        const remaining = group.tabs.filter((t) => t.cardId !== id)
+        if (remaining.length < 2) delete newGroups[gid]
+        else if (remaining.length !== group.tabs.length) {
+          newGroups[gid] = { ...group, tabs: remaining, activeTabIndex: Math.min(group.activeTabIndex, remaining.length - 1) }
+        }
+      }
+      return { databases: rest, queryCards, tableCards, connections, groups: newGroups }
     })
   },
 

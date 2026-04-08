@@ -114,9 +114,17 @@ A desktop application for visual orchestration of Claude AI agents. Spawn, manag
 - Message action buttons: Copy, Send to card, Save to file, Save as prompt
 - Inline backtick highlighting in input field
 
+**Groupable Cards (Tabbed Containers)**
+- Drag compatible cards together to form tabbed GroupCard containers
+- Two group categories: workspace (Project + Database + Quick Commands) and terminal (raw + CLI terminals)
+- Tab bar with per-tab close and split-to-standalone actions
+- Project card is always the lead tab in workspace groups — dismissing it cascades the group
+- Max 5 tabs per group; group dissolves when only 1 tab remains
+- Groups persist across sessions and integrate with focus mode
+
 **Canvas Workspace**
 - Drag, resize, and arrange cards freely on a ReactFlow canvas
-- Visual connections between projects, agents, terminals, browsers, DevTools, and database cards
+- Visual connections between projects, agents, terminals, browsers, DevTools, database, and group cards
 - Cascade close: terminal→browser→DevTools, project→everything, database→query/table cards
 - SafeNode wrapper prevents hooks violations on card deletion
 - Interaction-aware streaming buffer — zero re-renders during canvas drag
@@ -135,7 +143,8 @@ A desktop application for visual orchestration of Claude AI agents. Spawn, manag
 - Dynamic commands per template, per prompt, per card
 
 **Settings Panel**
-- 10 sections: Authentication, Appearance, Claude Defaults, Tools & Permissions, Hooks, MCP Servers, Editor, Terminal, Accessibility, Shortcuts
+- 11 sections: Authentication, Appearance, Claude Defaults, Agents, Tools & Permissions, Hooks, MCP Servers, Editor, Terminal, Accessibility, Shortcuts
+- Agents section: manage custom agent templates (edit, duplicate, delete), browse built-in templates
 - SDK Engine settings: sandbox mode, permission classifier, extended thinking, compaction model
 
 **Project Management**
@@ -143,7 +152,7 @@ A desktop application for visual orchestration of Claude AI agents. Spawn, manag
 - File tree browser with context menu including "Open Preview" for markdown files
 - Tab context menu: Close, Close Others, Close All, Copy Path, Open Preview/Source
 - Editor with "Saved" flash indicator and markdown preview rendering
-- Session persistence (cards, connections, conversations, font scales, themes, database cards with query tabs)
+- Session persistence (cards, connections, conversations, font scales, themes, database cards with query tabs, card groups)
 - Browsers and DevTools intentionally not persisted (servers stop on restart)
 - Database cards auto-reconnect on session restore (if credentials persisted)
 
@@ -257,7 +266,7 @@ Claude Orbiter
     ├── stores/
     │   ├── orbiter-store.ts       — Store composition from slices
     │   ├── orbiter-store-types.ts — Unified type definitions for all slices
-    │   ├── card-registry.ts       — Dynamic card type registration (node types, drag handles)
+    │   ├── card-registry.ts       — Dynamic card type registration (node types, drag handles, group categories)
     │   ├── slices/                — Domain-specific Zustand slices
     │   │   ├── card-slice.ts      — Claude card state, streaming, SDK/CLI lifecycle
     │   │   ├── project-slice.ts   — Project CRUD, spawn, quick commands
@@ -265,6 +274,7 @@ Claude Orbiter
     │   │   ├── editor-slice.ts    — Editor card state
     │   │   ├── browser-slice.ts   — Browser card state
     │   │   ├── database-slice.ts  — Database/Query/Table card state
+    │   │   ├── group-slice.ts     — Tabbed card group containers
     │   │   ├── connection-slice.ts — Edge connections between cards
     │   │   ├── canvas-slice.ts    — Viewport, zoom, minimap, filter
     │   │   ├── focus-mode-slice.ts — Focus mode state
@@ -284,14 +294,15 @@ Claude Orbiter
     ├── components/
     │   ├── Card/                  — ClaudeCard, ProjectCard, TerminalCard, EditorCard,
     │   │                            BrowserCard, DevToolsCard, DatabaseCard, QueryCard,
-    │   │                            TableCard, DataGrid, SchemaTree, SafeNode wrapper,
-    │   │                            PermissionDialog, AskUserWidget, PipelineIndicator,
-    │   │                            QueueIndicator, HandoffContextMenu
+    │   │                            TableCard, GroupCard, GroupContext, DataGrid,
+    │   │                            SchemaTree, SafeNode wrapper, PermissionDialog,
+    │   │                            AskUserWidget, PipelineIndicator, QueueIndicator,
+    │   │                            HandoffContextMenu
     │   ├── AgentCards/            — AgentTemplatePicker, AgentEditor, ToolSelector
     │   ├── PromptLibrary/         — PromptLibrary, PromptEditor
     │   ├── Canvas/                — HandoffEdge, HandoffSetupDialog
     │   ├── Layout/                — Canvas, Sidebar, FocusMode, StatusBar
-    │   ├── Settings/              — 10 settings sections including Authentication
+    │   ├── Settings/              — 11 settings sections including Authentication, Agents
     │   ├── SetupWizard.tsx        — First-launch auth configuration
     │   └── ...                    — FileTree, CommandPalette, Tutorial, CostDashboard
     └── hooks/                     — useMonacoEditor, useTerminal, useResizable

@@ -16,6 +16,7 @@ registerCardType({
   exists: (state, id) => !!state.terminals[id],
   canHide: true,
   storeKey: 'terminals',
+  groupCategory: 'terminal',
 })
 
 export const createTerminalSlice: StateCreator<OrbiterStore, [], [], TerminalSlice> = (set, get) => ({
@@ -78,8 +79,18 @@ export const createTerminalSlice: StateCreator<OrbiterStore, [], [], TerminalSli
         newBottomActive = newBottomTabs[0]?.id || null
       }
 
+      // Clean up groups referencing this terminal
+      const newGroups = { ...s.groups }
+      for (const [gid, group] of Object.entries(newGroups)) {
+        const remaining = group.tabs.filter((t) => t.cardId !== terminalId)
+        if (remaining.length < 2) delete newGroups[gid]
+        else if (remaining.length !== group.tabs.length) {
+          newGroups[gid] = { ...group, tabs: remaining, activeTabIndex: Math.min(group.activeTabIndex, remaining.length - 1) }
+        }
+      }
+
       return {
-        terminals: newTerminals,
+        terminals: newTerminals, groups: newGroups,
         connections: s.connections.filter((c) => c.source !== terminalId && c.target !== terminalId),
         focusModeBottomTabs: newBottomTabs,
         focusModeActiveBottomTabId: newBottomActive,

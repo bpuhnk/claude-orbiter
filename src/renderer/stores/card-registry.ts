@@ -7,6 +7,8 @@ import type { ComponentType } from 'react'
 import type { NodeProps, Node } from '@xyflow/react'
 import { createSafeNode } from '../components/Card/SafeNode'
 
+export type GroupCategory = 'workspace' | 'terminal'
+
 export interface CardTypeDefinition {
   /** Unique key — used as ReactFlow node type */
   typeId: string
@@ -25,6 +27,8 @@ export interface CardTypeDefinition {
   canHide?: boolean
   /** Store property key that holds the Record<string, EntityState> */
   storeKey: string
+  /** Group compatibility — cards with the same category can be grouped */
+  groupCategory?: GroupCategory
 }
 
 const registry = new Map<string, CardTypeDefinition>()
@@ -50,27 +54,44 @@ export function buildNodeTypes(): Record<string, ComponentType<NodeProps>> {
   return types
 }
 
+/** Get the group category for a registered card type */
+export function getGroupCategory(typeId: string): GroupCategory | undefined {
+  return registry.get(typeId)?.groupCategory
+}
+
+/** Resolve a card/entity ID to its registry typeId by scanning all collections */
+export function resolveTypeId(state: Record<string, any>, cardId: string): string | undefined {
+  for (const def of registry.values()) {
+    const collection = state[def.storeKey]
+    if (collection && collection[cardId]) return def.typeId
+  }
+  return undefined
+}
+
 /** Get default dimensions for a node type (for edge routing) */
 export function getNodeDimensions(typeId: string): { width: number; height: number } {
   const def = registry.get(typeId)
-  return def
-    ? { width: def.defaultWidth, height: def.defaultHeight }
-    : { width: 380, height: 400 }
+  if (def) return { width: def.defaultWidth, height: def.defaultHeight }
+  if (typeId === 'groupCard') return { width: 480, height: 500 }
+  return { width: 380, height: 400 }
 }
 
 /** Build all ReactFlow nodes from store state using registry */
 export function buildNodesFromRegistry(
   state: Record<string, any>,
-  dockedChildIds?: Set<string>
+  dockedChildIds?: Set<string>,
+  groupedCardIds?: Set<string>
 ): Node[] {
   const nodes: Node[] = []
   const isHidden = (id: string) => dockedChildIds?.has(id) || false
+  const isGrouped = (id: string) => groupedCardIds?.has(id) || false
 
   for (const def of registry.values()) {
     const collection = state[def.storeKey]
     if (!collection) continue
 
     for (const entity of Object.values(collection) as Array<{ id: string; position?: { x: number; y: number }; docked?: boolean }>) {
+      if (isGrouped(entity.id)) continue
       nodes.push({
         id: entity.id,
         type: def.typeId,
@@ -88,6 +109,7 @@ export function buildNodesFromRegistry(
 
 /** Find which store collection key a node belongs to */
 export function findNodeCollection(state: Record<string, any>, nodeId: string): string | null {
+  if (state.groups && state.groups[nodeId]) return 'groups'
   for (const def of registry.values()) {
     const collection = state[def.storeKey]
     if (collection && collection[nodeId]) return def.storeKey
@@ -105,6 +127,15 @@ export function updateEntityField(
   field: string,
   value: any
 ): Record<string, any> | null {
+  // Check groups first
+  if (state.groups && state.groups[nodeId]) {
+    return {
+      groups: {
+        ...state.groups,
+        [nodeId]: { ...state.groups[nodeId], [field]: value }
+      }
+    }
+  }
   for (const def of registry.values()) {
     const collection = state[def.storeKey]
     if (collection && collection[nodeId]) {

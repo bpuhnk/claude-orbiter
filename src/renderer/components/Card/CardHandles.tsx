@@ -1,10 +1,13 @@
 import { Handle, Position, useNodeId } from '@xyflow/react'
 import type { MouseEvent } from 'react'
+import { useGroupContext } from './GroupContext'
 
 const handleStyle = '!bg-accent !border-0 !w-2.5 !h-2.5'
 
 export function CardHandles() {
   const nodeId = useNodeId()
+  const groupCtx = useGroupContext()
+  if (groupCtx) return null
 
   const onContextMenu = (e: MouseEvent) => {
     e.preventDefault()

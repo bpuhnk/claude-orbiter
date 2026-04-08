@@ -10,11 +10,13 @@ import { EditorSection } from './sections/EditorSection'
 import { TerminalSection } from './sections/TerminalSection'
 import { AccessibilitySection } from './sections/AccessibilitySection'
 import { ShortcutsSection } from './sections/ShortcutsSection'
+import { AgentsSection } from './sections/AgentsSection'
 
 const SECTION_TITLES: Record<string, string> = {
   auth: 'Authentication',
   appearance: 'Appearance',
   claude: 'Claude Defaults',
+  agents: 'Agents',
   tools: 'Tools & Permissions',
   hooks: 'Hooks',
   mcp: 'MCP Servers',
@@ -76,6 +78,7 @@ export function SettingsContent() {
         {category === 'auth' && <AuthSection search={search} />}
         {category === 'appearance' && <AppearanceSection search={search} />}
         {category === 'claude' && <ClaudeDefaultsSection search={search} />}
+        {category === 'agents' && <AgentsSection search={search} />}
         {category === 'tools' && <ToolsSection search={search} />}
         {category === 'hooks' && <HooksSection search={search} />}
         {category === 'mcp' && <McpSection search={search} />}

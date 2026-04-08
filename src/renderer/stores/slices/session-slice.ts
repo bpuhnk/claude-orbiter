@@ -2,7 +2,7 @@
 // Save and restore session state.
 
 import type { StateCreator } from 'zustand'
-import type { OrbiterStore, SessionSlice, ProjectState, DatabaseCardStoreEntry, QueryCardStoreEntry, TableCardStoreEntry, SavedConnection, CardState, EditorState, TerminalState, QuickCommandsState, BrowserState } from '../orbiter-store-types'
+import type { OrbiterStore, SessionSlice, ProjectState, DatabaseCardStoreEntry, QueryCardStoreEntry, TableCardStoreEntry, SavedConnection, CardState, EditorState, TerminalState, QuickCommandsState, BrowserState, GroupEntry } from '../orbiter-store-types'
 import type {
   SessionData, SerializedCard, SerializedProject, SerializedTerminal,
   SerializedQuickCommands, SerializedEditor, SerializedConnection,
@@ -130,6 +130,12 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
           }))
         ),
       savedConnections: state.savedConnections.length > 0 ? state.savedConnections : undefined,
+      groups: Object.keys(state.groups).length > 0
+        ? Object.values(state.groups).map((g) => ({
+            id: g.id, category: g.category, tabs: g.tabs,
+            activeTabIndex: g.activeTabIndex, position: g.position, size: g.size,
+          }))
+        : undefined,
       pipelineConnections: serializedPipelineConnections.length > 0 ? serializedPipelineConnections : undefined,
       globalFontScale: state.globalFontScale !== 1 ? state.globalFontScale : undefined,
       fontScales: Object.keys(state.fontScales).length > 0 ? state.fontScales : undefined,
@@ -272,6 +278,22 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       }
     }
 
+    // Restore groups — validate that all referenced tab.cardId values exist
+    const restoredGroups: Record<string, GroupEntry> = {}
+    if (data.groups) {
+      const allEntities = { ...projects, ...cards, ...terminals, ...quickCommands, ...editors, ...browsers, ...restoredDatabases }
+      for (const sg of data.groups) {
+        const validTabs = sg.tabs.filter((t) => allEntities[t.cardId])
+        if (validTabs.length >= 2) {
+          restoredGroups[sg.id] = {
+            id: sg.id, category: sg.category, tabs: validTabs,
+            activeTabIndex: Math.min(sg.activeTabIndex, validTabs.length - 1),
+            position: sg.position, size: sg.size,
+          }
+        }
+      }
+    }
+
     // Update counter — use a module-level workaround since cardCounter is let
     // The position module exports cardCounter as let, we need to set it
     setCardCounter(maxCounter)
@@ -280,6 +302,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       cards, projects, terminals, quickCommands, editors, browsers,
       databases: restoredDatabases, queryCards: restoredQueryCards,
       tableCards: restoredTableCards, savedConnections: restoredSavedConnections,
+      groups: restoredGroups,
       connections: data.connections, selectedCardId: null,
       sessionName: data.name || 'default',
       globalFontScale: data.globalFontScale ?? 1,

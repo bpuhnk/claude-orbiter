@@ -4,6 +4,7 @@ const CATEGORIES = [
   { id: 'auth', label: 'Authentication', icon: '🔑' },
   { id: 'appearance', label: 'Appearance', icon: '🎨' },
   { id: 'claude', label: 'Claude Defaults', icon: '🤖' },
+  { id: 'agents', label: 'Agents', icon: '🧠' },
   { id: 'tools', label: 'Tools & Permissions', icon: '🔧' },
   { id: 'hooks', label: 'Hooks', icon: '⚡' },
   { id: 'mcp', label: 'MCP Servers', icon: '🔌' },

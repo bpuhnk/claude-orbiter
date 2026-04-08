@@ -1,4 +1,5 @@
 import type { ResizeCorner } from '../../hooks/useResizable'
+import { useGroupContext } from './GroupContext'
 
 const CORNER_STYLES: Record<ResizeCorner, { position: string; cursor: string; rotate: string }> = {
   'bottom-right': { position: 'bottom-0 right-0', cursor: 'cursor-nwse-resize', rotate: '' },
@@ -8,6 +9,9 @@ const CORNER_STYLES: Record<ResizeCorner, { position: string; cursor: string; ro
 }
 
 export function ResizeGrip({ onMouseDown }: { onMouseDown: (e: React.MouseEvent, corner: ResizeCorner) => void }) {
+  const groupCtx = useGroupContext()
+  if (groupCtx) return null
+
   return (
     <>
       {(Object.keys(CORNER_STYLES) as ResizeCorner[]).map((corner) => {

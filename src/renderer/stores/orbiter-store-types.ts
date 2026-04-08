@@ -18,6 +18,7 @@ import type {
 } from '../../shared/types'
 import type { DatabaseConfig, DatabaseConnectionStatus, QueryResult } from '../../shared/database-types'
 import type { AgentTemplate } from '../../shared/agent-template-types'
+import type { GroupCategory } from './card-registry'
 
 // ─── Entity Interfaces ───
 
@@ -94,6 +95,24 @@ export interface TableCardStoreEntry {
   connectionId: string
   tableName: string
   schema: string
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
+}
+
+// ─── Group Types ───
+
+export type { GroupCategory } from './card-registry'
+
+export interface GroupTab {
+  cardId: string   // ID of the member card (e.g. "project-3", "db-7")
+  typeId: string   // Registry typeId (e.g. "projectCard", "databaseCard")
+}
+
+export interface GroupEntry {
+  id: string
+  category: GroupCategory
+  tabs: GroupTab[]          // ordered; tabs[0] is the "lead"
+  activeTabIndex: number
   position?: { x: number; y: number }
   size?: { width: number; height: number }
 }
@@ -208,6 +227,17 @@ export interface DatabaseSlice {
   dismissTableCard: (id: string) => void
 }
 
+export interface GroupSlice {
+  groups: Record<string, GroupEntry>
+  createGroup: (cardIdA: string, cardIdB: string) => string | null
+  addTabToGroup: (groupId: string, cardId: string) => boolean
+  removeTabFromGroup: (groupId: string, tabIndex: number) => void
+  setActiveGroupTab: (groupId: string, tabIndex: number) => void
+  splitTabToStandalone: (groupId: string, tabIndex: number) => void
+  dissolveGroup: (groupId: string) => void
+  getGroupForCard: (cardId: string) => string | null
+}
+
 export interface ConnectionSlice {
   connections: Connection[]
 }
@@ -282,6 +312,7 @@ export type OrbiterStore =
   EditorSlice &
   BrowserSlice &
   DatabaseSlice &
+  GroupSlice &
   ConnectionSlice &
   CanvasSlice &
   FocusModeSlice &

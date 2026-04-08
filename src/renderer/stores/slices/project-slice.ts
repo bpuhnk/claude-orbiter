@@ -16,6 +16,7 @@ registerCardType({
   defaultPosition: { x: 100, y: 100 },
   exists: (state, id) => !!state.projects[id],
   storeKey: 'projects',
+  groupCategory: 'workspace',
 })
 
 export const createProjectSlice: StateCreator<OrbiterStore, [], [], ProjectSlice> = (set, get) => ({
@@ -102,6 +103,16 @@ export const createProjectSlice: StateCreator<OrbiterStore, [], [], ProjectSlice
 
     const removedIds = collectChildren(state.connections, projectId, state.cards)
 
+    // If the project is in a group, cascade all group members
+    const newGroups = { ...state.groups }
+    for (const [gid, group] of Object.entries(newGroups)) {
+      if (group.tabs.some((t) => t.cardId === projectId)) {
+        // Add all group member card IDs to the removal set
+        for (const tab of group.tabs) removedIds.add(tab.cardId)
+        delete newGroups[gid]
+      }
+    }
+
     // Kill running Claude processes
     for (const id of removedIds) {
       const card = state.cards[id]
@@ -174,10 +185,21 @@ export const createProjectSlice: StateCreator<OrbiterStore, [], [], ProjectSlice
         newBottomActive = newBottomTabs[0]?.id || null
       }
 
+      // Clean up groups that lost members
+      const finalGroups = { ...newGroups }
+      for (const [gid, group] of Object.entries(finalGroups)) {
+        const remaining = group.tabs.filter((t) => !removedIds.has(t.cardId))
+        if (remaining.length < 2) {
+          delete finalGroups[gid]
+        } else if (remaining.length !== group.tabs.length) {
+          finalGroups[gid] = { ...group, tabs: remaining, activeTabIndex: Math.min(group.activeTabIndex, remaining.length - 1) }
+        }
+      }
+
       return {
         projects: newProjects, cards: newCards, terminals: newTerminals,
         editors: newEditors, quickCommands: newQuickCommands, browsers: newBrowsers,
-        connections: newConnections,
+        connections: newConnections, groups: finalGroups,
         selectedCardId: removedIds.has(state.selectedCardId || '') ? null : state.selectedCardId,
         activeEditorId: removedIds.has(state.activeEditorId || '') ? null : state.activeEditorId,
         focusModeTabs: newFocusTabs, focusModeActiveTabId: newFocusActive,
