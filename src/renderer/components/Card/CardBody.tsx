@@ -535,6 +535,9 @@ interface AskQuestion {
 
 function AskUserQuestionDisplay({ input, cardId }: { input: Record<string, unknown>; cardId: string }) {
   const cardStatus = useOrbiterStore((s) => s.cards[cardId]?.status)
+  // Single-select answers keyed by question index
+  const [selections, setSelections] = useState<Record<number, string>>({})
+  // Multi-select answers keyed by question index
   const [multiSelections, setMultiSelections] = useState<Record<number, Set<string>>>({})
   const [submitted, setSubmitted] = useState(false)
 
@@ -552,25 +555,34 @@ function AskUserQuestionDisplay({ input, cardId }: { input: Record<string, unkno
         return { ...prev, [qi]: current }
       })
     } else {
-      setSubmitted(true)
-      const store = useOrbiterStore.getState()
-      // Format as the CLI expects: "question"="answer"
-      const q = questions[qi]
-      const answer = `"${q.question}"="${label}"`
-      store.addUserMessage(cardId, label)
-      store.sendCardMessage(cardId, answer)
+      setSelections((prev) => ({ ...prev, [qi]: label }))
     }
   }
 
-  const handleMultiSubmit = (qi: number) => {
-    const selected = Array.from(multiSelections[qi] || [])
-    if (selected.length === 0) return
+  // Check if all questions have been answered
+  const allAnswered = questions.every((q, qi) => {
+    if (q.multiSelect) return (multiSelections[qi]?.size || 0) > 0
+    return !!selections[qi]
+  })
+
+  const handleSubmitAll = () => {
+    if (!allAnswered || disabled) return
     setSubmitted(true)
     const store = useOrbiterStore.getState()
-    const q = questions[qi]
-    const answer = `"${q.question}"="${selected.join(', ')}"`
-    store.addUserMessage(cardId, selected.join(', '))
-    store.sendCardMessage(cardId, answer)
+
+    // Build combined answer — one "question"="answer" per line
+    const parts: string[] = []
+    const displayParts: string[] = []
+    for (let qi = 0; qi < questions.length; qi++) {
+      const q = questions[qi]
+      const answer = q.multiSelect
+        ? Array.from(multiSelections[qi] || []).join(', ')
+        : selections[qi] || ''
+      parts.push(`"${q.question}"="${answer}"`)
+      displayParts.push(answer)
+    }
+    store.addUserMessage(cardId, displayParts.join('; '))
+    store.sendCardMessage(cardId, parts.join('\n'))
   }
 
   if (questions.length === 0) {
@@ -589,7 +601,8 @@ function AskUserQuestionDisplay({ input, cardId }: { input: Record<string, unkno
           <div className="text-[0.6875em] text-theme-secondary mb-[0.5em]">{q.question}</div>
           <div className="flex flex-wrap gap-[0.375em]">
             {q.options.map((opt) => {
-              const isSelected = q.multiSelect && multiSelections[qi]?.has(opt.label)
+              const isMultiSelected = q.multiSelect && multiSelections[qi]?.has(opt.label)
+              const isSingleSelected = !q.multiSelect && selections[qi] === opt.label
               return (
                 <button
                   key={opt.label}
@@ -598,30 +611,31 @@ function AskUserQuestionDisplay({ input, cardId }: { input: Record<string, unkno
                   className={`px-[0.625em] py-[0.25em] rounded-md text-[0.6875em] border transition ${
                     disabled
                       ? 'border-border-subtle text-theme-faint cursor-default'
-                      : isSelected
+                      : isMultiSelected || isSingleSelected
                         ? 'border-accent bg-accent-subtle text-accent'
                         : 'border-border text-theme-tertiary hover:border-accent hover:text-theme-secondary hover:bg-border-subtle'
                   }`}
                   title={opt.description}
                 >
                   {q.multiSelect && (
-                    <span className="mr-[0.375em] text-[0.5625em]">{isSelected ? '\u2611' : '\u2610'}</span>
+                    <span className="mr-[0.375em] text-[0.5625em]">{isMultiSelected ? '\u2611' : '\u2610'}</span>
                   )}
                   {opt.label}
                 </button>
               )
             })}
           </div>
-          {q.multiSelect && !disabled && (
-            <button
-              onClick={() => handleMultiSubmit(qi)}
-              className="mt-[0.5em] px-[0.75em] py-[0.25em] rounded-md text-[0.625em] bg-accent text-white hover:bg-accent/80 transition"
-            >
-              Submit
-            </button>
-          )}
         </div>
       ))}
+      {!disabled && (
+        <button
+          onClick={handleSubmitAll}
+          disabled={!allAnswered}
+          className="w-full px-[0.75em] py-[0.375em] rounded-md text-[0.6875em] font-medium bg-accent text-white hover:bg-accent/80 disabled:opacity-40 transition"
+        >
+          {allAnswered ? 'Submit Answers' : `Answer all ${questions.length} questions to continue`}
+        </button>
+      )}
     </div>
   )
 }
