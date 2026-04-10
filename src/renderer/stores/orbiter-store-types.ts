@@ -18,6 +18,7 @@ import type {
 } from '../../shared/types'
 import type { DatabaseConfig, DatabaseConnectionStatus, QueryResult } from '../../shared/database-types'
 import type { AgentTemplate } from '../../shared/agent-template-types'
+import type { OrchestratorEntry } from '../../shared/orchestrator-types'
 import type { GroupCategory } from './card-registry'
 
 // ─── Entity Interfaces ───
@@ -140,10 +141,10 @@ export interface CreateProjectConfig {
 export interface CardSlice {
   cards: Record<string, CardState>
   _pendingResume: PendingResume | null
-  _pendingCliTemplates: Array<{ template: AgentTemplate; projectId?: string }>
+  _pendingCliTemplates: Array<{ template: AgentTemplate; projectId?: string; onCreated?: (cardId: string) => void; silent?: boolean }>
   createSdkChat: (projectId?: string) => void
-  spawnAgentCard: (template: AgentTemplate, projectId?: string) => void
-  spawnCliFromTemplate: (template: AgentTemplate, projectId?: string, initialPrompt?: string) => void
+  spawnAgentCard: (template: AgentTemplate, projectId?: string, options?: { silent?: boolean }) => string
+  spawnCliFromTemplate: (template: AgentTemplate, projectId?: string, initialPrompt?: string, options?: { onCreated?: (cardId: string) => void; silent?: boolean }) => void
   handleSdkEvent: (cardId: string, event: CardEvent) => void
   handleSpawned: (processId: string, config: SpawnConfig) => void
   handleEvent: (processId: string, event: CLIEvent) => void
@@ -303,6 +304,21 @@ export interface TutorialSlice {
   endTutorial: () => void
 }
 
+export interface OrchestratorSlice {
+  orchestrators: Record<string, OrchestratorEntry>
+  createOrchestrator: (plannerCardId?: string, projectId?: string) => string
+  dismissOrchestrator: (id: string) => void
+  receivePlan: (orchestratorId: string, planText: string) => void
+  startWorkflow: (orchestratorId: string) => void
+  pauseWorkflow: (orchestratorId: string) => void
+  resumeWorkflow: (orchestratorId: string) => void
+  approveStrategy: (orchestratorId: string) => void
+  rejectStrategy: (orchestratorId: string) => void
+  _onDevCompleted: (orchestratorId: string, phaseId: string) => void
+  _onReviewCompleted: (orchestratorId: string, phaseId: string) => void
+  _advanceWorkflow: (orchestratorId: string) => void
+}
+
 // ─── Composed Store Type ───
 
 export type OrbiterStore =
@@ -317,7 +333,8 @@ export type OrbiterStore =
   CanvasSlice &
   FocusModeSlice &
   SessionSlice &
-  TutorialSlice
+  TutorialSlice &
+  OrchestratorSlice
 
 // Re-export commonly used types for convenience
 export type { CardState, CardEvent, CLIEvent, ConversationMessage, SpawnConfig, BrowserState, DevToolsState, EditorState, TerminalState, FocusModeTab, PermissionMode } from '../../shared/types'

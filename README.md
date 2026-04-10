@@ -55,6 +55,27 @@ A desktop application for visual orchestration of Claude AI agents. Spawn, manag
 - Inline option parsing when Claude puts A/B/C/D options in text
 - Scoped write permissions (Planner auto-allowed for `plans/` directory)
 
+**Orchestrator Card (Multi-Agent Workflows)**
+- New card type for coordinating multi-phase, multi-agent workflows
+- Plan handoff gated on `ExitPlanMode` — "Implement with Orchestrator" appears when any card finalizes a plan (Planner, CLI plan mode, etc.)
+- **Orchestrator Brain** (Opus): internal to orchestrator card (hidden from canvas), analyzes plans via file-based discovery, produces execution strategies with parallelism and cost estimates
+- Strategy review UI: phase DAG, agent manifest (models + counts), estimated cost/time; approve or reject before spending tokens
+- Parallel phase execution: brain identifies phases that can run concurrently based on file ownership
+- Brain-powered failure recovery: targeted fix instructions on review failure; escalation decisions (skip/pause/abort) when retries exhausted
+- **Skills system**: composable prompt fragments in `resources/skills/` with `.orbiter/skills/` per-project overrides
+- Graceful degradation: brain failure at any point falls back to mechanical behavior (regex parser, raw feedback, pause)
+- Dev agents (Sonnet) spawned per phase; Reviewer agents (Haiku) verify each implementation
+- Review verdict parsing: PASS/FAIL with automatic retry (configurable max retries)
+- Cost estimation with model pricing table and heuristic token estimates
+- Hybrid dashboard UI: phase list with status badges + activity log with brain-specific styling
+- Spawned agents connect to Orchestrator with visual edges on canvas
+- Dual engine support: brain, dev, and reviewer agents work with both SDK and CLI engines
+- Workflow persistence: `.orbiter/workflows/{id}/workflow.json` with atomic writes and 2-second debounced auto-save
+- Session restore enrichment: merges session layout with disk-persisted workflow state (no token cost)
+- CLI context files: dev/reviewer instructions written to `.orbiter/workflows/{id}/phase-{n}.md` for CLI agents
+- Session persistence: orchestrator state survives app restart
+- Manual plan paste input as fallback to Planner handoff
+
 **MCP Integration**
 - Connect to MCP servers via stdio transport
 - MCP tools automatically wrapped as native tool definitions
@@ -152,7 +173,7 @@ A desktop application for visual orchestration of Claude AI agents. Spawn, manag
 - File tree browser with context menu including "Open Preview" for markdown files
 - Tab context menu: Close, Close Others, Close All, Copy Path, Open Preview/Source
 - Editor with "Saved" flash indicator and markdown preview rendering
-- Session persistence (cards, connections, conversations, font scales, themes, database cards with query tabs, card groups)
+- Session persistence (cards, connections, conversations, font scales, themes, database cards with query tabs, card groups, orchestrators)
 - Browsers and DevTools intentionally not persisted (servers stop on restart)
 - Database cards auto-reconnect on session restore (if credentials persisted)
 
@@ -241,6 +262,8 @@ Claude Orbiter
 │   │   ├── hooks/                 — Hook executor, event types, settings loader
 │   │   ├── context/               — Compaction, token counter, CLAUDE.md loader
 │   │   └── sandbox/               — Path restrictions (disabled/permissive/strict)
+│   ├── skills/skill-loader.ts     — Composable skill loading with project overrides
+│   ├── workflow-manager.ts        — Workflow CRUD (.orbiter/workflows/) with atomic writes
 │   ├── terminal-manager.ts        — PTY management via node-pty
 │   ├── file-server.ts             — HTTP static file server
 │   ├── settings-manager.ts        — Orbiter settings with deep merge
@@ -275,6 +298,7 @@ Claude Orbiter
     │   │   ├── browser-slice.ts   — Browser card state
     │   │   ├── database-slice.ts  — Database/Query/Table card state
     │   │   ├── group-slice.ts     — Tabbed card group containers
+    │   │   ├── orchestrator-slice.ts — Orchestrator card, workflow engine, agent spawning
     │   │   ├── connection-slice.ts — Edge connections between cards
     │   │   ├── canvas-slice.ts    — Viewport, zoom, minimap, filter
     │   │   ├── focus-mode-slice.ts — Focus mode state
@@ -286,7 +310,11 @@ Claude Orbiter
     │   │   ├── event-processor.ts — Claude event → store action mapping
     │   │   ├── graph-utils.ts     — Connection graph traversal
     │   │   ├── position.ts        — Card positioning helpers
-    │   │   └── file-detection.ts  — File path extraction from messages
+    │   │   ├── file-detection.ts  — File path extraction from messages
+    │   │   ├── workflow-engine.ts  — Plan parsing, prompt building, review verdict parsing
+    │   │   ├── orchestrator-watcher.ts — Card completion callback registry
+    │   │   ├── orchestrator-llm.ts — Orchestrator brain (dual SDK/CLI), decision point functions
+    │   │   └── cost-estimator.ts   — Model pricing table, cost/time estimation
     │   ├── settings-store.ts      — Persistent user preferences
     │   ├── template-store.ts      — Agent template CRUD + persistence
     │   ├── prompt-store.ts        — Prompt library CRUD + persistence
@@ -294,10 +322,10 @@ Claude Orbiter
     ├── components/
     │   ├── Card/                  — ClaudeCard, ProjectCard, TerminalCard, EditorCard,
     │   │                            BrowserCard, DevToolsCard, DatabaseCard, QueryCard,
-    │   │                            TableCard, GroupCard, GroupContext, DataGrid,
-    │   │                            SchemaTree, SafeNode wrapper, PermissionDialog,
-    │   │                            AskUserWidget, PipelineIndicator, QueueIndicator,
-    │   │                            HandoffContextMenu
+    │   │                            TableCard, GroupCard, OrchestratorCard, PhaseRow, StrategyReview,
+    │   │                            GroupContext, DataGrid, SchemaTree, SafeNode wrapper,
+    │   │                            PermissionDialog, AskUserWidget, PipelineIndicator,
+    │   │                            QueueIndicator, HandoffContextMenu
     │   ├── AgentCards/            — AgentTemplatePicker, AgentEditor, ToolSelector
     │   ├── PromptLibrary/         — PromptLibrary, PromptEditor
     │   ├── Canvas/                — HandoffEdge, HandoffSetupDialog

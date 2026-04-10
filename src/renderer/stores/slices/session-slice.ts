@@ -45,6 +45,8 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       planMode: card.planMode, permissionMode: card.permissionMode,
       allowedTools: card.allowedTools.length > 0 ? card.allowedTools : undefined,
       position: card.position, size: card.size,
+      orchestratorId: card.orchestratorId || undefined,
+      spawnCollapsed: card.spawnCollapsed || undefined,
     }))
 
     const serializedProjects: SerializedProject[] = realProjects.map((p) => ({
@@ -134,6 +136,25 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
         ? Object.values(state.groups).map((g) => ({
             id: g.id, category: g.category, tabs: g.tabs,
             activeTabIndex: g.activeTabIndex, position: g.position, size: g.size,
+          }))
+        : undefined,
+      orchestrators: Object.keys(state.orchestrators).length > 0
+        ? Object.values(state.orchestrators).map((o) => ({
+            id: o.id, label: o.label, plannerCardId: o.plannerCardId, projectId: o.projectId,
+            status: o.status === 'running' ? 'paused' as const
+              : (o.status === 'analyzing' || o.status === 'strategy-review') ? 'idle' as const
+              : o.status,
+            phases: o.phases.map((p) => ({
+              ...p,
+              status: (p.status === 'dev-running' || p.status === 'review-running' || p.status === 'retrying')
+                ? 'pending' as const : p.status,
+              devCardId: null, reviewerCardId: null,
+            })),
+            rawPlan: o.rawPlan, activityLog: o.activityLog, config: o.config,
+            position: o.position, size: o.size, createdAt: o.createdAt,
+            workflowId: o.workflowId,
+            brainCardId: null, strategy: o.strategy, brainCostUsd: o.brainCostUsd,
+            visible: o.visible,
           }))
         : undefined,
       pipelineConnections: serializedPipelineConnections.length > 0 ? serializedPipelineConnections : undefined,
@@ -294,6 +315,37 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       }
     }
 
+    // Restore orchestrators
+    const restoredOrchestrators: Record<string, import('../../../shared/orchestrator-types').OrchestratorEntry> = {}
+    if ((data as any).orchestrators) {
+      for (const so of (data as any).orchestrators) {
+        restoredOrchestrators[so.id] = so
+      }
+    }
+
+    // Enrich orchestrators with disk-persisted workflow data
+    for (const orch of Object.values(restoredOrchestrators)) {
+      if (orch.projectId && projects[orch.projectId]?.path) {
+        try {
+          const diskData = await window.api.workflow.load(
+            projects[orch.projectId].path,
+            orch.workflowId || orch.id,
+          ) as Record<string, unknown> | null
+          if (diskData) {
+            if (Array.isArray(diskData.phases)) orch.phases = diskData.phases as typeof orch.phases
+            if (Array.isArray(diskData.activityLog)) orch.activityLog = diskData.activityLog as typeof orch.activityLog
+            if (diskData.strategy !== undefined) orch.strategy = diskData.strategy as typeof orch.strategy
+            if (typeof diskData.brainCostUsd === 'number') orch.brainCostUsd = diskData.brainCostUsd
+            if (typeof diskData.rawPlan === 'string') orch.rawPlan = diskData.rawPlan
+            // Use disk status if it was saved more recently than the session
+            if (typeof diskData.savedAt === 'number' && diskData.savedAt > ((data as any).savedAt || 0)) {
+              if (typeof diskData.status === 'string') orch.status = diskData.status as typeof orch.status
+            }
+          }
+        } catch { /* disk read failed — use session data as-is */ }
+      }
+    }
+
     // Update counter — use a module-level workaround since cardCounter is let
     // The position module exports cardCounter as let, we need to set it
     setCardCounter(maxCounter)
@@ -303,6 +355,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       databases: restoredDatabases, queryCards: restoredQueryCards,
       tableCards: restoredTableCards, savedConnections: restoredSavedConnections,
       groups: restoredGroups,
+      orchestrators: restoredOrchestrators,
       connections: data.connections, selectedCardId: null,
       sessionName: data.name || 'default',
       globalFontScale: data.globalFontScale ?? 1,

@@ -250,6 +250,7 @@ function CanvasInner() {
   const canvasFilter = useOrbiterStore((s) => s.canvasFilter)
   const setCanvasFilter = useOrbiterStore((s) => s.setCanvasFilter)
   const groups = useOrbiterStore((s) => s.groups)
+  const orchestrators = useOrbiterStore((s) => s.orchestrators)
   const pipelineConnections = usePipelineStore((s) => s.connections)
   const reactFlow = useReactFlow()
 
@@ -316,7 +317,30 @@ function CanvasInner() {
     return ids
   }, [canvasFilter, cards, connections, projects, groups])
 
-  const buildStoreState = () => ({ cards, projects, terminals, quickCommands, editors, browsers, devtools, databases, queryCards: queryCardEntries, tableCards: tableCardEntries, groups })
+  // Hide brain cards from canvas — they're internal to the orchestrator
+  const visibleCards = useMemo(() => {
+    const hiddenIds = new Set<string>()
+    for (const orch of Object.values(orchestrators)) {
+      if (orch.brainCardId) hiddenIds.add(orch.brainCardId)
+    }
+    if (hiddenIds.size === 0) return cards
+    const filtered: typeof cards = {}
+    for (const [id, card] of Object.entries(cards)) {
+      if (!hiddenIds.has(id)) filtered[id] = card
+    }
+    return filtered
+  }, [cards, orchestrators])
+
+  // Hide orchestrators that haven't been approved yet (brain activity renders on planner card)
+  const visibleOrchestrators = useMemo(() => {
+    const filtered: typeof orchestrators = {}
+    for (const [id, orch] of Object.entries(orchestrators)) {
+      if (orch.visible !== false) filtered[id] = orch
+    }
+    return filtered
+  }, [orchestrators])
+
+  const buildStoreState = () => ({ cards: visibleCards, projects, terminals, quickCommands, editors, browsers, devtools, databases, queryCards: queryCardEntries, tableCards: tableCardEntries, groups, orchestrators: visibleOrchestrators })
   const [nodes, setNodes] = useState<Node[]>(() => buildNodesFromRegistry(buildStoreState(), dockedChildIds, groupedCardIds))
   const knownIds = useRef<Set<string>>(new Set())
 
@@ -341,7 +365,7 @@ function CanvasInner() {
       knownIds.current = newIds
       return merged
     })
-  }, [cards, projects, terminals, quickCommands, editors, browsers, devtools, databases, queryCardEntries, tableCardEntries, groups, dockedChildIds, groupedCardIds, filterMatchIds])
+  }, [cards, projects, terminals, quickCommands, editors, browsers, devtools, databases, queryCardEntries, tableCardEntries, groups, orchestrators, dockedChildIds, groupedCardIds, filterMatchIds])
 
   // Focus on a node when focusNodeId changes
   useEffect(() => {

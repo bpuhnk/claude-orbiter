@@ -43,6 +43,11 @@ export function getRightmostEdge(state: {
       check(g.position, g.size?.width ?? 480)
     }
   }
+  if ('orchestrators' in state) {
+    for (const o of Object.values(state.orchestrators as Record<string, { position?: { x: number; y: number }; size?: { width: number; height: number } }>)) {
+      check(o.position, o.size?.width ?? 420)
+    }
+  }
 
   return maxRight === -Infinity ? null : { x: maxRight, y: bestY }
 }

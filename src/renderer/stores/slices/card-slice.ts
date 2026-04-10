@@ -86,7 +86,8 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
     })
   },
 
-  spawnAgentCard: (template, projectId) => {
+  spawnAgentCard: (template, projectId, options) => {
+    const silent = options?.silent ?? false
     const cardId = `agent-${incrementCardCounter()}`
     const state = get()
     const project = projectId ? state.projects[projectId] : null
@@ -111,13 +112,15 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       allowedTools: template.tools, position,
     }
 
-    const newConnections = project
+    // Skip project connection for silent/orchestrator-spawned cards (they get orch→dev connections instead)
+    const newConnections = (project && !silent)
       ? [...state.connections, { source: projectId!, target: cardId, toolUseId: `sdk-agent-${cardId}` }]
       : state.connections
 
     set((s) => ({
       cards: { ...s.cards, [cardId]: newCard },
-      connections: newConnections, selectedCardId: cardId, zoomToNodeId: cardId,
+      connections: newConnections,
+      ...(silent ? {} : { selectedCardId: cardId, zoomToNodeId: cardId }),
     }))
 
     window.api.sdkCreate({
@@ -130,6 +133,7 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
         if (!card) return s
         return { cards: { ...s.cards, [cardId]: { ...card, engineId, status: 'idle' } } }
       })
+      import('../lib/orchestrator-watcher').then(({ notifyCardReady }) => notifyCardReady(cardId))
       const cleanup = window.api.onSdkEvent(engineId, (event) => {
         getStoreRef().getState().handleSdkEvent(cardId, event)
       })
@@ -162,14 +166,16 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
     import('../../stores/template-store').then(({ useTemplateStore }) => {
       useTemplateStore.getState().recordUse(template.id)
     })
+
+    return cardId
   },
 
-  spawnCliFromTemplate: (template, projectId, initialPrompt) => {
+  spawnCliFromTemplate: (template, projectId, initialPrompt, options) => {
     const state = get()
     const project = projectId ? state.projects[projectId] : null
 
     set((s) => ({
-      _pendingCliTemplates: [...s._pendingCliTemplates, { template, projectId }],
+      _pendingCliTemplates: [...s._pendingCliTemplates, { template, projectId, onCreated: options?.onCreated, silent: options?.silent }],
     }))
 
     const config: SpawnConfig = {
@@ -252,6 +258,7 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
               get().sendCardMessage(cardId, queued.transformedMessage)
             }
           })
+          import('../lib/orchestrator-watcher').then(({ notifyCardIdle }) => notifyCardIdle(cardId))
         }
         break
 
@@ -416,15 +423,25 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       allowedTools: config.allowedTools || [], position,
     }
 
-    const newConnections = parentProjectId
+    // Skip project connection for orchestrator-spawned cards (they get orch→dev connections instead)
+    const isOrchestratorSpawned = !!pendingTemplate?.onCreated
+    const newConnections = (parentProjectId && !isOrchestratorSpawned)
       ? [...state.connections, { source: parentProjectId, target: id, toolUseId: `project-${id}` }]
       : state.connections
 
+    const isSilent = pendingTemplate?.silent
+
     set((state) => ({
       cards: { ...state.cards, [id]: card },
-      connections: newConnections, selectedCardId: id,
+      connections: newConnections,
+      ...(isSilent ? {} : { selectedCardId: id }),
       _pendingCliTemplates: pendingTemplate ? state._pendingCliTemplates.slice(1) : state._pendingCliTemplates,
     }))
+
+    // Fire callback if the pending template registered one (e.g. orchestrator brain)
+    if (pendingTemplate?.onCreated) {
+      pendingTemplate.onCreated(id)
+    }
   },
 
   handleEvent: (processId, event) => {
@@ -524,6 +541,7 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
           get().sendCardMessage(prevCard.id, queued.transformedMessage)
         }
       })
+      import('../lib/orchestrator-watcher').then(({ notifyCardIdle }) => notifyCardIdle(prevCard.id))
     }
 
     if (prevCard) {
@@ -707,6 +725,12 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       if (cleanup) { cleanup(); sdkEventCleanups.delete(cardId) }
     } else if (card?.processId && (card.status === 'running' || card.status === 'spawning')) {
       window.api.stopClaude(card.processId)
+    }
+
+    // If this planner card is linked to an invisible orchestrator, dismiss it too
+    if (card?.orchestratorId) {
+      const dismissOrchestrator = get().dismissOrchestrator
+      if (dismissOrchestrator) dismissOrchestrator(card.orchestratorId)
     }
 
     set((state) => {

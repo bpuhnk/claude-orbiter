@@ -1,0 +1,175 @@
+// ─── Phase Row Component ───
+
+import { useState } from 'react'
+import { useOrbiterStore } from '../../stores/orbiter-store'
+import type { PhaseDefinition } from '../../../shared/orchestrator-types'
+import { extractLastAssistantText } from '../../stores/lib/workflow-engine'
+
+const STATUS_CONFIG: Record<string, { icon: string; color: string; pulse?: boolean }> = {
+  'pending':        { icon: '\u23F3', color: 'text-theme-faint' },
+  'dev-running':    { icon: '\u{1F528}', color: 'text-blue-400', pulse: true },
+  'dev-complete':   { icon: '\u2705', color: 'text-yellow-400' },
+  'review-running': { icon: '\u{1F50D}', color: 'text-purple-400', pulse: true },
+  'review-pass':    { icon: '\u2705', color: 'text-emerald-400' },
+  'review-fail':    { icon: '\u274C', color: 'text-red-400' },
+  'retrying':       { icon: '\u{1F504}', color: 'text-orange-400', pulse: true },
+  'done':           { icon: '\u2705', color: 'text-emerald-400' },
+  'error':          { icon: '\u274C', color: 'text-red-400' },
+  'skipped':        { icon: '\u23ED', color: 'text-theme-faint' },
+}
+
+export function PhaseRow({ phase, engineType, workflowId }: {
+  phase: PhaseDefinition
+  engineType?: 'sdk' | 'cli'
+  workflowId?: string
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const zoomToNode = useOrbiterStore((s) => s.zoomToNode)
+
+  const cfg = STATUS_CONFIG[phase.status] || STATUS_CONFIG.pending
+
+  return (
+    <div className="border-b border-border-subtle last:border-b-0">
+      <button
+        onClick={() => setExpanded(!expanded)}
+        className="flex items-center gap-2 w-full px-3 py-1.5 text-left hover:bg-border-subtle/50 transition text-xs"
+      >
+        <svg
+          viewBox="0 0 16 16"
+          fill="none"
+          className={`w-2.5 h-2.5 transition-transform flex-shrink-0 ${expanded ? 'rotate-90' : ''}`}
+          stroke="currentColor"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+        >
+          <path d="M6 4l4 4-4 4" />
+        </svg>
+
+        <span className={`flex-shrink-0 text-sm ${cfg.pulse ? 'animate-pulse' : ''}`}>
+          {cfg.icon}
+        </span>
+
+        <span className="flex-1 truncate text-theme-primary font-medium">
+          {phase.title}
+        </span>
+
+        {phase.retryCount > 0 && (
+          <span className="text-[9px] px-1 py-0.5 rounded bg-orange-500/10 text-orange-400 flex-shrink-0">
+            retry {phase.retryCount}/{phase.maxRetries}
+          </span>
+        )}
+
+        {phase.reviewVerdict && (
+          <span className={`text-[9px] px-1 py-0.5 rounded flex-shrink-0 ${
+            phase.reviewVerdict === 'fail'
+              ? 'bg-red-500/10 text-red-400'
+              : 'bg-emerald-500/10 text-emerald-400'
+          }`}>
+            {phase.reviewVerdict === 'fail' ? 'FAIL' : 'PASS'}
+          </span>
+        )}
+      </button>
+
+      {expanded && (
+        <div className="px-3 pb-2 pl-8 space-y-1.5">
+          {phase.description && (
+            <p className="text-[10px] text-theme-muted leading-relaxed whitespace-pre-wrap line-clamp-6">
+              {phase.description.slice(0, 500)}
+            </p>
+          )}
+
+          {phase.successCriteria && (
+            <div>
+              <span className="text-[9px] text-theme-faint uppercase tracking-wide">Success Criteria</span>
+              <p className="text-[10px] text-theme-muted mt-0.5">{phase.successCriteria}</p>
+            </div>
+          )}
+
+          {phase.files.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {phase.files.slice(0, 5).map((f) => (
+                <span key={f} className="text-[9px] px-1.5 py-0.5 rounded bg-border-subtle text-theme-muted font-mono truncate max-w-[200px]">
+                  {f}
+                </span>
+              ))}
+              {phase.files.length > 5 && (
+                <span className="text-[9px] text-theme-faint">+{phase.files.length - 5} more</span>
+              )}
+            </div>
+          )}
+
+          {/* Dev output summary */}
+          {phase.devCardId && (
+            <CardOutputSummary cardId={phase.devCardId} label="Dev" cost={phase.devCostUsd} />
+          )}
+
+          {/* Reviewer output summary */}
+          {phase.reviewerCardId && (
+            <CardOutputSummary cardId={phase.reviewerCardId} label="Review" cost={phase.reviewCostUsd} />
+          )}
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {phase.devCardId && (
+              <button
+                onClick={(e) => { e.stopPropagation(); zoomToNode(phase.devCardId!) }}
+                className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 transition"
+              >
+                Dev: {phase.devCardId}
+              </button>
+            )}
+            {phase.reviewerCardId && (
+              <button
+                onClick={(e) => { e.stopPropagation(); zoomToNode(phase.reviewerCardId!) }}
+                className="text-[9px] px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 transition"
+              >
+                Reviewer: {phase.reviewerCardId}
+              </button>
+            )}
+            {engineType === 'cli' && workflowId && (
+              <span className="text-[9px] px-1.5 py-0.5 rounded bg-border-subtle text-theme-faint font-mono">
+                .orbiter/workflows/{workflowId}/phase-{phase.index}.md
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function CardOutputSummary({ cardId, label, cost }: { cardId: string; label: string; cost?: number }) {
+  const messages = useOrbiterStore((s) => s.cards[cardId]?.messages)
+  if (!messages || messages.length === 0) return null
+  const text = extractLastAssistantText(messages)
+  return <OutputSummary label={label} text={text} cost={cost} />
+}
+
+function OutputSummary({ label, text, cost }: { label: string; text: string | null; cost?: number }) {
+  const [showFull, setShowFull] = useState(false)
+  if (!text) return null
+
+  const truncated = text.length > 300 && !showFull
+  const display = truncated ? text.slice(0, 300) + '...' : text
+
+  return (
+    <div className="border-l-2 border-border-subtle pl-2">
+      <div className="flex items-center gap-2">
+        <span className="text-[9px] text-theme-faint uppercase tracking-wide">{label} Output</span>
+        {cost != null && cost > 0 && (
+          <span className="text-[9px] font-mono text-theme-faint">${cost.toFixed(2)}</span>
+        )}
+      </div>
+      <p className="text-[10px] text-theme-muted mt-0.5 whitespace-pre-wrap leading-relaxed">
+        {display}
+      </p>
+      {text.length > 300 && (
+        <button
+          onClick={(e) => { e.stopPropagation(); setShowFull(!showFull) }}
+          className="text-[9px] text-accent hover:text-accent/80 transition mt-0.5"
+        >
+          {showFull ? 'Show less' : 'Show more'}
+        </button>
+      )}
+    </div>
+  )
+}

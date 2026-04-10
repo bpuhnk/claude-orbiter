@@ -243,6 +243,14 @@ const api: OrbiterAPI = {
   loadSavedPrompts: () => ipcRenderer.invoke('prompts:load'),
   saveSavedPrompts: (prompts: unknown[]) => ipcRenderer.invoke('prompts:save', prompts),
 
+  // Skills
+  loadSkill: (name: string, projectPath?: string) => {
+    return ipcRenderer.invoke('skills:load', name, projectPath)
+  },
+  loadSkills: (projectPath?: string) => {
+    return ipcRenderer.invoke('skills:load-all', projectPath)
+  },
+
   // SDK Engine
   sdkCreate: (config: {
     model: string; systemPrompt?: string; cwd?: string;
@@ -369,6 +377,22 @@ const api: OrbiterAPI = {
       ipcRenderer.on('claude-settings:changed', handler)
       return () => ipcRenderer.removeListener('claude-settings:changed', handler)
     },
+  },
+
+  // Workflow Persistence
+  workflow: {
+    save: (projectPath: string, workflowId: string, data: object) =>
+      ipcRenderer.invoke('workflow:save', projectPath, workflowId, data),
+    load: (projectPath: string, workflowId: string) =>
+      ipcRenderer.invoke('workflow:load', projectPath, workflowId),
+    list: (projectPath: string) =>
+      ipcRenderer.invoke('workflow:list', projectPath),
+    delete: (projectPath: string, workflowId: string) =>
+      ipcRenderer.invoke('workflow:delete', projectPath, workflowId),
+    writeContext: (projectPath: string, workflowId: string, filename: string, content: string) =>
+      ipcRenderer.invoke('workflow:write-context', projectPath, workflowId, filename, content),
+    readContext: (projectPath: string, workflowId: string, filename: string) =>
+      ipcRenderer.invoke('workflow:read-context', projectPath, workflowId, filename),
   },
 }
 

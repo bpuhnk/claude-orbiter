@@ -479,6 +479,50 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     await writeFile(promptsPath, JSON.stringify(custom, null, 2), 'utf-8')
   })
 
+  // ─── Workflows ───
+
+  ipcMain.handle('workflow:save', async (_event, projectPath: string, workflowId: string, data: object) => {
+    const { saveWorkflow } = await import('./workflow-manager')
+    await saveWorkflow(projectPath, workflowId, data)
+  })
+
+  ipcMain.handle('workflow:load', async (_event, projectPath: string, workflowId: string) => {
+    const { loadWorkflow } = await import('./workflow-manager')
+    return loadWorkflow(projectPath, workflowId)
+  })
+
+  ipcMain.handle('workflow:list', async (_event, projectPath: string) => {
+    const { listWorkflows } = await import('./workflow-manager')
+    return listWorkflows(projectPath)
+  })
+
+  ipcMain.handle('workflow:delete', async (_event, projectPath: string, workflowId: string) => {
+    const { deleteWorkflow } = await import('./workflow-manager')
+    await deleteWorkflow(projectPath, workflowId)
+  })
+
+  ipcMain.handle('workflow:write-context', async (_event, projectPath: string, workflowId: string, filename: string, content: string) => {
+    const { writeContextFile } = await import('./workflow-manager')
+    await writeContextFile(projectPath, workflowId, filename, content)
+  })
+
+  ipcMain.handle('workflow:read-context', async (_event, projectPath: string, workflowId: string, filename: string) => {
+    const { readContextFile } = await import('./workflow-manager')
+    return readContextFile(projectPath, workflowId, filename)
+  })
+
+  // ─── Skills ───
+
+  ipcMain.handle('skills:load', async (_event, name: string, projectPath?: string) => {
+    const { loadSkill } = await import('./skills/skill-loader')
+    return loadSkill(name, projectPath)
+  })
+
+  ipcMain.handle('skills:load-all', async (_event, projectPath?: string) => {
+    const { loadAllSkills } = await import('./skills/skill-loader')
+    return loadAllSkills(projectPath)
+  })
+
   // ─── Sub-Agent Spawn Handler ───
 
   /** Set up a listener on an engine's EventEmitter to handle sub-agent spawn requests */

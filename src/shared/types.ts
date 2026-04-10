@@ -260,6 +260,8 @@ export interface CardState {
   position?: { x: number; y: number }
   size?: { width: number; height: number }
   isTutorial?: boolean
+  orchestratorId?: string | null   // Links planner card to its orchestrator (for brain mode rendering)
+  spawnCollapsed?: boolean          // Cards spawned by orchestrator default to collapsed
 }
 
 export interface ConversationMessage {
@@ -472,6 +474,10 @@ export interface OrbiterAPI {
   loadSavedPrompts: () => Promise<import('./prompt-types').SavedPrompt[]>
   saveSavedPrompts: (prompts: import('./prompt-types').SavedPrompt[]) => Promise<void>
 
+  // Skills
+  loadSkill: (name: string, projectPath?: string) => Promise<import('./orchestrator-types').SkillFile | null>
+  loadSkills: (projectPath?: string) => Promise<import('./orchestrator-types').SkillFile[]>
+
   // SDK Engine
   sdkCreate: (config: {
     model: string
@@ -522,6 +528,16 @@ export interface OrbiterAPI {
     watchProject: (projectPath: string) => void
     unwatchProject: (projectPath: string) => void
     onChanged: (callback: (projectPath: string, settings: import('./claude-settings-types').ScopedClaudeSettings) => void) => () => void
+  }
+
+  // Workflow Persistence
+  workflow: {
+    save: (projectPath: string, workflowId: string, data: object) => Promise<void>
+    load: (projectPath: string, workflowId: string) => Promise<object | null>
+    list: (projectPath: string) => Promise<string[]>
+    delete: (projectPath: string, workflowId: string) => Promise<void>
+    writeContext: (projectPath: string, workflowId: string, filename: string, content: string) => Promise<void>
+    readContext: (projectPath: string, workflowId: string, filename: string) => Promise<string | null>
   }
 }
 
@@ -591,6 +607,7 @@ export interface SessionData {
   queryCards?: import('./database-types').SerializedQueryCard[]
   tableCards?: import('./database-types').SerializedTableCard[]
   groups?: SerializedGroup[]
+  orchestrators?: import('./orchestrator-types').OrchestratorEntry[]
   savedConnections?: any[]
   globalFontScale?: number
   fontScales?: Record<string, number>

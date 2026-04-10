@@ -55,6 +55,15 @@ export function getCommands(): Command[] {
     },
   })
 
+  // ─── Orchestrator ───
+  commands.push({
+    id: 'new-orchestrator',
+    label: 'New Orchestrator',
+    category: 'General',
+    keywords: 'workflow pipeline multi-agent orchestrate',
+    action: () => state.createOrchestrator(),
+  })
+
   // ─── View ───
   commands.push({
     id: 'fit-view',
