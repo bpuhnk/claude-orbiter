@@ -155,8 +155,9 @@ export class ClaudeProcess extends EventEmitter {
   }
 
   private buildArgs(message: string, turnExtraArgs?: string[]): string[] {
+    // Build all flags first, then add `-p message` at the end after `--`
+    // so user messages starting with `-` aren't parsed as CLI flags.
     const args = [
-      '-p', message,
       '--output-format', 'stream-json',
       '--include-partial-messages',
       '--verbose'
@@ -197,6 +198,10 @@ export class ClaudeProcess extends EventEmitter {
     if (turnExtraArgs) {
       args.push(...turnExtraArgs)
     }
+
+    // End of named flags — `-p message` last so message content can't be
+    // mistaken for a flag even when it starts with `-`.
+    args.push('-p', message)
 
     return args
   }
