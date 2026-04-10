@@ -56,25 +56,47 @@ A desktop application for visual orchestration of Claude AI agents. Spawn, manag
 - Scoped write permissions (Planner auto-allowed for `plans/` directory)
 
 **Orchestrator Card (Multi-Agent Workflows)**
-- New card type for coordinating multi-phase, multi-agent workflows
-- Plan handoff gated on `ExitPlanMode` — "Implement with Orchestrator" appears when any card finalizes a plan (Planner, CLI plan mode, etc.)
-- **Orchestrator Brain** (Opus): internal to orchestrator card (hidden from canvas), analyzes plans via file-based discovery, produces execution strategies with parallelism and cost estimates
-- Strategy review UI: phase DAG, agent manifest (models + counts), estimated cost/time; approve or reject before spending tokens
-- Parallel phase execution: brain identifies phases that can run concurrently based on file ownership
-- Brain-powered failure recovery: targeted fix instructions on review failure; escalation decisions (skip/pause/abort) when retries exhausted
-- **Skills system**: composable prompt fragments in `resources/skills/` with `.orbiter/skills/` per-project overrides
-- Graceful degradation: brain failure at any point falls back to mechanical behavior (regex parser, raw feedback, pause)
-- Dev agents (Sonnet) spawned per phase; Reviewer agents (Haiku) verify each implementation
-- Review verdict parsing: PASS/FAIL with automatic retry (configurable max retries)
-- Cost estimation with model pricing table and heuristic token estimates
-- Hybrid dashboard UI: phase list with status badges + activity log with brain-specific styling
-- Spawned agents connect to Orchestrator with visual edges on canvas
-- Dual engine support: brain, dev, and reviewer agents work with both SDK and CLI engines
-- Workflow persistence: `.orbiter/workflows/{id}/workflow.json` with atomic writes and 2-second debounced auto-save
-- Session restore enrichment: merges session layout with disk-persisted workflow state (no token cost)
-- CLI context files: dev/reviewer instructions written to `.orbiter/workflows/{id}/phase-{n}.md` for CLI agents
-- Session persistence: orchestrator state survives app restart
-- Manual plan paste input as fallback to Planner handoff
+
+The Orchestrator Card coordinates multi-phase software projects by decomposing a plan into parallel workstreams, spawning developer and reviewer agents for each phase, and managing the full lifecycle — retries, failure recovery, and completion summaries — without manual intervention after strategy approval.
+
+*Workflow lifecycle:*
+
+1. **Plan** — A Planner card (or any card using plan mode) finalizes a plan via `ExitPlanMode`. An "Implement with Orchestrator" button appears on the card.
+2. **Analyze** — Clicking "Implement" creates an Orchestrator and spawns a hidden **Brain agent** (Opus). The Brain reads the plan, explores the codebase with Glob/Grep/Read, and produces an `ExecutionStrategy` — a JSON structure defining phases, file ownership, dependency graph, parallel groups, and token estimates.
+3. **Review Strategy** — The strategy renders as an interactive review: a phase DAG showing parallel groups, an agent manifest (model + count for brain/dev/reviewer), and estimated cost and time. The user approves or rejects before any dev tokens are spent.
+4. **Execute** — On approval, the Orchestrator becomes visible on canvas with an edge from the planner. It spawns Dev agents (Sonnet) for each ready phase in parallel, respecting the dependency graph. Phases in the same parallel group run concurrently; phases with dependencies wait.
+5. **Review** — Each completed dev phase triggers a Reviewer agent (Haiku) that reads the modified files and issues a `VERDICT: PASS` or `VERDICT: FAIL`. Passing phases are marked done. Failing phases enter the retry loop.
+6. **Retry** — On failure, the Brain generates targeted fix instructions based on the reviewer's feedback and the current file state. The dev agent receives these and retries. The reviewer then re-reviews. This repeats up to `maxRetries` (default 2).
+7. **Escalation** — When retries are exhausted, the Brain decides: `skip` the phase (non-critical), `pause` for human intervention, or `abort` the workflow. This prevents silent failures from cascading.
+8. **Complete** — When all phases finish, the Brain generates a workflow summary with key changes and recommendations. The Orchestrator card collapses the phase list and shows the summary.
+
+*Three-tier agent architecture:*
+
+| Agent | Model | Role | Tools |
+|-------|-------|------|-------|
+| Brain | Opus | Coordinator — analyzes plans, generates strategies, produces fix instructions, handles escalation | Read, Glob, Grep |
+| Dev | Sonnet | Implementer — writes code for a single phase | Read, Edit, Write, Bash, Glob, Grep |
+| Reviewer | Haiku | Verifier — reviews implementation against requirements, issues PASS/FAIL verdict | Read, Glob, Grep |
+
+The Brain is an internal card hidden from canvas — its activity renders as an overlay on the planner card during analysis, and as entries in the Orchestrator's activity log during execution. Dev and reviewer agents appear as collapsed cards on canvas, connected to the Orchestrator with visual edges.
+
+*Key design principles:*
+
+- **Cost gate** — No dev/reviewer tokens are spent until the user explicitly approves the strategy. The strategy review shows estimated cost (model pricing table with per-phase breakdown) and time (based on parallel group structure).
+- **File ownership** — The Brain ensures no two concurrent phases modify the same files, preventing merge conflicts between parallel dev agents.
+- **Graceful degradation** — If the Brain fails at any decision point (plan analysis, fix generation, escalation), the system falls back to mechanical behavior: regex-based plan parsing, raw reviewer feedback as retry instructions, or pausing for human input.
+- **Dual engine** — Brain, dev, and reviewer agents work with both SDK and CLI engines. CLI agents receive their instructions via context files written to `.orbiter/workflows/{id}/phase-{n}.md`; SDK agents receive prompts directly.
+- **Persistence** — Workflow state is saved to `.orbiter/workflows/{id}/workflow.json` with atomic writes and 2-second debounced auto-save. Session restore merges the canvas layout with disk-persisted workflow data, so orchestrator state survives app restarts without re-running the brain.
+
+*Skills system:*
+
+The Orchestrator's prompts are driven by composable skill files — markdown documents with YAML frontmatter stored in `resources/skills/`. Projects can override any skill by placing a same-named file in `.orbiter/skills/`. Skills include the brain's system prompt, plan ingestion instructions, fix generation format, escalation protocol, and summary template.
+
+*Additional capabilities:*
+- Manual plan paste: create an Orchestrator directly from the command palette and paste a plan as fallback to the Planner handoff
+- Activity log with brain-specific styling (purple entries for brain decisions)
+- Phase rows expandable to show description, success criteria, file list, dev/reviewer output summaries, and zoom-to-agent buttons
+- Canvas filtering hides brain cards and pre-approval orchestrators from the workspace
 
 **MCP Integration**
 - Connect to MCP servers via stdio transport
