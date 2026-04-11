@@ -5,6 +5,7 @@
 
 const idleCallbacks = new Map<string, () => void>()
 const readyCallbacks = new Map<string, () => void>()
+const orchCompleteCallbacks = new Map<string, () => void>()
 
 /** Register a callback for when a card's turn completes (running → idle). */
 export function watchCard(cardId: string, onIdle: () => void): void {
@@ -36,6 +37,27 @@ export function notifyCardReady(cardId: string): void {
   const cb = readyCallbacks.get(cardId)
   if (cb) {
     readyCallbacks.delete(cardId)
+    cb()
+  }
+}
+
+// ─── Orchestrator Completion Watcher (for Monolith/Hierarchical mode) ───
+
+/** Register a callback for when a child orchestrator completes its workflow. */
+export function watchOrchestrator(orchId: string, onComplete: () => void): void {
+  orchCompleteCallbacks.set(orchId, onComplete)
+}
+
+/** Remove the completion watcher for an orchestrator. */
+export function unwatchOrchestrator(orchId: string): void {
+  orchCompleteCallbacks.delete(orchId)
+}
+
+/** Called by orchestrator-slice when a workflow reaches completed/error status. */
+export function notifyOrchestratorComplete(orchId: string): void {
+  const cb = orchCompleteCallbacks.get(orchId)
+  if (cb) {
+    orchCompleteCallbacks.delete(orchId)
     cb()
   }
 }

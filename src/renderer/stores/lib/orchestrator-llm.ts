@@ -227,23 +227,29 @@ function shortenPath(path: string | undefined): string | undefined {
 export async function buildIngestPlanPrompt(
   workflowId: string,
   projectPath: string,
+  monolithMode = false,
 ): Promise<string> {
   const planFilePath = `.orbiter/workflows/${workflowId}/plan.md`
   const skillFilePath = `.orbiter/workflows/${workflowId}/plan-ingestion-skill.md`
 
   // Write the skill instructions to the workflow directory so the brain can read them
-  const skill = await window.api.loadSkill('plan-ingestion', projectPath)
+  const skillName = monolithMode ? 'plan-ingestion-monolith' : 'plan-ingestion'
+  const skill = await window.api.loadSkill(skillName, projectPath)
   if (skill?.body) {
     await window.api.workflow.writeContext(projectPath, workflowId, 'plan-ingestion-skill.md', skill.body)
   }
 
+  const taskDescription = monolithMode
+    ? `Analyze the implementation plan and decompose it into independent sub-plans for hierarchical orchestration.`
+    : `Analyze the implementation plan and produce an ExecutionStrategy.`
+
   return [
-    `Analyze the implementation plan and produce an ExecutionStrategy.`,
+    taskDescription,
     '',
     `1. Read the plan at \`${planFilePath}\``,
     `2. Read the instructions at \`${skillFilePath}\` for the expected output format`,
     `3. Use Glob, Grep, and Read to explore the codebase and understand the current state`,
-    `4. Produce your ExecutionStrategy JSON as described in the instructions`,
+    `4. Produce your ${monolithMode ? 'hierarchical ' : ''}ExecutionStrategy JSON as described in the instructions`,
     '',
     `Project path: ${projectPath}`,
   ].join('\n')

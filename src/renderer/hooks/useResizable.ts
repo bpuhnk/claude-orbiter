@@ -32,7 +32,7 @@ export function useResizable(options: ResizableOptions) {
     }
   }, [initialSize?.width, initialSize?.height]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const onResizeStart = useCallback((e: React.MouseEvent, corner: ResizeCorner = 'bottom-right') => {
+  const onResizeStart = useCallback((e: React.MouseEvent, _corner?: ResizeCorner) => {
     e.preventDefault()
     e.stopPropagation()
     dragging.current = true
@@ -48,13 +48,9 @@ export function useResizable(options: ResizableOptions) {
       const dx = ev.clientX - startPos.current.x
       const dy = ev.clientY - startPos.current.y
 
-      // Flip deltas based on corner
-      const dw = (corner === 'top-left' || corner === 'bottom-left') ? -dx : dx
-      const dh = (corner === 'top-left' || corner === 'top-right') ? -dy : dy
-
       setSize({
-        width: Math.min(maxWidth, Math.max(minWidth, startSize.current.width + dw)),
-        height: Math.min(maxHeight, Math.max(minHeight, startSize.current.height + dh))
+        width: Math.min(maxWidth, Math.max(minWidth, startSize.current.width + dx)),
+        height: Math.min(maxHeight, Math.max(minHeight, startSize.current.height + dy))
       })
     }
 

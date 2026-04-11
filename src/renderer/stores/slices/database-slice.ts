@@ -3,6 +3,7 @@
 import type { StateCreator } from 'zustand'
 import type { OrbiterStore, DatabaseSlice, DatabaseCardStoreEntry, QueryCardStoreEntry, QueryTabEntry, TableCardStoreEntry, SavedConnection, DatabaseConfig } from '../orbiter-store-types'
 import { registerCardType } from '../card-registry'
+import { getZonePosition, NODE_GAP } from '../lib/position'
 import { DatabaseCard } from '../../components/Card/DatabaseCard'
 import { QueryCard } from '../../components/Card/QueryCard'
 import { TableCard } from '../../components/Card/TableCard'
@@ -49,7 +50,19 @@ export const createDatabaseSlice: StateCreator<OrbiterStore, [], [], DatabaseSli
     const state = get()
     const project = parentProjectId ? state.projects[parentProjectId] : null
     const position = project?.position
-      ? { x: (project.position.x || 0) + 450, y: project.position.y || 100 }
+      ? (() => {
+          const siblings = Object.values(state.databases)
+            .filter((db) => state.connections.some((c) => c.source === parentProjectId && c.target === db.id))
+          return getZonePosition({
+            anchor: project.position!,
+            anchorSize: { w: 400, h: 380 },
+            direction: 'left',
+            offset: { x: -320 - NODE_GAP, y: 0 },
+            cardSize: { w: 320, h: 420 },
+            siblings,
+            siblingDefaultSize: { w: 320, h: 420 },
+          })
+        })()
       : { x: 200, y: 200 }
 
     const entry: DatabaseCardStoreEntry = {
@@ -62,6 +75,14 @@ export const createDatabaseSlice: StateCreator<OrbiterStore, [], [], DatabaseSli
         ? [...state.connections, { source: parentProjectId, target: id, toolUseId: `db-${id}` }]
         : state.connections,
     })
+
+    // Add to project group if one exists
+    if (parentProjectId) {
+      const groupId = get().getGroupForCard(parentProjectId)
+      if (groupId) {
+        get().addTabToGroup(groupId, id)
+      }
+    }
   },
 
   updateDatabaseCard: (id, partial) => {
@@ -145,7 +166,21 @@ export const createDatabaseSlice: StateCreator<OrbiterStore, [], [], DatabaseSli
     const state = get()
     const dbCard = state.databases[parentDatabaseId]
     const position = dbCard?.position
-      ? { x: (dbCard.position.x || 0) + 360, y: dbCard.position.y || 100 }
+      ? (() => {
+          const siblings = [
+            ...Object.values(state.queryCards).filter((q) => q.parentDatabaseId === parentDatabaseId),
+            ...Object.values(state.tableCards).filter((t) => t.parentDatabaseId === parentDatabaseId),
+          ]
+          return getZonePosition({
+            anchor: dbCard.position!,
+            anchorSize: { w: 320, h: 420 },
+            direction: 'down',
+            offset: { x: -600 - NODE_GAP, y: 0 },
+            cardSize: { w: 600, h: 500 },
+            siblings,
+            siblingDefaultSize: { w: 600, h: 500 },
+          })
+        })()
       : { x: 400, y: 200 }
 
     const entry: QueryCardStoreEntry = {
@@ -225,7 +260,21 @@ export const createDatabaseSlice: StateCreator<OrbiterStore, [], [], DatabaseSli
     const state = get()
     const dbCard = state.databases[parentDatabaseId]
     const position = dbCard?.position
-      ? { x: (dbCard.position.x || 0) + 360, y: (dbCard.position.y || 100) + 200 }
+      ? (() => {
+          const siblings = [
+            ...Object.values(state.queryCards).filter((q) => q.parentDatabaseId === parentDatabaseId),
+            ...Object.values(state.tableCards).filter((t) => t.parentDatabaseId === parentDatabaseId),
+          ]
+          return getZonePosition({
+            anchor: dbCard.position!,
+            anchorSize: { w: 320, h: 420 },
+            direction: 'down',
+            offset: { x: -700 - NODE_GAP, y: 0 },
+            cardSize: { w: 700, h: 500 },
+            siblings,
+            siblingDefaultSize: { w: 700, h: 500 },
+          })
+        })()
       : { x: 400, y: 400 }
 
     const entry: TableCardStoreEntry = {

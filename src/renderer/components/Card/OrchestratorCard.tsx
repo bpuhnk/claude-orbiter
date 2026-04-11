@@ -22,6 +22,7 @@ export function OrchestratorCard({ id }: NodeProps) {
   const receivePlan = useOrbiterStore((s) => s.receivePlan)
   const approveStrategy = useOrbiterStore((s) => s.approveStrategy)
   const rejectStrategy = useOrbiterStore((s) => s.rejectStrategy)
+  const updateOrchestratorConfig = useOrbiterStore((s) => s.updateOrchestratorConfig)
 
   const [showLog, setShowLog] = useState(orch?.status !== 'completed')
   const prevStatusRef = useRef(orch?.status)
@@ -105,11 +106,19 @@ export function OrchestratorCard({ id }: NodeProps) {
       </div>
 
       {/* Status Bar */}
-      {(orch.phases.length > 0 || orch.status !== 'waiting-for-plan') && (
+      {(orch.phases.length > 0 || orch.subPlans.length > 0 || orch.status !== 'waiting-for-plan') && (
         <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border-subtle text-[10px] text-theme-muted flex-shrink-0">
           <span className="px-1 py-0.5 rounded bg-border-subtle text-theme-faint font-mono text-[9px]">
             {orch.config.engineType.toUpperCase()}
           </span>
+          {orch.config.monolithMode && orch.subPlans.length > 0 && (
+            <span className="px-1 py-0.5 rounded bg-purple-500/10 text-purple-400 font-mono text-[9px]">
+              MONOLITH
+            </span>
+          )}
+          {orch.subPlans.length > 0 && (
+            <span>Sub-plan {orch.subPlans.filter((sp) => sp.status === 'completed').length}/{orch.subPlans.length}</span>
+          )}
           {orch.phases.length > 0 && <span>Phase {completedCount}/{totalCount}</span>}
           {runningPhase && (
             <>
@@ -189,6 +198,60 @@ export function OrchestratorCard({ id }: NodeProps) {
                 Load Plan
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Config Panel — visible before workflow starts */}
+        {(orch.status === 'waiting-for-plan' || orch.status === 'idle') && (
+          <div className="border-b border-border-subtle">
+            <details>
+              <summary className="flex items-center justify-between w-full px-3 py-1.5 text-[10px] text-theme-muted hover:text-theme-secondary transition cursor-pointer">
+                <span className="font-medium">Config</span>
+              </summary>
+              <div className="px-3 pb-2 space-y-2">
+                <label className="flex items-center gap-2 text-[10px] text-theme-muted cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={orch.config.monolithMode}
+                    onChange={(e) => updateOrchestratorConfig(id, { monolithMode: e.target.checked })}
+                    className="rounded border-border accent-accent"
+                  />
+                  Monolith Mode
+                  <span className="text-[9px] text-theme-faint">(hierarchical sub-plans)</span>
+                </label>
+                {orch.config.monolithMode && (
+                  <label className="flex items-center gap-2 text-[10px] text-theme-muted pl-4">
+                    Max parallel sub-plans:
+                    <input
+                      type="number"
+                      min={1}
+                      max={5}
+                      value={orch.config.maxParallelSubPlans}
+                      onChange={(e) => updateOrchestratorConfig(id, { maxParallelSubPlans: Math.max(1, Math.min(5, parseInt(e.target.value) || 2)) })}
+                      className="w-10 px-1 py-0.5 rounded border border-border bg-surface-base text-theme-primary text-[10px] text-center"
+                    />
+                  </label>
+                )}
+                <label className="flex items-center gap-2 text-[10px] text-theme-muted cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={orch.config.reviewEnabled}
+                    onChange={(e) => updateOrchestratorConfig(id, { reviewEnabled: e.target.checked })}
+                    className="rounded border-border accent-accent"
+                  />
+                  Review enabled
+                </label>
+              </div>
+            </details>
+          </div>
+        )}
+
+        {/* Sub-Plan List (monolith mode) */}
+        {orch.subPlans.length > 0 && !isCompleted && (
+          <div>
+            {orch.subPlans.map((sp) => (
+              <SubPlanRow key={sp.id} subPlan={sp} />
+            ))}
           </div>
         )}
 
@@ -289,6 +352,44 @@ function formatElapsed(createdAt: number): string {
 
 function totalCost(orch: OrchestratorEntry): number {
   return orch.brainCostUsd + orch.phases.reduce((sum, p) => sum + (p.devCostUsd || 0) + (p.reviewCostUsd || 0), 0)
+}
+
+function SubPlanRow({ subPlan }: { subPlan: import('../../../shared/orchestrator-types').SubPlanDefinition }) {
+  const zoomToNode = useOrbiterStore((s) => s.zoomToNode)
+  const statusColors: Record<string, string> = {
+    pending: 'text-theme-faint',
+    running: 'text-blue-400',
+    completed: 'text-emerald-400',
+    error: 'text-red-400',
+    skipped: 'text-theme-faint',
+  }
+  const statusIcons: Record<string, string> = {
+    pending: '\u23F3',
+    running: '\u{1F3AF}',
+    completed: '\u2705',
+    error: '\u274C',
+    skipped: '\u23ED',
+  }
+
+  return (
+    <div className="border-b border-border-subtle last:border-b-0">
+      <div className="flex items-center gap-2 px-3 py-1.5 text-xs">
+        <span className={`text-sm ${subPlan.status === 'running' ? 'animate-pulse' : ''} ${statusColors[subPlan.status] || ''}`}>
+          {statusIcons[subPlan.status] || '\u23F3'}
+        </span>
+        <span className="flex-1 truncate text-theme-primary font-medium">{subPlan.title}</span>
+        <span className="text-[9px] text-theme-faint">{subPlan.phases.length} phases</span>
+        {subPlan.childOrchestratorId && (
+          <button
+            onClick={() => zoomToNode(subPlan.childOrchestratorId!)}
+            className="text-[9px] px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 transition"
+          >
+            {subPlan.childOrchestratorId}
+          </button>
+        )}
+      </div>
+    </div>
+  )
 }
 
 function ActionButton({ onClick, title, danger, children }: {

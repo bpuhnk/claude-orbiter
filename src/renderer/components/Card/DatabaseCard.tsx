@@ -6,6 +6,7 @@ import { CardHandles } from './CardHandles'
 import { ResizeGrip } from './ResizeGrip'
 import { FontScaleControl, useNodeScale } from './FontScaleControl'
 import { SchemaTree } from './SchemaTree'
+import { useGroupContext } from './GroupContext'
 import type { DatabaseConfig, DatabaseType, DatabasePermissionLevel, SchemaInfo, TableInfo } from '../../../shared/database-types'
 import { qualifiedTable, buildShowIndexesQuery } from '../../../shared/sql-utils'
 
@@ -343,6 +344,8 @@ export function DatabaseCard({ id }: NodeProps) {
   const initialSize = dbCard?.size
   const { size, onResizeStart } = useResizable({ defaultWidth: 320, defaultHeight: 420, initialSize, onResizeEnd: (s) => useOrbiterStore.getState().updateNodeSize(id, s) })
   const scale = useNodeScale(id)
+  const groupCtx = useGroupContext()
+  const inGroup = !!groupCtx
 
   const [collapsed, setCollapsed] = useState(false)
 
@@ -488,12 +491,13 @@ export function DatabaseCard({ id }: NodeProps) {
 
   return (
     <div
-      className="rounded-xl border border-border bg-surface-card shadow-lg flex flex-col overflow-hidden"
-      style={{ width: size.width, height: collapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
+      className={inGroup ? 'flex flex-col h-full overflow-hidden' : 'rounded-xl border border-border bg-surface-card shadow-lg flex flex-col overflow-hidden'}
+      style={inGroup ? { fontSize: `${16 * scale}px` } : { width: size.width, height: collapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
     >
-      <CardHandles />
+      {!inGroup && <CardHandles />}
 
-      {/* Header */}
+      {/* Header — hidden when inside a group */}
+      {!inGroup && (
       <div className="drag-handle__database flex items-center gap-[0.4em] px-[0.6em] py-[0.35em] bg-surface-elevated border-b border-border cursor-grab select-none">
         <svg viewBox="0 0 16 16" fill="none" className="w-[0.9em] h-[0.9em] flex-shrink-0" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
           <ellipse cx="8" cy="4" rx="5" ry="2" />
@@ -531,6 +535,7 @@ export function DatabaseCard({ id }: NodeProps) {
           &#10005;
         </button>
       </div>
+      )}
 
       {/* Body */}
       {!collapsed && (

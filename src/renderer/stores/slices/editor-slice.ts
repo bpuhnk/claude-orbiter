@@ -4,7 +4,7 @@ import type { StateCreator } from 'zustand'
 import type { OrbiterStore, EditorSlice, EditorState } from '../orbiter-store-types'
 import { registerCardType } from '../card-registry'
 import { detectFileInfo } from '../lib/file-detection'
-import { incrementCardCounter } from '../lib/position'
+import { incrementCardCounter, getZonePosition, NODE_GAP } from '../lib/position'
 import { EditorCard } from '../../components/Card/EditorCard'
 
 registerCardType({
@@ -18,6 +18,23 @@ registerCardType({
   canHide: true,
   storeKey: 'editors',
 })
+
+/** When a docked editor is removed, shrink the host card's stored width back down. */
+function shrinkHostForDockedEditor(state: OrbiterStore, editor: EditorState | undefined): Record<string, any> {
+  if (!editor?.dockedTo) return {}
+  const { targetId, width } = editor.dockedTo
+  if (state.groups[targetId]) {
+    const group = state.groups[targetId]
+    const currentW = group.size?.width || 480
+    return { groups: { ...state.groups, [targetId]: { ...group, size: { width: Math.max(360, currentW - width), height: group.size?.height || 500 } } } }
+  }
+  if (state.projects[targetId]) {
+    const project = state.projects[targetId]
+    const currentW = project.size?.width || 400
+    return { projects: { ...state.projects, [targetId]: { ...project, size: { width: Math.max(300, currentW - width), height: project.size?.height || 380 } } } }
+  }
+  return {}
+}
 
 export const createEditorSlice: StateCreator<OrbiterStore, [], [], EditorSlice> = (set, get) => ({
   editors: {},
@@ -63,10 +80,19 @@ export const createEditorSlice: StateCreator<OrbiterStore, [], [], EditorSlice> 
     }
 
     const id = `editor-${incrementCardCounter()}`
-    const position = {
-      x: (project.position?.x || 100) + 380,
-      y: (project.position?.y || 100) + 200
-    }
+    const siblings = Object.values(state.editors)
+      .filter((e) => e.parentProjectId === projectId)
+    const position = project.position
+      ? getZonePosition({
+          anchor: project.position,
+          anchorSize: { w: 400, h: 380 },
+          direction: 'left',
+          offset: { x: -(600 + NODE_GAP), y: 0 },
+          cardSize: { w: 600, h: 450 },
+          siblings,
+          siblingDefaultSize: { w: 600, h: 450 },
+        })
+      : { x: 100, y: 100 }
 
     const editor: EditorState = {
       id, parentProjectId: projectId,
@@ -88,11 +114,19 @@ export const createEditorSlice: StateCreator<OrbiterStore, [], [], EditorSlice> 
 
     const { fileName, language, isImage } = detectFileInfo(filePath)
     const id = `editor-${incrementCardCounter()}`
-    const existingCount = Object.values(state.editors).filter((e) => e.parentProjectId === projectId).length
-    const position = {
-      x: (project.position?.x || 100) + 380,
-      y: (project.position?.y || 100) + 200 + existingCount * 60
-    }
+    const siblings = Object.values(state.editors)
+      .filter((e) => e.parentProjectId === projectId)
+    const position = project.position
+      ? getZonePosition({
+          anchor: project.position,
+          anchorSize: { w: 400, h: 380 },
+          direction: 'left',
+          offset: { x: -(600 + NODE_GAP), y: 0 },
+          cardSize: { w: 600, h: 450 },
+          siblings,
+          siblingDefaultSize: { w: 600, h: 450 },
+        })
+      : { x: 100, y: 100 }
 
     const editor: EditorState = {
       id, parentProjectId: projectId,
@@ -119,6 +153,7 @@ export const createEditorSlice: StateCreator<OrbiterStore, [], [], EditorSlice> 
           activeEditorId: state.activeEditorId === editorId ? null : state.activeEditorId,
           editors: rest,
           connections: state.connections.filter((c) => c.source !== editorId && c.target !== editorId),
+          ...shrinkHostForDockedEditor(state, editor),
         }
       }
 
@@ -168,6 +203,111 @@ export const createEditorSlice: StateCreator<OrbiterStore, [], [], EditorSlice> 
         connections: state.connections.filter((c) => c.source !== editorId && c.target !== editorId),
         focusModeTabs: newFocusTabs,
         focusModeActiveTabId: newFocusActive,
+        ...shrinkHostForDockedEditor(state, editor),
+      }
+    })
+  },
+
+  dockEditor: (editorId, targetId, side) => {
+    set((state) => {
+      const editor = state.editors[editorId]
+      if (!editor) return state
+
+      // Undock any existing editor on the same side of this target
+      const updates: Record<string, EditorState> = { ...state.editors }
+      for (const e of Object.values(updates)) {
+        if (e.id !== editorId && e.dockedTo?.targetId === targetId && e.dockedTo.side === side) {
+          updates[e.id] = { ...e, dockedTo: undefined }
+        }
+      }
+
+      // Grow the target's stored size to accommodate the editor panel
+      const defaultEditorWidth = 400
+      const target = state.groups[targetId] || state.projects[targetId]
+      const currentWidth = target?.size?.width || 480
+      const newTargetSize = { width: currentWidth + defaultEditorWidth, height: target?.size?.height || 500 }
+
+      const sizeUpdate: Record<string, any> = {}
+      if (state.groups[targetId]) {
+        sizeUpdate.groups = { ...state.groups, [targetId]: { ...state.groups[targetId], size: newTargetSize } }
+      } else if (state.projects[targetId]) {
+        sizeUpdate.projects = { ...state.projects, [targetId]: { ...state.projects[targetId], size: newTargetSize } }
+      }
+
+      updates[editorId] = {
+        ...editor,
+        dockedTo: { targetId, side, collapsed: false, width: defaultEditorWidth },
+      }
+
+      return { editors: updates, ...sizeUpdate }
+    })
+  },
+
+  undockEditor: (editorId) => {
+    const state = get()
+    const editor = state.editors[editorId]
+    if (!editor?.dockedTo) return
+
+    const { targetId, side, width } = editor.dockedTo
+    const target = state.groups[targetId] || state.projects[targetId]
+    const hostPos = target?.position || { x: 200, y: 200 }
+    const hostWidth = target?.size?.width || 480
+
+    // Position the editor beside the host
+    const newX = side === 'right'
+      ? hostPos.x + hostWidth + 20
+      : hostPos.x - 620
+    const newPos = { x: newX, y: hostPos.y }
+
+    // Shrink the target back
+    const currentWidth = target?.size?.width || 480
+    const newTargetSize = { width: Math.max(360, currentWidth - width), height: target?.size?.height || 500 }
+
+    const sizeUpdate: Record<string, any> = {}
+    if (state.groups[targetId]) {
+      sizeUpdate.groups = { ...state.groups, [targetId]: { ...state.groups[targetId], size: newTargetSize } }
+    } else if (state.projects[targetId]) {
+      sizeUpdate.projects = { ...state.projects, [targetId]: { ...state.projects[targetId], size: newTargetSize } }
+    }
+
+    set((s) => ({
+      editors: {
+        ...s.editors,
+        [editorId]: { ...s.editors[editorId], dockedTo: undefined, position: newPos },
+      },
+      ...sizeUpdate,
+    }))
+  },
+
+  toggleDockedEditorCollapse: (editorId) => {
+    set((state) => {
+      const editor = state.editors[editorId]
+      if (!editor?.dockedTo) return state
+      return {
+        editors: {
+          ...state.editors,
+          [editorId]: {
+            ...editor,
+            dockedTo: { ...editor.dockedTo, collapsed: !editor.dockedTo.collapsed },
+          },
+        },
+      }
+    })
+  },
+
+  setDockedEditorWidth: (editorId, width) => {
+    set((state) => {
+      const editor = state.editors[editorId]
+      if (!editor?.dockedTo) return state
+      const clamped = Math.max(200, Math.min(800, width))
+      return {
+        editors: {
+          ...state.editors,
+          [editorId]: {
+            ...editor,
+            dockedTo: { ...editor.dockedTo, width: clamped },
+          },
+        },
       }
     })
   },

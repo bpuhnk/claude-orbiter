@@ -22,6 +22,38 @@ export function StrategyReview({ strategy, onApprove, onReject }: StrategyReview
         </div>
       </div>
 
+      {/* Sub-Plans (monolith mode) */}
+      {strategy.subPlans && strategy.subPlans.length > 0 && (
+        <div className="px-3 py-2 border-b border-border-subtle">
+          <div className="text-[9px] font-medium text-theme-muted uppercase tracking-wide mb-1.5">
+            Sub-Plans ({strategy.subPlans.length})
+          </div>
+          <div className="space-y-1">
+            {strategy.subPlans.map((sp, i) => (
+              <details key={sp.id}>
+                <summary className="flex items-center gap-1.5 cursor-pointer hover:bg-border-subtle/50 rounded px-1 py-0.5 text-[10px]">
+                  <span className="text-theme-faint font-mono w-4 flex-shrink-0">S{i + 1}</span>
+                  <span className="text-theme-primary font-medium flex-1 truncate">{sp.title}</span>
+                  <span className="text-[9px] text-theme-faint">{sp.phases.length} phases</span>
+                  {sp.dependsOn.length > 0 && (
+                    <span className="text-[9px] text-orange-400">needs {sp.dependsOn.join(', ')}</span>
+                  )}
+                </summary>
+                <div className="pl-6 py-1 space-y-0.5">
+                  <p className="text-[10px] text-theme-muted">{sp.description}</p>
+                  {sp.phases.map((phase) => (
+                    <div key={phase.id} className="flex items-center gap-1 text-[9px] text-theme-faint">
+                      <span className="font-mono">{phase.id}</span>
+                      <span className="text-theme-muted truncate">{phase.title}</span>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Phase DAG */}
       <div className="px-3 py-2 border-b border-border-subtle">
         <div className="text-[9px] font-medium text-theme-muted uppercase tracking-wide mb-1.5">
@@ -40,14 +72,18 @@ export function StrategyReview({ strategy, onApprove, onReject }: StrategyReview
                   G{group.groupIndex + 1}
                 </span>
                 <div className="flex flex-wrap gap-1">
-                  {phaseNames.map((name, i) => (
-                    <span
-                      key={i}
-                      className="px-1.5 py-0.5 rounded bg-accent/10 text-accent text-[10px]"
-                    >
-                      {name}
-                    </span>
-                  ))}
+                  {phaseNames.map((name, i) => {
+                    const phase = strategy.phases.find((p) => p.id === group.phaseIds[i])
+                    const subCount = phase?.subAgents?.length ?? 0
+                    return (
+                      <span
+                        key={i}
+                        className="px-1.5 py-0.5 rounded bg-accent/10 text-accent text-[10px]"
+                      >
+                        {name}{subCount > 0 && <span className="text-blue-400 ml-1">[{subCount}]</span>}
+                      </span>
+                    )
+                  })}
                 </div>
                 {isParallel && (
                   <span className="text-[9px] text-emerald-400 font-medium ml-auto flex-shrink-0">

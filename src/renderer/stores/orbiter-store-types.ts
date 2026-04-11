@@ -193,6 +193,10 @@ export interface EditorSlice {
   setActiveTab: (editorId: string, tabIndex: number) => void
   markEditorDirty: (editorId: string, filePath: string, dirty: boolean) => void
   dismissEditor: (editorId: string) => void
+  dockEditor: (editorId: string, targetId: string, side: 'left' | 'right') => void
+  undockEditor: (editorId: string) => void
+  toggleDockedEditorCollapse: (editorId: string) => void
+  setDockedEditorWidth: (editorId: string, width: number) => void
 }
 
 export interface BrowserSlice {
@@ -317,6 +321,10 @@ export interface OrchestratorSlice {
   _onDevCompleted: (orchestratorId: string, phaseId: string) => void
   _onReviewCompleted: (orchestratorId: string, phaseId: string) => void
   _advanceWorkflow: (orchestratorId: string) => void
+  updateOrchestratorConfig: (orchestratorId: string, patch: Partial<import('../../shared/orchestrator-types').OrchestratorConfig>) => void
+  _onSubAgentCompleted: (orchestratorId: string, phaseId: string, subAgentId: string) => void
+  _advanceMonolithWorkflow: (orchestratorId: string) => void
+  _onChildOrchestratorCompleted: (parentOrchId: string, subPlanId: string) => void
 }
 
 // ─── Composed Store Type ───

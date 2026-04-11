@@ -38,6 +38,13 @@ export const createProjectSlice: StateCreator<OrbiterStore, [], [], ProjectSlice
       projects: { ...state.projects, [projectId]: project }
     }))
 
+    // Auto-create quick commands and group them with the project
+    get().openQuickCommands(projectId)
+    const qcId = Object.values(get().quickCommands).find((qc) => qc.parentProjectId === projectId)?.id
+    if (qcId) {
+      get().createGroup(projectId, qcId)
+    }
+
     window.api.spawnClaude({
       cwd: dirPath, model, permissionMode, parentCardId: projectId, prompt,
     })
@@ -137,6 +144,13 @@ export const createProjectSlice: StateCreator<OrbiterStore, [], [], ProjectSlice
       }
     }
 
+    // Dismiss orchestrators linked to this project (handles brain, watchers, child orchestrators, processes)
+    for (const orch of Object.values(state.orchestrators)) {
+      if (orch.projectId === projectId || removedIds.has(orch.id)) {
+        get().dismissOrchestrator(orch.id)
+      }
+    }
+
     window.api.unwatchDirectory(project.path)
 
     // Clean up pending sub-agent event buffer
@@ -152,6 +166,9 @@ export const createProjectSlice: StateCreator<OrbiterStore, [], [], ProjectSlice
       const newEditors = { ...state.editors }
       const newQuickCommands = { ...state.quickCommands }
       const newBrowsers = { ...state.browsers }
+      const newDatabases = { ...state.databases }
+      const newQueryCards = { ...state.queryCards }
+      const newTableCards = { ...state.tableCards }
       const { [projectId]: _, ...newProjects } = state.projects
 
       for (const id of removedIds) {
@@ -160,6 +177,9 @@ export const createProjectSlice: StateCreator<OrbiterStore, [], [], ProjectSlice
         delete newEditors[id]
         delete newQuickCommands[id]
         delete newBrowsers[id]
+        delete newDatabases[id]
+        delete newQueryCards[id]
+        delete newTableCards[id]
       }
 
       const newConnections = state.connections.filter(
@@ -199,6 +219,7 @@ export const createProjectSlice: StateCreator<OrbiterStore, [], [], ProjectSlice
       return {
         projects: newProjects, cards: newCards, terminals: newTerminals,
         editors: newEditors, quickCommands: newQuickCommands, browsers: newBrowsers,
+        databases: newDatabases, queryCards: newQueryCards, tableCards: newTableCards,
         connections: newConnections, groups: finalGroups,
         selectedCardId: removedIds.has(state.selectedCardId || '') ? null : state.selectedCardId,
         activeEditorId: removedIds.has(state.activeEditorId || '') ? null : state.activeEditorId,

@@ -5,6 +5,7 @@ import { useResizable } from '../../hooks/useResizable'
 import { CardHandles } from './CardHandles'
 import { ResizeGrip } from './ResizeGrip'
 import { FontScaleControl, useNodeScale } from './FontScaleControl'
+import { useGroupContext } from './GroupContext'
 
 // ─── File-based persistence in <project>/.orbiter/commands/ ───
 
@@ -173,6 +174,8 @@ export function QuickCommandsCard({ id }: NodeProps) {
   const renameInputRef = useRef<HTMLInputElement>(null)
   const editCmdRef = useRef<HTMLTextAreaElement>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
+  const groupCtx = useGroupContext()
+  const inGroup = !!groupCtx
 
   const projectPath = project?.path
 
@@ -462,12 +465,13 @@ export function QuickCommandsCard({ id }: NodeProps) {
       ref={cardRootRef}
       role="region"
       aria-label="Quick Commands"
-      className="relative rounded-xl border border-border bg-surface-card shadow-2xl shadow-black/30 flex flex-col"
-      style={{ width: size.width, height: collapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
+      className={inGroup ? 'flex flex-col h-full' : 'relative rounded-xl border border-border bg-surface-card shadow-2xl shadow-black/30 flex flex-col'}
+      style={inGroup ? { fontSize: `${16 * scale}px` } : { width: size.width, height: collapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
     >
-      <CardHandles />
+      {!inGroup && <CardHandles />}
 
-      {/* Header */}
+      {/* Header — hidden when inside a group */}
+      {!inGroup && (
       <div className="drag-handle__quickcmds flex items-center justify-between border-b border-border px-[0.75em] py-[0.5em] cursor-grab active:cursor-grabbing">
         <div className="flex items-center gap-[0.5em] min-w-0">
           <span className="text-[0.875em] font-mono text-accent flex-shrink-0">&gt;_</span>
@@ -527,6 +531,7 @@ export function QuickCommandsCard({ id }: NodeProps) {
           </button>
         </div>
       </div>
+      )}
 
       {/* Body */}
       {!collapsed && (

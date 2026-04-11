@@ -1,0 +1,83 @@
+---
+name: plan-ingestion-monolith
+description: Analyze a large plan and decompose into independent sub-plans for hierarchical orchestration
+version: 1
+role: task
+tags: orchestrator, brain, planning, monolith
+---
+
+## Task: Analyze Plan and Produce Hierarchical Execution Strategy
+
+You are given a large technical implementation plan. Monolith Mode is enabled, meaning you should decompose this plan into **independent sub-plans** that can be orchestrated by separate child orchestrators.
+
+Your job is to:
+
+1. **Read the plan** carefully and identify distinct workstreams or sub-projects
+2. **Explore the codebase** using your tools (Glob, Grep, Read) to understand dependencies
+3. **Group related phases** into sub-plans — each sub-plan should be a coherent unit of work
+4. **Identify dependencies between sub-plans** — which sub-plans must complete before others can start
+5. **Within each sub-plan**, produce the standard phase breakdown (same as normal plan-ingestion)
+
+## Output Format
+
+After your analysis, output a single JSON block with this structure:
+
+```json
+{
+  "subPlans": [
+    {
+      "id": "subplan-0",
+      "title": "Auth System Rebuild",
+      "description": "Complete auth system overhaul including middleware, tokens, and session management",
+      "dependsOn": [],
+      "phases": [
+        {
+          "id": "phase-0",
+          "index": 0,
+          "title": "Auth types and interfaces",
+          "description": "Define new auth types",
+          "files": ["src/auth/types.ts"],
+          "dependsOn": [],
+          "parallelGroup": 0,
+          "agentModel": "claude-sonnet-4-6",
+          "estimatedTokens": 30000,
+          "successCriteria": "Types exported correctly",
+          "maxRetries": 2
+        }
+      ],
+      "parallelGroups": [
+        {
+          "groupIndex": 0,
+          "phaseIds": ["phase-0"],
+          "description": "Foundation types"
+        }
+      ]
+    }
+  ],
+  "phases": [],
+  "parallelGroups": [],
+  "agentManifest": {
+    "brainModel": "claude-opus-4-6",
+    "brainCount": 1,
+    "devModel": "claude-sonnet-4-6",
+    "devCount": 6,
+    "reviewModel": "claude-haiku-4-5-20251001",
+    "reviewCount": 6,
+    "maxConcurrentAgents": 4
+  },
+  "brainReasoning": "Brief explanation of how you decomposed the plan into sub-plans"
+}
+```
+
+## Rules
+
+- Sub-plan IDs must be `subplan-0`, `subplan-1`, etc. (zero-indexed)
+- Phase IDs within each sub-plan are scoped: `phase-0`, `phase-1`, etc. (reset per sub-plan)
+- `dependsOn` at the sub-plan level references other sub-plan IDs
+- Sub-plans that touch entirely different areas of the codebase should have no dependencies
+- Each sub-plan should be 2-6 phases (not too granular, not too large)
+- Aim for 2-5 sub-plans total — if the plan only has one workstream, just use 1 sub-plan
+- The top-level `phases` array should be empty (all phases live inside sub-plans)
+- File ownership rules apply ACROSS sub-plans — no two sub-plans should modify the same file
+- If two workstreams share files, merge them into one sub-plan or establish a dependency
+- The `subAgents` field can also be used within sub-plan phases (same rules as normal)

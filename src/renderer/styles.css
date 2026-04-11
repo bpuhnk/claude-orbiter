@@ -34,6 +34,12 @@ body {
   background: var(--text-muted);
 }
 
+/* Dock target pulse animation for editor-to-project docking */
+@keyframes dock-pulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+
 /* Enable text selection inside card content areas (React Flow disables it globally) */
 .nodrag {
   user-select: text;

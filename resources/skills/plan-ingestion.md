@@ -38,7 +38,17 @@ After your analysis and reasoning, output a single JSON block with this exact st
       "agentModel": "claude-sonnet-4-6",
       "estimatedTokens": 50000,
       "successCriteria": "File exists and exports the expected types",
-      "maxRetries": 2
+      "maxRetries": 2,
+      "subAgents": [
+        {
+          "files": ["src/path/to/file-a.ts", "src/path/to/file-b.ts"],
+          "description": "Handle the API layer changes"
+        },
+        {
+          "files": ["src/path/to/file-c.ts"],
+          "description": "Handle the UI components"
+        }
+      ]
     }
   ],
   "parallelGroups": [
@@ -71,3 +81,17 @@ After your analysis and reasoning, output a single JSON block with this exact st
 - Use `claude-haiku-4-5-20251001` for review agents
 - `estimatedTokens` is total (input + output) for one dev turn
 - `successCriteria` should be verifiable by a reviewer
+
+## Sub-Agent Rules (Fan-Out Within a Phase)
+
+The `subAgents` field is **optional**. Only include it when:
+- A phase touches **6 or more files** with **low coupling** between them
+- The files can be cleanly partitioned into independent groups
+
+When using `subAgents`:
+- Each sub-agent owns a **disjoint** set of files — NO overlapping files between sub-agents
+- The phase's top-level `files` array must equal the union of all sub-agent `files`
+- Each sub-agent's `description` should explain what that agent is responsible for
+- Aim for 2-4 sub-agents per phase (not more)
+- If a phase has tightly coupled files that need coordinated changes, do NOT use sub-agents — keep it as a single dev agent
+- Omit `subAgents` entirely (or use an empty array) for single-dev phases

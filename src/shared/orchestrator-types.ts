@@ -24,6 +24,15 @@ export type OrchestratorStatus =
 
 export type ReviewVerdict = 'pass' | 'fail' | 'pass-with-notes'
 
+export interface SubAgentDefinition {
+  id: string // e.g. "phase-0-sub-0"
+  files: string[]
+  description: string
+  devCardId: string | null
+  status: 'pending' | 'running' | 'complete' | 'error'
+  devCostUsd: number
+}
+
 export interface PhaseDefinition {
   id: string
   index: number
@@ -44,6 +53,7 @@ export interface PhaseDefinition {
   successCriteria: string
   devCostUsd: number
   reviewCostUsd: number
+  subAgents: SubAgentDefinition[]
 }
 
 export interface OrchestratorConfig {
@@ -55,6 +65,8 @@ export interface OrchestratorConfig {
   model: string
   autoApproveStrategy: boolean
   engineType: 'sdk' | 'cli'
+  monolithMode: boolean
+  maxParallelSubPlans: number
 }
 
 export type ActivityLogEntryType =
@@ -76,6 +88,10 @@ export type ActivityLogEntryType =
   | 'brain-fix-generated'
   | 'brain-escalation'
   | 'brain-summary'
+  | 'subagent-spawned'
+  | 'subagent-completed'
+  | 'subplan-started'
+  | 'subplan-completed'
 
 export interface ActivityLogEntry {
   id: string
@@ -84,6 +100,18 @@ export interface ActivityLogEntry {
   phaseId: string | null
   message: string
   details?: string
+}
+
+export type SubPlanStatus = 'pending' | 'running' | 'completed' | 'error' | 'skipped'
+
+export interface SubPlanDefinition {
+  id: string
+  title: string
+  description: string
+  dependsOn: string[]
+  childOrchestratorId: string | null
+  status: SubPlanStatus
+  phases: StrategyPhase[]
 }
 
 export interface OrchestratorEntry {
@@ -104,6 +132,8 @@ export interface OrchestratorEntry {
   strategy: ExecutionStrategy | null
   brainCostUsd: number
   visible: boolean
+  subPlans: SubPlanDefinition[]
+  parentOrchestratorId: string | null
 }
 
 export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = {
@@ -115,9 +145,16 @@ export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = {
   model: 'claude-opus-4-6',
   autoApproveStrategy: false,
   engineType: 'sdk',
+  monolithMode: false,
+  maxParallelSubPlans: 2,
 }
 
 // ─── Brain / Strategy Types ───
+
+export interface StrategySubAgent {
+  files: string[]
+  description: string
+}
 
 export interface StrategyPhase {
   id: string
@@ -131,6 +168,7 @@ export interface StrategyPhase {
   estimatedTokens: number
   successCriteria: string
   maxRetries: number
+  subAgents?: StrategySubAgent[]
 }
 
 export interface ParallelGroup {
@@ -170,6 +208,15 @@ export interface TimeEstimate {
   parallelGroupEstimates: { groupIndex: number; estimatedMinutes: number }[]
 }
 
+export interface SubPlanStrategy {
+  id: string
+  title: string
+  description: string
+  dependsOn: string[]
+  phases: StrategyPhase[]
+  parallelGroups: ParallelGroup[]
+}
+
 export interface ExecutionStrategy {
   phases: StrategyPhase[]
   parallelGroups: ParallelGroup[]
@@ -177,6 +224,7 @@ export interface ExecutionStrategy {
   costEstimate: CostEstimate
   timeEstimate: TimeEstimate
   brainReasoning: string
+  subPlans?: SubPlanStrategy[]
 }
 
 // ─── Skills Types ───

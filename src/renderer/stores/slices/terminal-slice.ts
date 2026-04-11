@@ -3,7 +3,7 @@
 import type { StateCreator } from 'zustand'
 import type { OrbiterStore, TerminalSlice, TerminalState } from '../orbiter-store-types'
 import { registerCardType } from '../card-registry'
-import { incrementCardCounter } from '../lib/position'
+import { incrementCardCounter, getZonePosition, NODE_GAP } from '../lib/position'
 import { TerminalCard } from '../../components/Card/TerminalCard'
 
 registerCardType({
@@ -29,8 +29,20 @@ export const createTerminalSlice: StateCreator<OrbiterStore, [], [], TerminalSli
     const label = isClaudeTerminal ? 'Claude Terminal' : 'Terminal'
 
     const parent = state.projects[parentProjectId]
-    const position = parent
-      ? { x: (parent.position?.x || 100) + 380, y: (parent.position?.y || 100) }
+    const position = parent?.position
+      ? (() => {
+          const siblings = Object.values(state.terminals)
+            .filter((t) => t.parentProjectId === parentProjectId)
+          return getZonePosition({
+            anchor: parent.position!,
+            anchorSize: { w: 400, h: 380 },
+            direction: 'up',
+            offset: { x: 0, y: -320 - NODE_GAP },
+            cardSize: { w: 480, h: 320 },
+            siblings,
+            siblingDefaultSize: { w: 480, h: 320 },
+          })
+        })()
       : { x: 100, y: 100 }
 
     let ptyId: string

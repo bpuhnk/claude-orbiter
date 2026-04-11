@@ -4,7 +4,7 @@
 import type { StateCreator } from 'zustand'
 import type { OrbiterStore, BrowserSlice, BrowserState, DevToolsState, QuickCommandsState } from '../orbiter-store-types'
 import { registerCardType } from '../card-registry'
-import { incrementCardCounter } from '../lib/position'
+import { incrementCardCounter, getZonePosition, NODE_GAP } from '../lib/position'
 import { BrowserCard } from '../../components/Card/BrowserCard'
 import { DevToolsCard } from '../../components/Card/DevToolsCard'
 import { QuickCommandsCard } from '../../components/Card/QuickCommandsCard'
@@ -51,8 +51,20 @@ export const createBrowserSlice: StateCreator<OrbiterStore, [], [], BrowserSlice
     const state = get()
     const project = state.projects[parentProjectId]
     const id = `browser-${incrementCardCounter()}`
-    const position = project
-      ? { x: (project.position?.x || 100) + 380, y: (project.position?.y || 100) + 100 }
+    const position = project?.position
+      ? (() => {
+          const siblings = Object.values(state.browsers)
+            .filter((b) => b.parentProjectId === parentProjectId)
+          return getZonePosition({
+            anchor: project.position!,
+            anchorSize: { w: 400, h: 380 },
+            direction: 'down',
+            offset: { x: 600 + NODE_GAP, y: 380 + NODE_GAP },
+            cardSize: { w: 640, h: 480 },
+            siblings,
+            siblingDefaultSize: { w: 640, h: 480 },
+          })
+        })()
       : { x: 100, y: 100 }
 
     const browser: BrowserState = {
@@ -91,7 +103,7 @@ export const createBrowserSlice: StateCreator<OrbiterStore, [], [], BrowserSlice
 
     const id = `devtools-${incrementCardCounter()}`
     const position = browser.position
-      ? { x: browser.position.x + (browser.size?.width || 640) + 40, y: browser.position.y }
+      ? { x: browser.position.x + (browser.size?.width || 640) - 380, y: browser.position.y - 60 }
       : { x: 800, y: 100 }
 
     const dt: DevToolsState = {
@@ -151,7 +163,18 @@ export const createBrowserSlice: StateCreator<OrbiterStore, [], [], BrowserSlice
     if (!project) return
 
     const existing = Object.values(state.quickCommands).find((qc) => qc.parentProjectId === project.id)
-    if (existing) return
+    if (existing) {
+      // If already in a group, switch to its tab
+      const groupId = state.getGroupForCard(existing.id)
+      if (groupId) {
+        const group = state.groups[groupId]
+        const tabIndex = group?.tabs.findIndex((t) => t.cardId === existing.id)
+        if (tabIndex !== undefined && tabIndex >= 0) {
+          get().setActiveGroupTab(groupId, tabIndex)
+        }
+      }
+      return
+    }
 
     const id = `quickcmds-${incrementCardCounter()}`
     const position = { x: (project.position?.x || 100) - 340, y: (project.position?.y || 100) }

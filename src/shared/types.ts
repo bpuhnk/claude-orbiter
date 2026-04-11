@@ -338,6 +338,13 @@ export interface EditorTab {
   isPreview?: boolean  // markdown preview mode
 }
 
+export interface EditorDockState {
+  targetId: string          // groupId (or projectId for standalone projects)
+  side: 'left' | 'right'
+  collapsed: boolean
+  width: number             // editor panel width when expanded (default 400)
+}
+
 export interface EditorState {
   id: string
   parentProjectId: string
@@ -346,6 +353,7 @@ export interface EditorState {
   position?: { x: number; y: number }
   size?: { width: number; height: number }
   isTutorial?: boolean
+  dockedTo?: EditorDockState
 }
 
 export interface SerializedEditor {
@@ -355,6 +363,7 @@ export interface SerializedEditor {
   activeTabIndex: number
   position?: { x: number; y: number }
   size?: { width: number; height: number }
+  dockedTo?: EditorDockState
 }
 
 // ─── Browser ───

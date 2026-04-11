@@ -7,6 +7,8 @@ import { useResizable } from '../../hooks/useResizable'
 import { FontScaleControl, useNodeScale } from './FontScaleControl'
 import { CardHandles } from './CardHandles'
 import { ResizeGrip } from './ResizeGrip'
+import { DockedEditorPanel } from './DockedEditorPanel'
+import { useGroupContext } from './GroupContext'
 import {
   FileTree,
   InlineInput,
@@ -309,6 +311,17 @@ export function ProjectCard({ id }: NodeProps) {
   const [creating, setCreating] = useState<{ parentPath: string; type: 'file' | 'folder' } | null>(null)
   const [renaming, setRenaming] = useState<FileTreeEntry | null>(null)
 
+  const groupCtx = useGroupContext()
+  const inGroup = !!groupCtx
+
+  // Docked editors (only relevant for standalone projects, not when inside a group)
+  const dockedLeft = useOrbiterStore((s) =>
+    !inGroup ? Object.values(s.editors).find((e) => e.dockedTo?.targetId === id && e.dockedTo.side === 'left') || null : null
+  )
+  const dockedRight = useOrbiterStore((s) =>
+    !inGroup ? Object.values(s.editors).find((e) => e.dockedTo?.targetId === id && e.dockedTo.side === 'right') || null : null
+  )
+
   const isTutorial = project?.isTutorial ?? false
   const scale = useNodeScale(id)
 
@@ -567,10 +580,11 @@ export function ProjectCard({ id }: NodeProps) {
   return (
     <div
       ref={cardRootRef}
-      className="relative rounded-xl border border-border bg-surface-card shadow-2xl shadow-black/30"
-      style={{ width: size.width, height: collapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
+      className={inGroup ? 'flex flex-col h-full' : 'relative rounded-xl border border-border bg-surface-card shadow-2xl shadow-black/30'}
+      style={inGroup ? { fontSize: `${16 * scale}px` } : { width: size.width, height: collapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
     >
-      {/* ─── Header (slim) ─── */}
+      {/* ─── Header (slim) — hidden when inside a group ─── */}
+      {!inGroup && (
       <div className="drag-handle__project flex items-center justify-between border-b border-border px-[0.75em] py-[0.5em] cursor-grab active:cursor-grabbing">
         <div className="flex items-center gap-[0.5em]">
           <span className="text-[0.875em]">&#128193;</span>
@@ -626,6 +640,7 @@ export function ProjectCard({ id }: NodeProps) {
           </button>
         </div>
       </div>
+      )}
 
       {/* ─── Action Toolbar (always visible) ─── */}
       <div data-tour="project-toolbar" className="nodrag flex items-center gap-[0.25em] px-[0.5em] py-[0.375em] border-b border-border-subtle overflow-visible relative z-10">
@@ -703,77 +718,86 @@ export function ProjectCard({ id }: NodeProps) {
       </div>
 
       {!collapsed && (
-        <div className="flex flex-col" style={{ height: 'calc(100% - 4.8125em)' }}>
-          {/* Search */}
-          <div className="nodrag flex items-center gap-[0.375em] px-[0.5em] py-[0.375em] border-b border-border-subtle">
-            <svg viewBox="0 0 16 16" fill="none" className="w-[0.75em] h-[0.75em] flex-shrink-0 text-theme-faint" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="7" cy="7" r="4.5" />
-              <path d="M10.5 10.5L14 14" />
-            </svg>
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter files..."
-              className="flex-1 bg-transparent text-[0.75em] text-theme-secondary placeholder:text-theme-faint outline-none font-mono min-w-0"
-            />
-            {search && (
+        <div className="flex flex-1 overflow-hidden" style={{ height: 'calc(100% - 4.8125em)' }}>
+          {/* Left docked editor (standalone project only) */}
+          {dockedLeft && <DockedEditorPanel editor={dockedLeft} side="left" hostNodeId={id} />}
+
+          {/* File tree content */}
+          <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
+            {/* Search */}
+            <div className="nodrag flex items-center gap-[0.375em] px-[0.5em] py-[0.375em] border-b border-border-subtle">
+              <svg viewBox="0 0 16 16" fill="none" className="w-[0.75em] h-[0.75em] flex-shrink-0 text-theme-faint" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="M10.5 10.5L14 14" />
+              </svg>
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter files..."
+                className="flex-1 bg-transparent text-[0.75em] text-theme-secondary placeholder:text-theme-faint outline-none font-mono min-w-0"
+              />
+              {search && (
+                <button
+                  onClick={() => setSearch('')}
+                  className="text-theme-faint hover:text-theme-muted transition flex-shrink-0"
+                >
+                  <svg viewBox="0 0 16 16" fill="none" className="w-[0.75em] h-[0.75em]" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M4 4l8 8M12 4l-8 8" />
+                  </svg>
+                </button>
+              )}
               <button
-                onClick={() => setSearch('')}
-                className="text-theme-faint hover:text-theme-muted transition flex-shrink-0"
+                onClick={() => setShowHidden(!showHidden)}
+                title={showHidden ? 'Hide dotfiles' : 'Show dotfiles'}
+                className={`flex-shrink-0 px-[0.25em] py-[0.125em] rounded text-[0.625em] font-mono font-bold transition ${
+                  showHidden
+                    ? 'text-accent bg-accent/10 hover:text-accent'
+                    : 'text-theme-faint hover:text-theme-muted hover:bg-border-subtle'
+                }`}
               >
-                <svg viewBox="0 0 16 16" fill="none" className="w-[0.75em] h-[0.75em]" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <path d="M4 4l8 8M12 4l-8 8" />
-                </svg>
+                .*
               </button>
-            )}
-            <button
-              onClick={() => setShowHidden(!showHidden)}
-              title={showHidden ? 'Hide dotfiles' : 'Show dotfiles'}
-              className={`flex-shrink-0 px-[0.25em] py-[0.125em] rounded text-[0.625em] font-mono font-bold transition ${
-                showHidden
-                  ? 'text-accent bg-accent/10 hover:text-accent'
-                  : 'text-theme-faint hover:text-theme-muted hover:bg-border-subtle'
-              }`}
+            </div>
+
+            <div
+              className="nodrag nowheel overflow-y-auto px-[0.5em] py-[0.5em] text-[0.75em] font-mono flex-1 min-h-0"
+              onContextMenu={(e) => handleContextMenu(e, null, project.path)}
             >
-              .*
-            </button>
+              {loading ? (
+                <div className="flex h-full items-center justify-center text-theme-muted">
+                  Loading...
+                </div>
+              ) : (
+                <>
+                  {creating && creating.parentPath === project.path && (
+                    <InlineInput
+                      defaultValue={creating.type === 'folder' ? 'new-folder' : 'new-file'}
+                      onSubmit={handleCreateSubmit}
+                      onCancel={() => setCreating(null)}
+                      depth={0}
+                    />
+                  )}
+                  <FileTree
+                    entries={search ? filterTree(tree, search) : tree}
+                  depth={0}
+                  onFileClick={handleFileClick}
+                  onFolderTerminal={handleFolderTerminal}
+                  onContextMenu={handleContextMenu}
+                  renaming={renaming}
+                  onRenameSubmit={handleRename}
+                  onRenameCancel={() => setRenaming(null)}
+                  creating={creating}
+                  onCreateSubmit={handleCreateSubmit}
+                  onCreateCancel={() => setCreating(null)}
+                />
+              </>
+            )}
+            </div>
           </div>
 
-          <div
-            className="nodrag nowheel overflow-y-auto px-[0.5em] py-[0.5em] text-[0.75em] font-mono flex-1 min-h-0"
-            onContextMenu={(e) => handleContextMenu(e, null, project.path)}
-          >
-            {loading ? (
-              <div className="flex h-full items-center justify-center text-theme-muted">
-                Loading...
-              </div>
-            ) : (
-              <>
-                {creating && creating.parentPath === project.path && (
-                  <InlineInput
-                    defaultValue={creating.type === 'folder' ? 'new-folder' : 'new-file'}
-                    onSubmit={handleCreateSubmit}
-                    onCancel={() => setCreating(null)}
-                    depth={0}
-                  />
-                )}
-                <FileTree
-                  entries={search ? filterTree(tree, search) : tree}
-                depth={0}
-                onFileClick={handleFileClick}
-                onFolderTerminal={handleFolderTerminal}
-                onContextMenu={handleContextMenu}
-                renaming={renaming}
-                onRenameSubmit={handleRename}
-                onRenameCancel={() => setRenaming(null)}
-                creating={creating}
-                onCreateSubmit={handleCreateSubmit}
-                onCreateCancel={() => setCreating(null)}
-              />
-            </>
-          )}
-          </div>
+          {/* Right docked editor (standalone project only) */}
+          {dockedRight && <DockedEditorPanel editor={dockedRight} side="right" hostNodeId={id} />}
         </div>
       )}
 

@@ -9,6 +9,7 @@ import { PinnedFiles } from './PinnedFiles'
 import { CardHandles } from './CardHandles'
 import { ResizeGrip } from './ResizeGrip'
 import { StrategyReview } from './StrategyReview'
+import { CardTicker } from './CardTicker'
 import { useNodeScale } from './FontScaleControl'
 
 const terminalStatuses = new Set(['completed', 'error', 'stopped'])
@@ -72,22 +73,35 @@ export function ClaudeCard({ id }: NodeProps) {
       className={`relative rounded-xl border bg-surface-card shadow-2xl shadow-black/30 transition-opacity duration-300 flex flex-col ${
         isDead && !expanded ? 'opacity-50 border-border-subtle' : 'opacity-100 border-border'
       } ${isBrainMode ? 'ring-1 ring-purple-500/30' : ''}`}
-      style={{ width: size.width, height: isCollapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
+      style={{ width: size.width, minWidth: isCollapsed ? 280 : undefined, height: isCollapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
     >
       <CardHandles />
 
-      <div className="drag-handle__claude flex-shrink-0">
-        <CardHeader
-          card={{ ...card, label: isBrainMode ? `${card.label} — Orchestrating` : card.label }}
-          collapsed={isCollapsed}
-          onToggleCollapse={() => setExpanded(!expanded)}
-          onDismiss={() => useOrbiterStore.getState().dismissCard(id)}
-          onRename={(label) => useOrbiterStore.getState().renameNode(id, label)}
-          onZoomToFit={() => useOrbiterStore.getState().zoomToNode(id)}
-          onReset={card.templateId?.includes('planner') ? () => useOrbiterStore.getState().resetCard(id) : undefined}
-          alwaysDismissable
-        />
-      </div>
+      {isCollapsed ? (
+        <div className="drag-handle__claude">
+          <CardTicker
+            card={card}
+            isBrainMode={!!isBrainMode}
+            orchStatus={linkedOrch?.status}
+            onToggleCollapse={() => setExpanded(!expanded)}
+            onDismiss={() => useOrbiterStore.getState().dismissCard(id)}
+            onZoomToFit={() => useOrbiterStore.getState().zoomToNode(id)}
+          />
+        </div>
+      ) : (
+        <div className="drag-handle__claude flex-shrink-0">
+          <CardHeader
+            card={{ ...card, label: isBrainMode ? `${card.label} — Orchestrating` : card.label }}
+            collapsed={isCollapsed}
+            onToggleCollapse={() => setExpanded(!expanded)}
+            onDismiss={() => useOrbiterStore.getState().dismissCard(id)}
+            onRename={(label) => useOrbiterStore.getState().renameNode(id, label)}
+            onZoomToFit={() => useOrbiterStore.getState().zoomToNode(id)}
+            onReset={card.templateId?.includes('planner') ? () => useOrbiterStore.getState().resetCard(id) : undefined}
+            alwaysDismissable
+          />
+        </div>
+      )}
       <div className="nodrag nowheel flex flex-col flex-1 min-h-0 overflow-hidden" style={{ display: isCollapsed ? 'none' : undefined }}>
         {inFocusMode ? (
           <div className="flex items-center justify-center h-full text-theme-faint text-xs">

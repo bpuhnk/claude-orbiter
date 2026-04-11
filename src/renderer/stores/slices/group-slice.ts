@@ -19,6 +19,11 @@ registerCardType({
 
 const MAX_TABS = 5
 
+/** Check if a group is a project group (has a projectCard tab) */
+export function isProjectGroup(group: GroupEntry): boolean {
+  return group.tabs.some((t) => t.typeId === 'projectCard')
+}
+
 export const createGroupSlice: StateCreator<OrbiterStore, [], [], GroupSlice> = (set, get) => ({
   groups: {},
 
@@ -64,7 +69,19 @@ export const createGroupSlice: StateCreator<OrbiterStore, [], [], GroupSlice> = 
     const groupId = `group-${incrementCardCounter()}`
     const group: GroupEntry = { id: groupId, category, tabs, activeTabIndex: 0, position, size }
 
-    set((s) => ({ groups: { ...s.groups, [groupId]: group } }))
+    // Re-target any editors docked to member cards → dock to the new group instead
+    const editorUpdates: Record<string, any> = {}
+    for (const editor of Object.values(state.editors)) {
+      if (editor.dockedTo && (editor.dockedTo.targetId === cardIdA || editor.dockedTo.targetId === cardIdB)) {
+        editorUpdates[editor.id] = { ...editor, dockedTo: { ...editor.dockedTo, targetId: groupId } }
+      }
+    }
+    const hasEditorUpdates = Object.keys(editorUpdates).length > 0
+
+    set((s) => ({
+      groups: { ...s.groups, [groupId]: group },
+      ...(hasEditorUpdates ? { editors: { ...s.editors, ...editorUpdates } } : {}),
+    }))
     return groupId
   },
 
@@ -96,8 +113,17 @@ export const createGroupSlice: StateCreator<OrbiterStore, [], [], GroupSlice> = 
       activeTabIndex = tabs.length - 1
     }
 
+    // Re-target any editors docked to this card → dock to the group instead
+    const editorUpdates: Record<string, any> = {}
+    for (const editor of Object.values(state.editors)) {
+      if (editor.dockedTo?.targetId === cardId) {
+        editorUpdates[editor.id] = { ...editor, dockedTo: { ...editor.dockedTo, targetId: groupId } }
+      }
+    }
+
     set((s) => ({
-      groups: { ...s.groups, [groupId]: { ...group, tabs, activeTabIndex } }
+      groups: { ...s.groups, [groupId]: { ...group, tabs, activeTabIndex } },
+      ...(Object.keys(editorUpdates).length > 0 ? { editors: { ...s.editors, ...editorUpdates } } : {}),
     }))
     return true
   },
@@ -114,6 +140,9 @@ export const createGroupSlice: StateCreator<OrbiterStore, [], [], GroupSlice> = 
       state.dismissProject(removedTab.cardId)
       return
     }
+
+    // Can't remove quickCommands from project groups (permanently attached)
+    if (isProjectGroup(group) && removedTab.typeId === 'quickCommandsCard') return
 
     // Would drop to 1 tab — dissolve instead
     if (group.tabs.length <= 2) {
@@ -155,6 +184,9 @@ export const createGroupSlice: StateCreator<OrbiterStore, [], [], GroupSlice> = 
     // Can't split the project card (it's the king)
     if (tab.typeId === 'projectCard') return
 
+    // Can't split quickCommands from project groups (permanently attached)
+    if (isProjectGroup(group) && tab.typeId === 'quickCommandsCard') return
+
     // Position the extracted card to the right of the group
     const pos = group.position || { x: 200, y: 200 }
     const restoredPos = { x: pos.x + (group.size?.width || 480) + 40, y: pos.y }
@@ -167,9 +199,25 @@ export const createGroupSlice: StateCreator<OrbiterStore, [], [], GroupSlice> = 
       const remainingTab = remaining[0]
       const remainPos = group.position || { x: 200, y: 200 }
       updateEntityPosition(state as unknown as Record<string, any>, remainingTab.cardId, remainPos, set)
+
+      // Undock any editors that were docked to this group
+      const editorUpdates: Record<string, any> = {}
+      for (const editor of Object.values(state.editors)) {
+        if (editor.dockedTo?.targetId === groupId) {
+          const dockSide = editor.dockedTo.side
+          const newX = dockSide === 'right'
+            ? pos.x + (group.size?.width || 480) + 20
+            : pos.x - 620
+          editorUpdates[editor.id] = { ...editor, dockedTo: undefined, position: { x: newX, y: pos.y } }
+        }
+      }
+
       set((s) => {
         const { [groupId]: _, ...rest } = s.groups
-        return { groups: rest }
+        return {
+          groups: rest,
+          ...(Object.keys(editorUpdates).length > 0 ? { editors: { ...s.editors, ...editorUpdates } } : {}),
+        }
       })
       return
     }
@@ -189,6 +237,9 @@ export const createGroupSlice: StateCreator<OrbiterStore, [], [], GroupSlice> = 
     const group = state.groups[groupId]
     if (!group) return
 
+    // Project groups cannot be dissolved
+    if (isProjectGroup(group)) return
+
     // Stagger remaining tabs' positions from group position
     const basePos = group.position || { x: 200, y: 200 }
     for (let i = 0; i < group.tabs.length; i++) {
@@ -197,9 +248,28 @@ export const createGroupSlice: StateCreator<OrbiterStore, [], [], GroupSlice> = 
       updateEntityPosition(state as unknown as Record<string, any>, tab.cardId, pos, set)
     }
 
+    // Undock any editors that were docked to this group
+    const editorUpdates: Record<string, any> = {}
+    for (const editor of Object.values(state.editors)) {
+      if (editor.dockedTo?.targetId === groupId) {
+        const side = editor.dockedTo.side
+        const newX = side === 'right'
+          ? basePos.x + (group.size?.width || 480) + 20
+          : basePos.x - 620
+        editorUpdates[editor.id] = {
+          ...editor,
+          dockedTo: undefined,
+          position: { x: newX, y: basePos.y },
+        }
+      }
+    }
+
     set((s) => {
       const { [groupId]: _, ...rest } = s.groups
-      return { groups: rest }
+      return {
+        groups: rest,
+        ...(Object.keys(editorUpdates).length > 0 ? { editors: { ...s.editors, ...editorUpdates } } : {}),
+      }
     })
   },
 

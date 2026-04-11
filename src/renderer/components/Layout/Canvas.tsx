@@ -16,6 +16,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import { useOrbiterStore } from '../../stores/orbiter-store'
 import { buildNodeTypes, buildNodesFromRegistry, getNodeDimensions, getGroupCategory, resolveTypeId } from '../../stores/card-registry'
+import { isProjectGroup } from '../../stores/slices/group-slice'
 import { TutorialCanvasController } from '../Tutorial/TutorialOverlay'
 import { HandoffEdge, HandoffArrowMarker } from '../Canvas/HandoffEdge'
 import { HandoffSetupDialog } from '../Canvas/HandoffSetupDialog'
@@ -271,8 +272,14 @@ function CanvasInner() {
       }
       collectChildren(project.id)
     }
+    // Also hide editors that are docked to a group/project
+    for (const editor of Object.values(editors)) {
+      if (editor.dockedTo) {
+        childIds.add(editor.id)
+      }
+    }
     return { dockedChildIds: childIds, dockedChildToProject: childToProject }
-  }, [projects, connections])
+  }, [projects, connections, editors])
 
   // Compute which cards are inside groups
   const { groupedCardIds, cardToGroupMap } = useMemo(() => {
@@ -470,12 +477,14 @@ function CanvasInner() {
 
   // Drop target for drag-to-group (ref only — visual highlight applied inside setNodes)
   const dropTargetRef = useRef<string | null>(null)
+  // Dock target for editor-to-project-edge docking
+  const dockTargetRef = useRef<{ targetId: string; side: 'left' | 'right' } | null>(null)
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     setNodes((nds) => {
       const updated = applyNodeChanges(changes, nds)
 
-      // Check for drag-to-group overlap during dragging
+      // Check for drag-to-dock / drag-to-group overlap during dragging
       for (const change of changes) {
         if (change.type === 'position' && change.dragging && change.position) {
           const draggedNode = updated.find((n) => n.id === change.id)
@@ -483,6 +492,54 @@ function CanvasInner() {
 
           const stateObj = useOrbiterStore.getState() as unknown as Record<string, any>
           const draggedTypeId = resolveTypeId(stateObj, change.id) || draggedNode.type || ''
+
+          const dDim = getNodeDimensions(draggedNode.type || '')
+          const cx = change.position.x + dDim.width / 2
+          const cy = change.position.y + dDim.height / 2
+
+          // ── Editor-to-edge dock detection (takes priority over group detection) ──
+          if (draggedTypeId === 'editorCard') {
+            const EDGE_ZONE = 60
+            let foundDock: { targetId: string; side: 'left' | 'right' } | null = null
+
+            for (const other of updated) {
+              if (other.id === change.id || other.hidden) continue
+              const oDim = getNodeDimensions(other.type || '')
+              const otherRight = other.position.x + oDim.width
+              const otherBottom = other.position.y + oDim.height
+
+              // Must be within vertical range of target
+              if (cy < other.position.y || cy > otherBottom) continue
+
+              // Check if target is a project-containing entity
+              const targetGroup = other.type === 'groupCard' ? (stateObj as any).groups?.[other.id] : null
+              const isValidDockTarget =
+                other.type === 'projectCard' ||
+                (targetGroup && isProjectGroup(targetGroup))
+              if (!isValidDockTarget) continue
+
+              // Left edge zone
+              if (cx > other.position.x - EDGE_ZONE && cx < other.position.x + EDGE_ZONE) {
+                foundDock = { targetId: other.id, side: 'left' }
+                break
+              }
+              // Right edge zone
+              if (cx > otherRight - EDGE_ZONE && cx < otherRight + EDGE_ZONE) {
+                foundDock = { targetId: other.id, side: 'right' }
+                break
+              }
+            }
+
+            if (foundDock) {
+              dockTargetRef.current = foundDock
+              dropTargetRef.current = null // clear group target
+              continue // skip group detection for this change
+            } else {
+              dockTargetRef.current = null
+            }
+          }
+
+          // ── Existing drag-to-group detection ──
           const draggedCat = getGroupCategory(draggedTypeId)
 
           // Only standalone cards with a group category can be dragged into groups
@@ -490,10 +547,6 @@ function CanvasInner() {
             if (dropTargetRef.current) { dropTargetRef.current = null }
             continue
           }
-
-          const dDim = getNodeDimensions(draggedNode.type || '')
-          const cx = change.position.x + dDim.width / 2
-          const cy = change.position.y + dDim.height / 2
 
           let foundTarget: string | null = null
           for (const other of updated) {
@@ -528,6 +581,23 @@ function CanvasInner() {
         }
       }
 
+      // Apply dock target highlight (pulsing edge)
+      if (dockTargetRef.current) {
+        const { targetId, side } = dockTargetRef.current
+        return updated.map((n) =>
+          n.id === targetId
+            ? {
+                ...n,
+                style: {
+                  ...n.style,
+                  [`border${side === 'left' ? 'Left' : 'Right'}`]: '3px solid var(--accent)',
+                  animation: 'dock-pulse 1s ease-in-out infinite',
+                },
+              }
+            : n
+        )
+      }
+
       // Apply drop target highlight
       if (dropTargetRef.current) {
         return updated.map((n) =>
@@ -544,8 +614,14 @@ function CanvasInner() {
     const store = useOrbiterStore.getState()
     for (const change of changes) {
       if (change.type === 'position' && !change.dragging && change.position) {
+        // Check if we should dock an editor on drop
+        if (dockTargetRef.current) {
+          const { targetId, side } = dockTargetRef.current
+          dockTargetRef.current = null
+          store.dockEditor(change.id, targetId, side)
+        }
         // Check if we should create/join a group on drop
-        if (dropTargetRef.current) {
+        else if (dropTargetRef.current) {
           const targetId = dropTargetRef.current
           dropTargetRef.current = null
 

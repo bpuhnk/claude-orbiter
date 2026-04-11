@@ -1,8 +1,13 @@
 import { spawn, type ChildProcess } from 'child_process'
 import { EventEmitter } from 'events'
+import { writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import { StreamParser } from './stream-parser'
 import { SubAgentDetector } from './sub-agent-detector'
 import type { CLIEvent, SpawnConfig } from '../shared/types'
+
+const IMAGE_MESSAGE_PREFIX = '__IMAGE_MESSAGE__'
 
 export class ClaudeProcess extends EventEmitter {
   readonly id: string
@@ -63,7 +68,42 @@ export class ClaudeProcess extends EventEmitter {
       return
     }
     this._busy = true
-    this.runTurn(message, extraArgs)
+
+    // For CLI cards, __IMAGE_MESSAGE__ payloads contain base64 image data that
+    // can exceed Linux's ARG_MAX (~2 MB) when passed via -p.  Save images to
+    // temp files and reference the file paths in the prompt instead.
+    const processed = ClaudeProcess.extractImages(message)
+    this.runTurn(processed, extraArgs)
+  }
+
+  /**
+   * If `message` starts with __IMAGE_MESSAGE__, parse the JSON payload, save
+   * each image to a temp file, and return a plain-text prompt that references
+   * the file paths.  Otherwise returns the message unchanged.
+   */
+  static extractImages(message: string): string {
+    if (!message.startsWith(IMAGE_MESSAGE_PREFIX)) return message
+
+    try {
+      const payload = JSON.parse(message.slice(IMAGE_MESSAGE_PREFIX.length))
+      const savedPaths: string[] = []
+
+      for (const img of payload.images ?? []) {
+        const ext = (img.source?.media_type ?? 'image/png').split('/')[1] || 'png'
+        const tmpFile = join(tmpdir(), `claude-orbiter-img-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`)
+        writeFileSync(tmpFile, Buffer.from(img.source?.data ?? '', 'base64'))
+        savedPaths.push(tmpFile)
+      }
+
+      const text = payload.text || ''
+      if (savedPaths.length === 0) return text
+
+      const fileRefs = savedPaths.map((p) => p).join('\n')
+      return `${text}\n\nI've attached ${savedPaths.length} image(s). Read them from these paths:\n${fileRefs}`
+    } catch (err) {
+      console.error('Failed to extract images from __IMAGE_MESSAGE__:', err)
+      return message
+    }
   }
 
   private runTurn(message: string, extraArgs?: string[]): void {

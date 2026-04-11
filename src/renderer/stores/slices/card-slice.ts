@@ -4,7 +4,7 @@
 import type { StateCreator } from 'zustand'
 import type { OrbiterStore, CardSlice, CardState, ConversationMessage, SpawnConfig, PermissionMode } from '../orbiter-store-types'
 import { registerCardType } from '../card-registry'
-import { getRightmostEdge, NODE_GAP, incrementCardCounter, cardCounter } from '../lib/position'
+import { getRightmostEdge, NODE_GAP, incrementCardCounter, cardCounter, getZonePosition, getSubtreeBottom } from '../lib/position'
 import { bufferStreamingText, flushStreamingBuffers } from '../lib/streaming-buffer'
 import { processEventForCard, findCardByProcessId, findCardByToolUseId, sdkEventCleanups, pendingSubAgentEvents, pendingPermissionRetry } from '../lib/event-processor'
 import { announceToScreenReader } from '../lib/ipc-init'
@@ -41,8 +41,21 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
     const cardId = `chat-${incrementCardCounter()}`
     const state = get()
     const project = projectId ? state.projects[projectId] : null
-    const position = project
-      ? { x: (project.position?.x || 100) + 420, y: (project.position?.y || 100) + 200 }
+    const position = project?.position
+      ? (() => {
+          // Find sibling Claude cards (only cards in the cards store, not editors/terminals/browsers)
+          const siblingCards = Object.values(state.cards)
+            .filter((c) => state.connections.some((conn) => conn.source === projectId && conn.target === c.id))
+          let maxBottom = 0
+          for (const sib of siblingCards) {
+            const bottom = getSubtreeBottom(state, sib.id, 400)
+            if (bottom > maxBottom) maxBottom = bottom
+          }
+          if (siblingCards.length > 0 && maxBottom > 0) {
+            return { x: project.position!.x + 440, y: maxBottom + NODE_GAP }
+          }
+          return { x: project.position!.x + 440, y: project.position!.y }
+        })()
       : (() => { const edge = getRightmostEdge(state); return { x: edge ? edge.x + NODE_GAP : 100, y: edge ? edge.y : 100 } })()
 
     const newCard: CardState = {
@@ -91,8 +104,20 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
     const cardId = `agent-${incrementCardCounter()}`
     const state = get()
     const project = projectId ? state.projects[projectId] : null
-    const position = project
-      ? { x: (project.position?.x || 100) + 420, y: (project.position?.y || 100) + 200 }
+    const position = project?.position
+      ? (() => {
+          const siblingCards = Object.values(state.cards)
+            .filter((c) => state.connections.some((conn) => conn.source === projectId && conn.target === c.id))
+          let maxBottom = 0
+          for (const sib of siblingCards) {
+            const bottom = getSubtreeBottom(state, sib.id, 400)
+            if (bottom > maxBottom) maxBottom = bottom
+          }
+          if (siblingCards.length > 0 && maxBottom > 0) {
+            return { x: project.position!.x + 440, y: maxBottom + NODE_GAP }
+          }
+          return { x: project.position!.x + 440, y: project.position!.y }
+        })()
       : (() => { const edge = getRightmostEdge(state); return { x: edge ? edge.x + NODE_GAP : 100, y: edge ? edge.y : 100 } })()
 
     const defaultModel = project?.model || template.model
@@ -180,7 +205,7 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
 
     const config: SpawnConfig = {
       cwd: project?.path || state.projects[Object.keys(state.projects)[0]]?.path || process.cwd?.() || '~',
-      model: project?.model || template.model,
+      model: template.model || project?.model,
       systemPrompt: template.systemPrompt || undefined,
       permissionMode: template.permissionMode,
       allowedTools: template.tools.length > 0 ? template.tools : undefined,
@@ -346,7 +371,20 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
           startedAt: Date.now(), completedAt: null, childCardIds: [], contextFiles: [], pinnedFiles: [],
           planMode: false, permissionMode: parentCard.permissionMode,
           allowedTools: tools || parentCard.allowedTools || [],
-          position: { x: (parentCard.position?.x || 100) + 440, y: (parentCard.position?.y || 100) + 60 },
+          spawnCollapsed: true,
+          position: (() => {
+            const siblings = (parentCard.childCardIds || [])
+              .map((cid) => get().cards[cid]).filter(Boolean)
+            return getZonePosition({
+              anchor: parentCard.position || { x: 100, y: 100 },
+              anchorSize: { w: 380, h: 400 },
+              direction: 'down',
+              offset: { x: 440, y: 0 },
+              cardSize: { w: 380, h: 400 },
+              siblings,
+              siblingDefaultSize: { w: 380, h: 400 },
+            })
+          })(),
         }
 
         set((s) => ({
@@ -397,8 +435,19 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
     const parentProjectId = pendingTemplate?.projectId || config.parentCardId || null
 
     let position: { x: number; y: number }
-    if (parentProject) {
-      position = { x: (parentProject.position?.x || 100), y: (parentProject.position?.y || 100) + 450 }
+    if (parentProject?.position) {
+      const siblingCards = Object.values(state.cards)
+        .filter((c) => state.connections.some((conn) => conn.source === parentProjectId && conn.target === c.id))
+      let maxBottom = 0
+      for (const sib of siblingCards) {
+        const bottom = getSubtreeBottom(state, sib.id, 400)
+        if (bottom > maxBottom) maxBottom = bottom
+      }
+      if (siblingCards.length > 0 && maxBottom > 0) {
+        position = { x: parentProject.position.x + 440, y: maxBottom + NODE_GAP }
+      } else {
+        position = { x: parentProject.position.x + 440, y: parentProject.position.y }
+      }
     } else {
       position = { x: 100 + (cardCounter - 1) * 420, y: 100 }
     }
@@ -434,7 +483,7 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
     set((state) => ({
       cards: { ...state.cards, [id]: card },
       connections: newConnections,
-      ...(isSilent ? {} : { selectedCardId: id }),
+      ...(isSilent ? {} : { selectedCardId: id, zoomToNodeId: id }),
       _pendingCliTemplates: pendingTemplate ? state._pendingCliTemplates.slice(1) : state._pendingCliTemplates,
     }))
 

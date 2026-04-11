@@ -53,6 +53,12 @@ export function PhaseRow({ phase, engineType, workflowId }: {
           {phase.title}
         </span>
 
+        {phase.subAgents.length > 0 && (
+          <span className="text-[9px] px-1 py-0.5 rounded bg-blue-500/10 text-blue-400 flex-shrink-0">
+            {phase.subAgents.length} agents
+          </span>
+        )}
+
         {phase.retryCount > 0 && (
           <span className="text-[9px] px-1 py-0.5 rounded bg-orange-500/10 text-orange-400 flex-shrink-0">
             retry {phase.retryCount}/{phase.maxRetries}
@@ -98,8 +104,36 @@ export function PhaseRow({ phase, engineType, workflowId }: {
             </div>
           )}
 
-          {/* Dev output summary */}
-          {phase.devCardId && (
+          {/* Sub-agents (fan-out) */}
+          {phase.subAgents.length > 0 && (
+            <div className="space-y-1">
+              <span className="text-[9px] text-theme-faint uppercase tracking-wide">Sub-Agents</span>
+              {phase.subAgents.map((sa) => {
+                const saStatus = sa.status === 'running' ? 'text-blue-400' : sa.status === 'complete' ? 'text-emerald-400' : sa.status === 'error' ? 'text-red-400' : 'text-theme-faint'
+                return (
+                  <div key={sa.id} className="flex items-center gap-1.5 text-[10px]">
+                    <span className={saStatus}>
+                      {sa.status === 'running' ? '\u{1F528}' : sa.status === 'complete' ? '\u2705' : sa.status === 'error' ? '\u274C' : '\u23F3'}
+                    </span>
+                    <span className="text-theme-muted truncate flex-1">{sa.description || sa.id}</span>
+                    <span className="text-theme-faint font-mono">{sa.files.length}f</span>
+                    {sa.devCostUsd > 0 && <span className="text-theme-faint font-mono">${sa.devCostUsd.toFixed(2)}</span>}
+                    {sa.devCardId && (
+                      <button
+                        onClick={(e) => { e.stopPropagation(); zoomToNode(sa.devCardId!) }}
+                        className="text-[9px] px-1 py-0.5 rounded bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 transition"
+                      >
+                        {sa.devCardId}
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+
+          {/* Dev output summary (single-dev mode) */}
+          {phase.devCardId && phase.subAgents.length === 0 && (
             <CardOutputSummary cardId={phase.devCardId} label="Dev" cost={phase.devCostUsd} />
           )}
 

@@ -1,6 +1,6 @@
 // ─── Workflow Engine — Pure Functions ───
 
-import type { PhaseDefinition, ReviewVerdict, ExecutionStrategy, StrategyPhase } from '../../../shared/orchestrator-types'
+import type { PhaseDefinition, SubAgentDefinition, ReviewVerdict, ExecutionStrategy, StrategyPhase } from '../../../shared/orchestrator-types'
 import type { ConversationMessage } from '../../../shared/types'
 
 // ─── Plan Parsing ───
@@ -217,6 +217,118 @@ export function buildReviewPrompt(
   return parts.join('\n')
 }
 
+// ─── Fan-Out Sub-Agent Prompts ───
+
+export function buildSubAgentDevPrompt(
+  phase: PhaseDefinition,
+  subAgent: SubAgentDefinition,
+  rawPlan: string,
+  projectPath: string,
+  retryFeedback?: string,
+): string {
+  const otherAgents = phase.subAgents.filter((sa) => sa.id !== subAgent.id)
+  const parts: string[] = [
+    `You are implementing a portion of Phase ${phase.index + 1}: "${phase.title}" of a multi-phase plan.`,
+    '',
+    '## Your Task',
+    subAgent.description,
+    '',
+    '## Your Assigned Files',
+    'You are responsible for ONLY these files:',
+    ...subAgent.files.map((f) => `- \`${f}\``),
+  ]
+
+  if (otherAgents.length > 0) {
+    parts.push(
+      '',
+      '## Other Agents Working in Parallel',
+      'Other agents are handling the remaining files for this phase. Do NOT modify their files:',
+      ...otherAgents.flatMap((oa) => [
+        `- Agent "${oa.id}": ${oa.files.map((f) => `\`${f}\``).join(', ')}`,
+      ]),
+    )
+  }
+
+  parts.push(
+    '',
+    '## Full Phase Description',
+    phase.description,
+    '',
+    '## Full Plan (for context)',
+    rawPlan,
+    '',
+    `## Working Directory: ${projectPath}`,
+  )
+
+  if (retryFeedback) {
+    parts.push(
+      '',
+      '## IMPORTANT: Previous Attempt Failed Review',
+      'A reviewer found issues with your implementation. Fix these specific problems:',
+      retryFeedback,
+    )
+  }
+
+  parts.push(
+    '',
+    '## Instructions',
+    '- Implement ONLY the work for your assigned files — do not touch other agents\' files.',
+    '- When done, summarize what files you changed and what you did.',
+  )
+
+  return parts.join('\n')
+}
+
+export function buildFanOutReviewPrompt(
+  phase: PhaseDefinition,
+  subAgentMessages: { subAgent: SubAgentDefinition; messages: ConversationMessage[] }[],
+): string {
+  const parts: string[] = [
+    `You are reviewing the implementation of Phase ${phase.index + 1}: "${phase.title}".`,
+    `This phase was implemented by ${subAgentMessages.length} parallel agents, each owning a subset of files.`,
+    '',
+    '## Phase Requirements',
+    phase.description,
+  ]
+
+  for (const { subAgent, messages } of subAgentMessages) {
+    const modifiedFiles = extractModifiedFiles(messages)
+    const devSummary = extractLastAssistantText(messages)
+
+    parts.push(
+      '',
+      `## Agent: ${subAgent.id}`,
+      `**Assigned files:** ${subAgent.files.map((f) => `\`${f}\``).join(', ')}`,
+      `**Task:** ${subAgent.description}`,
+    )
+
+    if (modifiedFiles.length > 0) {
+      parts.push('', '**Files Modified:**', ...modifiedFiles.map((f) => `- \`${f}\``))
+    }
+
+    if (devSummary) {
+      parts.push('', '**Developer Summary:**', devSummary)
+    }
+  }
+
+  parts.push(
+    '',
+    '## Review Instructions',
+    '1. Read ALL modified files from ALL agents to verify correctness.',
+    '2. Check that each agent\'s implementation matches the phase requirements.',
+    '3. **Critically: check for integration issues between agents** — conflicting imports, incompatible interfaces, missing cross-references.',
+    '4. Look for bugs, missing edge cases, or incomplete implementation.',
+    '5. Provide your verdict in this exact format:',
+    '',
+    '   `VERDICT: PASS` — if the implementation is correct and complete.',
+    '   `VERDICT: FAIL` — if there are issues. List each issue clearly, specifying which agent\'s files are affected.',
+    '',
+    'You MUST include exactly one VERDICT line in your response.',
+  )
+
+  return parts.join('\n')
+}
+
 export function buildReReviewMessage(
   phase: PhaseDefinition,
   devMessages: ConversationMessage[],
@@ -325,5 +437,13 @@ export function convertStrategyToPhases(strategy: ExecutionStrategy, defaultMaxR
     successCriteria: sp.successCriteria || '',
     devCostUsd: 0,
     reviewCostUsd: 0,
+    subAgents: (sp.subAgents ?? []).map((sa, si) => ({
+      id: `${sp.id}-sub-${si}`,
+      files: sa.files,
+      description: sa.description,
+      devCardId: null,
+      status: 'pending' as const,
+      devCostUsd: 0,
+    })),
   }))
 }

@@ -166,7 +166,7 @@ function ImageViewer({ filePath }: { filePath: string }) {
 }
 
 // Extracted so useMonacoEditor hook only runs when not in focus mode
-function EditorContent({ editorId, tabs, activeTabIndex, onDirtyChange, scale }: {
+export function EditorContent({ editorId, tabs, activeTabIndex, onDirtyChange, scale }: {
   editorId: string
   tabs: EditorTab[]
   activeTabIndex: number

@@ -51,3 +51,117 @@ export function getRightmostEdge(state: {
 
   return maxRight === -Infinity ? null : { x: maxRight, y: bestY }
 }
+
+// ─── Zone-Based Positioning ───
+
+export interface ZoneConfig {
+  anchor: { x: number; y: number }
+  anchorSize: { w: number; h: number }
+  direction: 'up' | 'down' | 'right' | 'left'
+  offset: { x: number; y: number }
+  cardSize: { w: number; h: number }
+  siblings: Array<{ position?: { x: number; y: number }; size?: { width: number; height: number } }>
+  siblingDefaultSize: { w: number; h: number }
+  gap?: number
+}
+
+/** Compute the next position in a zone by stacking after existing siblings. */
+export function getZonePosition(config: ZoneConfig): { x: number; y: number } {
+  const { anchor, offset, direction, cardSize, siblings, siblingDefaultSize, gap = NODE_GAP } = config
+
+  const baseX = anchor.x + offset.x
+  const baseY = anchor.y + offset.y
+
+  const positioned = siblings.filter((s) => s.position)
+  if (positioned.length === 0) return { x: baseX, y: baseY }
+
+  switch (direction) {
+    case 'down': {
+      let maxBottom = -Infinity
+      for (const s of positioned) {
+        const h = s.size?.height ?? siblingDefaultSize.h
+        const bottom = s.position!.y + h
+        if (bottom > maxBottom) maxBottom = bottom
+      }
+      return { x: baseX, y: maxBottom + gap }
+    }
+    case 'up': {
+      let minTop = Infinity
+      for (const s of positioned) {
+        if (s.position!.y < minTop) minTop = s.position!.y
+      }
+      return { x: baseX, y: minTop - cardSize.h - gap }
+    }
+    case 'right': {
+      let maxRight = -Infinity
+      for (const s of positioned) {
+        const w = s.size?.width ?? siblingDefaultSize.w
+        const right = s.position!.x + w
+        if (right > maxRight) maxRight = right
+      }
+      return { x: maxRight + gap, y: baseY }
+    }
+    case 'left': {
+      let minLeft = Infinity
+      for (const s of positioned) {
+        if (s.position!.x < minLeft) minLeft = s.position!.x
+      }
+      return { x: minLeft - cardSize.w - gap, y: baseY }
+    }
+  }
+}
+
+/**
+ * Find the lowest y-extent across a card and all its descendants
+ * (child cards, linked orchestrators, phase dev/reviewer cards).
+ * Used to stack planners below the previous planner's subtree.
+ */
+export function getSubtreeBottom(
+  state: {
+    cards: Record<string, { position?: { x: number; y: number }; size?: { width: number; height: number }; childCardIds: string[] }>
+    orchestrators: Record<string, { plannerCardId: string | null; position?: { x: number; y: number }; size?: { width: number; height: number }; phases: Array<{ devCardId: string | null; reviewerCardId: string | null; subAgents?: Array<{ devCardId: string | null }> }> }>
+  },
+  cardId: string,
+  defaultHeight: number,
+): number {
+  const card = state.cards[cardId]
+  if (!card?.position) return 0
+
+  let maxBottom = card.position.y + (card.size?.height ?? defaultHeight)
+
+  // Recurse into child cards
+  for (const childId of card.childCardIds) {
+    const childBottom = getSubtreeBottom(state, childId, defaultHeight)
+    if (childBottom > maxBottom) maxBottom = childBottom
+  }
+
+  // Check linked orchestrators
+  for (const orch of Object.values(state.orchestrators)) {
+    if (orch.plannerCardId !== cardId) continue
+    const orchBottom = (orch.position?.y ?? 0) + (orch.size?.height ?? 500)
+    if (orchBottom > maxBottom) maxBottom = orchBottom
+
+    // Check phase dev/reviewer cards
+    for (const phase of orch.phases) {
+      for (const devId of [phase.devCardId, phase.reviewerCardId]) {
+        if (!devId) continue
+        const devCard = state.cards[devId]
+        if (!devCard?.position) continue
+        const devBottom = devCard.position.y + (devCard.size?.height ?? defaultHeight)
+        if (devBottom > maxBottom) maxBottom = devBottom
+      }
+      // Check fan-out sub-agent cards
+      if (phase.subAgents) {
+        for (const sub of phase.subAgents) {
+          if (!sub.devCardId) continue
+          const subCard = state.cards[sub.devCardId]
+          if (!subCard?.position) continue
+          const subBottom = subCard.position.y + (subCard.size?.height ?? defaultHeight)
+          if (subBottom > maxBottom) maxBottom = subBottom
+        }
+      }
+    }
+  }
+
+  return maxBottom
+}

@@ -11,20 +11,23 @@ import type {
 import { DEFAULT_ORCHESTRATOR_CONFIG } from '../../../shared/orchestrator-types'
 import { registerCardType } from '../card-registry'
 import { getRightmostEdge, NODE_GAP, incrementCardCounter } from '../lib/position'
+import type { SubPlanDefinition } from '../../../shared/orchestrator-types'
 import {
   parsePlanToPhases,
   getReadyPhases,
   isWorkflowComplete,
   hasWorkflowError,
   buildDevPrompt,
+  buildSubAgentDevPrompt,
   buildRetryMessage,
   buildReviewPrompt,
+  buildFanOutReviewPrompt,
   buildReReviewMessage,
   parseReviewVerdict,
   extractReviewFeedback,
   convertStrategyToPhases,
 } from '../lib/workflow-engine'
-import { watchCard, watchCardReady, unwatchCard } from '../lib/orchestrator-watcher'
+import { watchCard, watchCardReady, unwatchCard, watchOrchestrator, unwatchOrchestrator, notifyOrchestratorComplete } from '../lib/orchestrator-watcher'
 import {
   createBrain,
   buildIngestPlanPrompt,
@@ -34,11 +37,22 @@ import {
   generateWorkflowSummary,
   type OrchestratorBrain,
 } from '../lib/orchestrator-llm'
-import { estimateCost, estimateTime } from '../lib/cost-estimator'
+import { estimateCost, estimateMonolithCost, estimateTime } from '../lib/cost-estimator'
 import { OrchestratorCard } from '../../components/Card/OrchestratorCard'
 
 // Active brain instances — keyed by orchestratorId
 const brainInstances = new Map<string, OrchestratorBrain>()
+
+/** Get brain for an orchestrator, falling back to parent's brain for child orchestrators. */
+function getBrain(get: () => OrbiterStore, orchestratorId: string): OrchestratorBrain | undefined {
+  const brain = brainInstances.get(orchestratorId)
+  if (brain) return brain
+  const orch = get().orchestrators[orchestratorId]
+  if (orch?.parentOrchestratorId) {
+    return brainInstances.get(orch.parentOrchestratorId)
+  }
+  return undefined
+}
 
 // Debounced workflow save — one timer per orchestrator
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -96,7 +110,7 @@ function getSpawnPosition(
   phaseIndex: number,
   isReviewer: boolean,
 ): { x: number; y: number } {
-  const COLLAPSED_ROW_HEIGHT = 52 // 44px header + 8px gap
+  const COLLAPSED_ROW_HEIGHT = 84 // ~72px ticker (3-row grid + controls) + 12px gap
   const baseX = (orch.position?.x ?? 100) + 460
   const reviewerOffset = isReviewer ? 420 : 0
   const y = (orch.position?.y ?? 100) + phaseIndex * COLLAPSED_ROW_HEIGHT
@@ -151,6 +165,8 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       strategy: null,
       brainCostUsd: 0,
       visible: false,
+      subPlans: [],
+      parentOrchestratorId: null,
     }
 
     // Orchestrator starts invisible — brain activity renders on the planner card.
@@ -166,26 +182,71 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
     return id
   },
 
+  updateOrchestratorConfig: (orchestratorId, patch) => {
+    const orch = get().orchestrators[orchestratorId]
+    if (!orch) return
+    set((s) => updateOrch(s, orchestratorId, {
+      config: { ...orch.config, ...patch },
+    }))
+  },
+
   dismissOrchestrator: (id) => {
-    const state = get()
-    const orch = state.orchestrators[id]
+    const orch = get().orchestrators[id]
     if (!orch) return
 
-    // Collect all child card IDs (dev + reviewer agents, brain)
-    const childCardIds = new Set<string>()
+    // Collect direct child card IDs from phases (dev, reviewer, sub-agents, brain)
+    const directChildIds = new Set<string>()
     for (const phase of orch.phases) {
-      if (phase.devCardId) { childCardIds.add(phase.devCardId); unwatchCard(phase.devCardId) }
-      if (phase.reviewerCardId) { childCardIds.add(phase.reviewerCardId); unwatchCard(phase.reviewerCardId) }
+      if (phase.devCardId) { directChildIds.add(phase.devCardId); unwatchCard(phase.devCardId) }
+      if (phase.reviewerCardId) { directChildIds.add(phase.reviewerCardId); unwatchCard(phase.reviewerCardId) }
+      for (const sa of phase.subAgents || []) {
+        if (sa.devCardId) { directChildIds.add(sa.devCardId); unwatchCard(sa.devCardId) }
+      }
     }
-    if (orch.brainCardId) childCardIds.add(orch.brainCardId)
+    if (orch.brainCardId) directChildIds.add(orch.brainCardId)
+
+    // Walk card.childCardIds and connections to collect the full descendant tree
+    const allCardIds = new Set<string>(directChildIds)
+    const cards = get().cards
+    const connections = get().connections
+    const queue = [...directChildIds]
+    while (queue.length > 0) {
+      const cid = queue.pop()!
+      const card = cards[cid]
+      if (card) {
+        for (const childId of card.childCardIds) {
+          if (!allCardIds.has(childId)) { allCardIds.add(childId); queue.push(childId) }
+        }
+      }
+      // Also follow outgoing connections from this card
+      for (const conn of connections) {
+        if (conn.source === cid && !allCardIds.has(conn.target) && cards[conn.target]) {
+          allCardIds.add(conn.target)
+          queue.push(conn.target)
+        }
+      }
+    }
+
+    // Clean up child orchestrators (monolith mode) — wrapped in try/catch
+    // so failures don't prevent this orchestrator from being removed
+    for (const sp of orch.subPlans || []) {
+      if (sp.childOrchestratorId) {
+        try {
+          unwatchOrchestrator(sp.childOrchestratorId)
+          get().dismissOrchestrator(sp.childOrchestratorId)
+        } catch (err) {
+          console.error('[Orchestrator] Failed to dismiss child orchestrator:', sp.childOrchestratorId, err)
+        }
+      }
+    }
 
     // Destroy brain if active and cancel pending save
     destroyBrain(id)
     cancelWorkflowSave(id)
 
-    // Dismiss all child cards (stop processes, clean up SDK engines)
-    for (const cardId of childCardIds) {
-      const card = state.cards[cardId]
+    // Stop processes for all descendant cards
+    for (const cardId of allCardIds) {
+      const card = get().cards[cardId]
       if (!card) continue
       if (card.engineType === 'sdk' && card.engineId) {
         window.api.sdkDestroy(card.engineId).catch(() => {})
@@ -194,19 +255,21 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       }
     }
 
-    // Remove orchestrator, all child cards, and their connections
-    const { [id]: _, ...remaining } = state.orchestrators
-    const newCards = { ...state.cards }
-    for (const cardId of childCardIds) delete newCards[cardId]
-
-    set({
-      orchestrators: remaining,
-      cards: newCards,
-      connections: state.connections.filter((c) =>
-        c.source !== id && c.target !== id &&
-        !childCardIds.has(c.source) && !childCardIds.has(c.target)
-      ),
-      ...(state.selectedCardId === id || childCardIds.has(state.selectedCardId ?? '') ? { selectedCardId: null } : {}),
+    // Remove orchestrator, all descendant cards, and their connections
+    // Use fresh state via set(fn) to avoid overwriting changes from recursive child dismissals
+    set((s) => {
+      const { [id]: _, ...remainingOrchestrators } = s.orchestrators
+      const newCards = { ...s.cards }
+      for (const cardId of allCardIds) delete newCards[cardId]
+      return {
+        orchestrators: remainingOrchestrators,
+        cards: newCards,
+        connections: s.connections.filter((c) =>
+          c.source !== id && c.target !== id &&
+          !allCardIds.has(c.source) && !allCardIds.has(c.target)
+        ),
+        ...(s.selectedCardId === id || allCardIds.has(s.selectedCardId ?? '') ? { selectedCardId: null } : {}),
+      }
     })
   },
 
@@ -235,7 +298,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       if (projectPath !== '~') {
         await window.api.workflow.writeContext(projectPath, orch.id, 'plan.md', planText)
       }
-      return buildIngestPlanPrompt(orch.id, projectPath)
+      return buildIngestPlanPrompt(orch.id, projectPath, orch.config.monolithMode)
     })()
 
     setupPromise.then(async (initialPrompt) => {
@@ -261,8 +324,9 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         const freshOrch = get().orchestrators[orchestratorId]
         if (!freshOrch || freshOrch.status !== 'analyzing') return
 
-        // Compute cost and time estimates
-        const costEst = estimateCost(strategy)
+        // Compute cost and time estimates (use monolith estimator if sub-plans present)
+        const isMonolith = freshOrch.config.monolithMode && strategy.subPlans && strategy.subPlans.length > 0
+        const costEst = isMonolith ? estimateMonolithCost(strategy) : estimateCost(strategy)
         const timeEst = estimateTime(strategy)
         strategy.costEstimate = costEst
         strategy.timeEstimate = timeEst
@@ -284,39 +348,24 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         }
       })
       .catch((err: Error) => {
-        console.warn('[Orchestrator] Brain failed, falling back to mechanical parsing:', err.message)
+        console.warn('[Orchestrator] Brain failed:', err.message)
 
-        // Graceful fallback to regex parser
+        // Clean up: destroy brain, remove orchestrator, clear planner link so user can retry
         const freshOrch = get().orchestrators[orchestratorId]
         if (!freshOrch) return
 
-        const parsed = parsePlanToPhases(planText, freshOrch.config.maxRetries)
-        const phases: PhaseDefinition[] = parsed.map((p, i) => ({
-          ...p,
-          status: 'pending' as const,
-          devCardId: null,
-          reviewerCardId: null,
-          retryCount: 0,
-          reviewVerdict: null,
-          startedAt: null,
-          completedAt: null,
-          parallelGroup: i,
-          agentModel: freshOrch.config.devModel,
-          successCriteria: '',
-          devCostUsd: 0,
-          reviewCostUsd: 0,
-        }))
+        destroyBrain(orchestratorId)
+        cancelWorkflowSave(orchestratorId)
 
-        set((s) => updateOrch(s, orchestratorId, {
-          status: 'idle',
-          phases,
-          activityLog: [
-            ...freshOrch.activityLog,
-            logEntry('error', `Brain failed: ${err.message}. Using mechanical plan parsing.`),
-            logEntry('plan-received', `Fallback: ${phases.length} phase${phases.length === 1 ? '' : 's'} parsed`),
-          ],
+        const { [orchestratorId]: _, ...remainingOrchestrators } = get().orchestrators
+        set((s) => ({
+          orchestrators: remainingOrchestrators,
+          connections: s.connections.filter((c) => c.source !== orchestratorId && c.target !== orchestratorId),
+          // Clear orchestratorId on planner card so "Implement with Orchestrator" button reappears
+          ...(freshOrch.plannerCardId && s.cards[freshOrch.plannerCardId]
+            ? { cards: { ...s.cards, [freshOrch.plannerCardId]: { ...s.cards[freshOrch.plannerCardId], orchestratorId: null } } }
+            : {}),
         }))
-        scheduleWorkflowSave(get, orchestratorId)
       })
   },
 
@@ -349,16 +398,35 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
     const orch = get().orchestrators[orchestratorId]
     if (!orch || !orch.strategy) return
 
+    const isMonolith = orch.config.monolithMode && orch.strategy.subPlans && orch.strategy.subPlans.length > 0
     const phases = convertStrategyToPhases(orch.strategy, orch.config.maxRetries)
+
+    // For monolith mode, convert sub-plans to SubPlanDefinition[]
+    const subPlans: SubPlanDefinition[] = isMonolith
+      ? orch.strategy.subPlans!.map((sp) => ({
+          id: sp.id,
+          title: sp.title,
+          description: sp.description,
+          dependsOn: sp.dependsOn,
+          childOrchestratorId: null,
+          status: 'pending' as const,
+          phases: sp.phases,
+        }))
+      : []
+
+    const logMsg = isMonolith
+      ? `Strategy approved — ${subPlans.length} sub-plans (monolith mode)`
+      : `Strategy approved — ${phases.length} phases, starting execution`
 
     set((s) => {
       const orchUpdate = updateOrch(s, orchestratorId, {
         status: 'running',
         visible: true,
-        phases,
+        phases: isMonolith ? [] : phases, // Monolith: phases live inside child orchestrators
+        subPlans,
         activityLog: [
           ...orch.activityLog,
-          logEntry('strategy-approved', `Strategy approved — ${phases.length} phases, starting execution`),
+          logEntry('strategy-approved', logMsg),
         ],
       })
 
@@ -381,7 +449,11 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
     })
     scheduleWorkflowSave(get, orchestratorId)
 
-    get()._advanceWorkflow(orchestratorId)
+    if (isMonolith) {
+      get()._advanceMonolithWorkflow(orchestratorId)
+    } else {
+      get()._advanceWorkflow(orchestratorId)
+    }
   },
 
   rejectStrategy: (orchestratorId) => {
@@ -420,7 +492,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
 
     if (isWorkflowComplete(orch.phases)) {
       // Generate summary via brain before marking complete
-      const brain = brainInstances.get(orchestratorId)
+      const brain = getBrain(get, orchestratorId)
       if (brain) {
         generateWorkflowSummary(brain, orch.phases, (text) => {
           const o = get().orchestrators[orchestratorId]
@@ -440,6 +512,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
           }))
           destroyBrain(orchestratorId)
           scheduleWorkflowSave(get, orchestratorId)
+          notifyOrchestratorComplete(orchestratorId)
         }).catch(() => {
           // Brain summary failed — complete without it
           const freshOrch = get().orchestrators[orchestratorId]
@@ -450,6 +523,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
           }))
           destroyBrain(orchestratorId)
           scheduleWorkflowSave(get, orchestratorId)
+          notifyOrchestratorComplete(orchestratorId)
         })
       } else {
         set((s) => updateOrch(s, orchestratorId, {
@@ -457,6 +531,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
           activityLog: [...orch.activityLog, logEntry('workflow-completed', 'All phases completed successfully')],
         }))
         scheduleWorkflowSave(get, orchestratorId)
+        notifyOrchestratorComplete(orchestratorId)
       }
       return
     }
@@ -515,6 +590,136 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
     }
   },
 
+  _onSubAgentCompleted: (orchestratorId, phaseId, subAgentId) => {
+    const state = get()
+    const orch = state.orchestrators[orchestratorId]
+    if (!orch) return
+
+    const phase = orch.phases.find((p) => p.id === phaseId)
+    if (!phase) return
+
+    const subAgent = phase.subAgents.find((sa) => sa.id === subAgentId)
+    if (!subAgent || !subAgent.devCardId) return
+
+    const devCard = state.cards[subAgent.devCardId]
+    const updatedSubAgents = phase.subAgents.map((sa) =>
+      sa.id === subAgentId ? { ...sa, status: 'complete' as const, devCostUsd: devCard?.costUsd || 0 } : sa
+    )
+
+    const allComplete = updatedSubAgents.every((sa) => sa.status === 'complete')
+
+    set((s) => {
+      const freshOrch = s.orchestrators[orchestratorId]
+      if (!freshOrch) return s
+      return updateOrch(s, orchestratorId, {
+        phases: freshOrch.phases.map((p) =>
+          p.id === phaseId
+            ? {
+                ...p,
+                subAgents: updatedSubAgents,
+                status: allComplete ? 'dev-complete' as const : p.status,
+                devCostUsd: updatedSubAgents.reduce((sum, sa) => sum + sa.devCostUsd, 0),
+              }
+            : p
+        ),
+        activityLog: [
+          ...freshOrch.activityLog,
+          logEntry('subagent-completed', `Sub-agent ${subAgentId} completed${allComplete ? ' — all sub-agents done' : ''}`, phaseId),
+        ],
+      })
+    })
+    scheduleWorkflowSave(get, orchestratorId)
+
+    if (allComplete) {
+      // All sub-agents done — proceed to review (same as single-dev path)
+      if (orch.config.reviewEnabled) {
+        spawnReviewerForPhase(get, set, orchestratorId, phaseId)
+      } else {
+        const freshOrch = get().orchestrators[orchestratorId]
+        if (!freshOrch) return
+        set((s) => updateOrch(s, orchestratorId, {
+          phases: updatePhase(freshOrch, phaseId, { status: 'done', completedAt: Date.now() }),
+          activityLog: [...freshOrch.activityLog, logEntry('phase-completed', `Phase "${phase.title}" completed (review skipped)`, phaseId)],
+        }))
+        get()._advanceWorkflow(orchestratorId)
+      }
+    }
+  },
+
+  _advanceMonolithWorkflow: (orchestratorId) => {
+    const state = get()
+    const orch = state.orchestrators[orchestratorId]
+    if (!orch || orch.status !== 'running') return
+
+    // Check if all sub-plans are done
+    const allDone = orch.subPlans.every((sp) => sp.status === 'completed' || sp.status === 'skipped')
+    if (allDone && orch.subPlans.length > 0) {
+      set((s) => updateOrch(s, orchestratorId, {
+        status: 'completed',
+        activityLog: [...orch.activityLog, logEntry('workflow-completed', 'All sub-plans completed')],
+      }))
+      destroyBrain(orchestratorId)
+      scheduleWorkflowSave(get, orchestratorId)
+      notifyOrchestratorComplete(orchestratorId)
+      return
+    }
+
+    const hasError = orch.subPlans.some((sp) => sp.status === 'error')
+    if (hasError && !orch.subPlans.some((sp) => sp.status === 'running')) {
+      set((s) => updateOrch(s, orchestratorId, {
+        status: 'error',
+        activityLog: [...orch.activityLog, logEntry('error', 'Monolith workflow stopped due to sub-plan errors')],
+      }))
+      scheduleWorkflowSave(get, orchestratorId)
+      return
+    }
+
+    // Find ready sub-plans (dependencies met)
+    const runningCount = orch.subPlans.filter((sp) => sp.status === 'running').length
+    const readySubPlans = orch.subPlans.filter((sp) => {
+      if (sp.status !== 'pending') return false
+      return sp.dependsOn.every((depId) => {
+        const dep = orch.subPlans.find((d) => d.id === depId)
+        return dep?.status === 'completed' || dep?.status === 'skipped'
+      })
+    })
+
+    const slotsAvailable = orch.config.maxParallelSubPlans - runningCount
+    const toSpawn = readySubPlans.slice(0, slotsAvailable)
+
+    for (const subPlan of toSpawn) {
+      spawnChildOrchestrator(get, set, orchestratorId, subPlan.id)
+    }
+  },
+
+  _onChildOrchestratorCompleted: (parentOrchId, subPlanId) => {
+    const orch = get().orchestrators[parentOrchId]
+    if (!orch) return
+
+    const subPlan = orch.subPlans.find((sp) => sp.id === subPlanId)
+    if (!subPlan || !subPlan.childOrchestratorId) return
+
+    const childOrch = get().orchestrators[subPlan.childOrchestratorId]
+    const childStatus = childOrch?.status === 'completed' ? 'completed' as const : 'error' as const
+
+    set((s) => {
+      const freshOrch = s.orchestrators[parentOrchId]
+      if (!freshOrch) return s
+      return updateOrch(s, parentOrchId, {
+        subPlans: freshOrch.subPlans.map((sp) =>
+          sp.id === subPlanId ? { ...sp, status: childStatus } : sp
+        ),
+        activityLog: [
+          ...freshOrch.activityLog,
+          logEntry('subplan-completed', `Sub-plan "${subPlan.title}" ${childStatus}`, null),
+        ],
+      })
+    })
+    scheduleWorkflowSave(get, parentOrchId)
+
+    get()._advanceMonolithWorkflow(parentOrchId)
+  },
+
   _onReviewCompleted: (orchestratorId, phaseId) => {
     const state = get()
     const orch = state.orchestrators[orchestratorId]
@@ -570,7 +775,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         })
 
         // Use brain for fix instructions, fall back to raw feedback
-        const brain = brainInstances.get(orchestratorId)
+        const brain = getBrain(get, orchestratorId)
         if (brain) {
           const project = orch.projectId ? state.projects[orch.projectId] : null
           generateFixInstructions(brain, phase, feedback, project?.path || '~', orch.workflowId, (text) => {
@@ -606,7 +811,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         })
 
         // Use brain for escalation decision, fall back to pause
-        const brain = brainInstances.get(orchestratorId)
+        const brain = getBrain(get, orchestratorId)
         if (brain) {
           const escProject = orch.projectId ? state.projects[orch.projectId] : null
           handleEscalation(brain, phase, feedback, orch.workflowId, escProject?.path || '~', (text) => {
@@ -674,6 +879,12 @@ function spawnDevForPhase(
 
   const phase = orch.phases.find((p) => p.id === phaseId)
   if (!phase) return
+
+  // Fan-out: spawn multiple sub-agents instead of single dev
+  if (phase.subAgents.length > 0) {
+    spawnSubAgentsForPhase(get, set, orchestratorId, phaseId, retryFeedback)
+    return
+  }
 
   const project = orch.projectId ? state.projects[orch.projectId] : null
   const projectPath = project?.path || '~'
@@ -851,10 +1062,10 @@ function spawnReviewerForPhase(
   if (!orch) return
 
   const phase = orch.phases.find((p) => p.id === phaseId)
-  if (!phase || !phase.devCardId) return
+  if (!phase) return
 
-  const devCard = state.cards[phase.devCardId]
-  if (!devCard) return
+  // Need at least one dev card (single-dev or sub-agents)
+  if (phase.subAgents.length === 0 && !phase.devCardId) return
 
   const template: AgentTemplate = {
     id: `orch-reviewer-${phase.id}`,
@@ -871,7 +1082,19 @@ function spawnReviewerForPhase(
   }
 
   const spawnPos = getSpawnPosition(orch, phase.index, true)
-  const reviewPrompt = buildReviewPrompt(phase, devCard.messages)
+
+  // Build review prompt: fan-out aggregates all sub-agent messages, single-dev uses devCardId
+  let reviewPrompt: string
+  if (phase.subAgents.length > 0) {
+    const subAgentMessages = phase.subAgents
+      .filter((sa) => sa.devCardId && state.cards[sa.devCardId])
+      .map((sa) => ({ subAgent: sa, messages: state.cards[sa.devCardId!].messages }))
+    reviewPrompt = buildFanOutReviewPrompt(phase, subAgentMessages)
+  } else {
+    const devCard = state.cards[phase.devCardId!]
+    if (!devCard) return
+    reviewPrompt = buildReviewPrompt(phase, devCard.messages)
+  }
 
   const wireUpReviewerCard = (cardId: string) => {
     set((s) => {
@@ -893,9 +1116,9 @@ function spawnReviewerForPhase(
             ],
           },
         },
-        // Chain reviewer from dev card for lifecycle visualization (orch → dev → reviewer)
+        // Chain reviewer from dev card (or orchestrator for fan-out) for lifecycle visualization
         connections: [...s.connections, {
-          source: phase.devCardId!,
+          source: phase.subAgents.length > 0 ? orchestratorId : phase.devCardId!,
           target: cardId,
           toolUseId: `dev-review-${phase.id}-r${phase.retryCount}`,
         }],
@@ -1053,6 +1276,7 @@ function scheduleWorkflowSave(get: () => OrbiterStore, orchestratorId: string): 
         status: normalizePhaseStatus(p.status),
         devCardId: null,
         reviewerCardId: null,
+        subAgents: (p.subAgents || []).map((sa) => ({ ...sa, devCardId: null, status: 'pending' as const })),
       })),
       rawPlan: orch.rawPlan,
       activityLog: orch.activityLog,
@@ -1074,4 +1298,235 @@ function cancelWorkflowSave(orchestratorId: string): void {
     clearTimeout(timer)
     saveTimers.delete(orchestratorId)
   }
+}
+
+// ─── Fan-Out: Sub-Agent Spawning ───
+
+function spawnSubAgentsForPhase(
+  get: () => OrbiterStore,
+  set: (fn: (s: OrbiterStore) => Partial<OrbiterStore>) => void,
+  orchestratorId: string,
+  phaseId: string,
+  retryFeedback?: string,
+): void {
+  const state = get()
+  const orch = state.orchestrators[orchestratorId]
+  if (!orch) return
+
+  const phase = orch.phases.find((p) => p.id === phaseId)
+  if (!phase || phase.subAgents.length === 0) return
+
+  const project = orch.projectId ? state.projects[orch.projectId] : null
+  const projectPath = project?.path || '~'
+  const COLLAPSED_ROW_HEIGHT = 84 // ~72px ticker (3-row grid + controls) + 12px gap
+
+  // On retry, reset sub-agent statuses and unwatch old cards
+  if (retryFeedback) {
+    for (const sa of phase.subAgents) {
+      if (sa.devCardId) unwatchCard(sa.devCardId)
+    }
+  }
+
+  // Mark phase as dev-running and reset sub-agents to pending
+  set((s) => {
+    const freshOrch = s.orchestrators[orchestratorId]
+    if (!freshOrch) return s
+    return updateOrch(s, orchestratorId, {
+      phases: freshOrch.phases.map((p) =>
+        p.id === phaseId
+          ? {
+              ...p,
+              status: 'dev-running' as const,
+              startedAt: retryFeedback ? p.startedAt : Date.now(),
+              subAgents: p.subAgents.map((sa) => ({ ...sa, status: 'pending' as const, devCardId: null, devCostUsd: 0 })),
+            }
+          : p
+      ),
+      activityLog: [
+        ...freshOrch.activityLog,
+        logEntry(
+          'phase-started',
+          retryFeedback
+            ? `Phase "${phase.title}" retrying (${phase.subAgents.length} parallel agents)`
+            : `Phase "${phase.title}" started (${phase.subAgents.length} parallel agents)`,
+          phaseId,
+        ),
+      ],
+    })
+  })
+
+  for (let i = 0; i < phase.subAgents.length; i++) {
+    const subAgent = phase.subAgents[i]
+
+    const template: AgentTemplate = {
+      id: `orch-dev-${subAgent.id}`,
+      name: `Dev: ${phase.title} [${i + 1}/${phase.subAgents.length}]`,
+      icon: '\u{1F528}',
+      model: phase.agentModel || orch.config.devModel,
+      systemPrompt: '',
+      tools: ['Read', 'Edit', 'Write', 'Bash', 'Glob', 'Grep'],
+      permissionMode: 'acceptEdits',
+      isBuiltIn: false,
+      category: 'Coding',
+      description: `Sub-agent ${i + 1}: ${subAgent.description}`,
+      maxTurns: 50,
+    }
+
+    const devPrompt = buildSubAgentDevPrompt(phase, subAgent, orch.rawPlan, projectPath, retryFeedback)
+
+    // Offset sub-agent cards vertically within the phase row
+    const basePos = getSpawnPosition(orch, phase.index, false)
+    const spawnPos = { x: basePos.x, y: basePos.y + i * (COLLAPSED_ROW_HEIGHT * 0.5) }
+
+    const wireUpSubAgentCard = (cardId: string) => {
+      set((s) => {
+        const freshOrch = s.orchestrators[orchestratorId]
+        if (!freshOrch) return s
+        const card = s.cards[cardId]
+        return {
+          orchestrators: {
+            ...s.orchestrators,
+            [orchestratorId]: {
+              ...freshOrch,
+              phases: freshOrch.phases.map((p) =>
+                p.id === phaseId
+                  ? {
+                      ...p,
+                      subAgents: p.subAgents.map((sa) =>
+                        sa.id === subAgent.id ? { ...sa, devCardId: cardId, status: 'running' as const } : sa
+                      ),
+                    }
+                  : p
+              ),
+              activityLog: [
+                ...freshOrch.activityLog,
+                logEntry('subagent-spawned', `Sub-agent ${subAgent.id} spawned (${cardId})`, phaseId),
+              ],
+            },
+          },
+          connections: [...s.connections, {
+            source: orchestratorId,
+            target: cardId,
+            toolUseId: `orch-subagent-${subAgent.id}`,
+          }],
+          ...(card ? { cards: { ...s.cards, [cardId]: { ...card, position: spawnPos, spawnCollapsed: true } } } : {}),
+        }
+      })
+      scheduleWorkflowSave(get, orchestratorId)
+    }
+
+    if (orch.config.engineType === 'cli') {
+      const contextFilename = `phase-${phase.index}-sub-${i}.md`
+      window.api.workflow.writeContext(projectPath, orch.workflowId, contextFilename, devPrompt).then(() => {
+        const cliPrompt = `Read .orbiter/workflows/${orch.workflowId}/${contextFilename} and implement it. When done, summarize what you changed.`
+        get().spawnCliFromTemplate(template, orch.projectId ?? undefined, cliPrompt, {
+          silent: true,
+          onCreated: (cardId) => {
+            wireUpSubAgentCard(cardId)
+            watchCard(cardId, () => {
+              get()._onSubAgentCompleted(orchestratorId, phaseId, subAgent.id)
+            })
+          },
+        })
+      }).catch((err: Error) => {
+        console.error('[Orchestrator] Failed to write CLI sub-agent context:', err.message)
+      })
+    } else {
+      const cardId = get().spawnAgentCard(template, orch.projectId ?? undefined, { silent: true })
+      wireUpSubAgentCard(cardId)
+
+      watchCardReady(cardId, () => {
+        get().sendCardMessage(cardId, devPrompt)
+        watchCard(cardId, () => {
+          get()._onSubAgentCompleted(orchestratorId, phaseId, subAgent.id)
+        })
+      })
+    }
+  }
+}
+
+// ─── Monolith Mode: Child Orchestrator Spawning ───
+
+function spawnChildOrchestrator(
+  get: () => OrbiterStore,
+  set: (fn: (s: OrbiterStore) => Partial<OrbiterStore>) => void,
+  parentOrchId: string,
+  subPlanId: string,
+): void {
+  const parentOrch = get().orchestrators[parentOrchId]
+  if (!parentOrch) return
+
+  const subPlan = parentOrch.subPlans.find((sp) => sp.id === subPlanId)
+  if (!subPlan) return
+
+  // Create child orchestrator
+  const childId = get().createOrchestrator(undefined, parentOrch.projectId ?? undefined)
+  const childOrch = get().orchestrators[childId]
+  if (!childOrch) return
+
+  // Configure child: inherit parent's engine type, share brain via parent reference
+  set((s) => {
+    const freshParent = s.orchestrators[parentOrchId]
+    const freshChild = s.orchestrators[childId]
+    if (!freshParent || !freshChild) return s
+
+    // Build child strategy from sub-plan phases
+    const childStrategy = {
+      phases: subPlan.phases,
+      parallelGroups: [],
+      agentManifest: {
+        brainModel: parentOrch.config.model,
+        brainCount: 0, // shares parent brain
+        devModel: parentOrch.config.devModel,
+        devCount: subPlan.phases.length,
+        reviewModel: parentOrch.config.reviewModel,
+        reviewCount: parentOrch.config.reviewEnabled ? subPlan.phases.length : 0,
+        maxConcurrentAgents: parentOrch.config.maxParallelSubPlans,
+      },
+      costEstimate: { brainCostUsd: 0, devCostUsd: 0, reviewCostUsd: 0, totalCostUsd: 0, breakdown: [] },
+      timeEstimate: { estimatedMinutes: 0, parallelGroupEstimates: [] },
+      brainReasoning: `Sub-plan of monolith workflow: ${subPlan.title}`,
+    }
+
+    return {
+      orchestrators: {
+        ...s.orchestrators,
+        [parentOrchId]: {
+          ...freshParent,
+          subPlans: freshParent.subPlans.map((sp) =>
+            sp.id === subPlanId ? { ...sp, childOrchestratorId: childId, status: 'running' as SubPlanDefinition['status'] } : sp
+          ),
+          activityLog: [
+            ...freshParent.activityLog,
+            logEntry('subplan-started', `Sub-plan "${subPlan.title}" started → ${childId}`, null),
+          ],
+        },
+        [childId]: {
+          ...freshChild,
+          label: `Sub: ${subPlan.title}`,
+          parentOrchestratorId: parentOrchId,
+          config: {
+            ...parentOrch.config,
+            autoApproveStrategy: true, // child auto-approves (parent already approved)
+          },
+          rawPlan: subPlan.description,
+          strategy: childStrategy,
+          visible: true,
+        },
+      },
+      connections: [...s.connections, {
+        source: parentOrchId,
+        target: childId,
+        toolUseId: `orch-subplan-${subPlanId}`,
+      }],
+    }
+  })
+
+  // Register watcher for child completion
+  watchOrchestrator(childId, () => {
+    get()._onChildOrchestratorCompleted(parentOrchId, subPlanId)
+  })
+
+  // Auto-approve child strategy and start workflow
+  get().approveStrategy(childId)
 }

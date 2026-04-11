@@ -81,6 +81,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       id: e.id, parentProjectId: e.parentProjectId,
       tabs: e.tabs.map((t) => ({ filePath: t.filePath, fileName: t.fileName })),
       activeTabIndex: e.activeTabIndex, position: e.position, size: e.size,
+      dockedTo: e.dockedTo,
     }))
 
     let serializedPipelineConnections: SerializedPipelineConnection[] = []
@@ -149,12 +150,15 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
               status: (p.status === 'dev-running' || p.status === 'review-running' || p.status === 'retrying')
                 ? 'pending' as const : p.status,
               devCardId: null, reviewerCardId: null,
+              subAgents: (p.subAgents || []).map((sa) => ({ ...sa, devCardId: null, status: 'pending' as const })),
             })),
             rawPlan: o.rawPlan, activityLog: o.activityLog, config: o.config,
             position: o.position, size: o.size, createdAt: o.createdAt,
             workflowId: o.workflowId,
             brainCardId: null, strategy: o.strategy, brainCostUsd: o.brainCostUsd,
             visible: o.visible,
+            subPlans: (o.subPlans || []).map((sp) => ({ ...sp, childOrchestratorId: null, status: 'pending' as const })),
+            parentOrchestratorId: o.parentOrchestratorId,
           }))
         : undefined,
       pipelineConnections: serializedPipelineConnections.length > 0 ? serializedPipelineConnections : undefined,
@@ -246,6 +250,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
           return { filePath: t.filePath, fileName: t.fileName, isDirty: false, language: 'plaintext', isImage: imageExts.has(ext) }
         }),
         activeTabIndex: se.activeTabIndex, position: se.position, size: se.size,
+        dockedTo: se.dockedTo,
       }
     }
 
@@ -319,6 +324,16 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
     const restoredOrchestrators: Record<string, import('../../../shared/orchestrator-types').OrchestratorEntry> = {}
     if ((data as any).orchestrators) {
       for (const so of (data as any).orchestrators) {
+        // Backward compat: ensure new fields have defaults for old sessions
+        so.subPlans = so.subPlans ?? []
+        so.parentOrchestratorId = so.parentOrchestratorId ?? null
+        if (so.config) {
+          so.config.monolithMode = so.config.monolithMode ?? false
+          so.config.maxParallelSubPlans = so.config.maxParallelSubPlans ?? 2
+        }
+        for (const p of so.phases ?? []) {
+          p.subAgents = p.subAgents ?? []
+        }
         restoredOrchestrators[so.id] = so
       }
     }
@@ -332,7 +347,10 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
             orch.workflowId || orch.id,
           ) as Record<string, unknown> | null
           if (diskData) {
-            if (Array.isArray(diskData.phases)) orch.phases = diskData.phases as typeof orch.phases
+            if (Array.isArray(diskData.phases)) {
+              orch.phases = diskData.phases as typeof orch.phases
+              for (const p of orch.phases) { p.subAgents = p.subAgents ?? [] }
+            }
             if (Array.isArray(diskData.activityLog)) orch.activityLog = diskData.activityLog as typeof orch.activityLog
             if (diskData.strategy !== undefined) orch.strategy = diskData.strategy as typeof orch.strategy
             if (typeof diskData.brainCostUsd === 'number') orch.brainCostUsd = diskData.brainCostUsd

@@ -34,18 +34,66 @@ export function getCurrentMonacoThemeName(): string {
 }
 
 export const EXT_TO_LANG: Record<string, string> = {
+  // Web languages
   ts: 'typescript', tsx: 'typescriptreact',
   js: 'javascript', jsx: 'javascriptreact',
   json: 'json', html: 'html', css: 'css', scss: 'scss', less: 'less',
-  md: 'markdown', py: 'python', rs: 'rust', go: 'go',
+  md: 'markdown', mdx: 'mdx',
+  // Scripting
+  py: 'python', rb: 'ruby', php: 'php', pl: 'perl', lua: 'lua', r: 'r',
   sh: 'shell', bash: 'shell', zsh: 'shell',
+  coffee: 'coffee',
+  tcl: 'tcl',
+  // Systems
+  c: 'c', cpp: 'cpp', h: 'c', hpp: 'cpp', cc: 'cpp', cxx: 'cpp',
+  rs: 'rust', go: 'go', swift: 'swift',
+  m: 'objective-c', mm: 'objective-c',
+  // JVM
+  java: 'java', kt: 'kotlin', scala: 'scala',
+  // .NET
+  cs: 'csharp', fs: 'fsharp', fsx: 'fsharp', vb: 'vb',
+  // Functional
+  clj: 'clojure', cljs: 'clojure', cljc: 'clojure',
+  ex: 'elixir', exs: 'elixir',
+  jl: 'julia',
+  scm: 'scheme', ss: 'scheme',
+  // Data / config
+  xml: 'xml', svg: 'xml', xsl: 'xml', xslt: 'xml',
   yml: 'yaml', yaml: 'yaml',
-  toml: 'ini', xml: 'xml', sql: 'sql', graphql: 'graphql',
-  dockerfile: 'dockerfile', c: 'c', cpp: 'cpp', h: 'c', hpp: 'cpp',
-  java: 'java', kt: 'kotlin', swift: 'swift', rb: 'ruby',
-  php: 'php', r: 'r', lua: 'lua', pl: 'perl',
-  ini: 'ini', conf: 'ini', cfg: 'ini',
-  svg: 'xml',
+  ini: 'ini', conf: 'ini', cfg: 'ini', toml: 'ini',
+  graphql: 'graphql', gql: 'graphql',
+  proto: 'protobuf',
+  // SQL variants
+  sql: 'sql', pgsql: 'pgsql', mysql: 'mysql',
+  // Infrastructure / DevOps
+  dockerfile: 'dockerfile',
+  tf: 'hcl', hcl: 'hcl', tfvars: 'hcl',
+  bicep: 'bicep',
+  ps1: 'powershell', psm1: 'powershell', psd1: 'powershell',
+  bat: 'bat', cmd: 'bat',
+  // Markup / templating
+  pug: 'pug', jade: 'pug',
+  hbs: 'handlebars',
+  twig: 'twig',
+  liquid: 'liquid',
+  rst: 'restructuredtext',
+  // Other
+  dart: 'dart',
+  sol: 'solidity',
+  pas: 'pascal', pp: 'pascal',
+  abap: 'abap',
+  apex: 'apex', cls: 'apex',
+  ecl: 'ecl',
+  pq: 'powerquery', pqm: 'powerquery',
+  sb: 'sb',
+  st: 'st',
+  sv: 'systemverilog', svh: 'systemverilog',
+  wgsl: 'wgsl',
+  qs: 'qsharp',
+  razor: 'razor', cshtml: 'razor',
+  redis: 'redis',
+  sparql: 'sparql', rq: 'sparql',
+  azcli: 'azcli',
 }
 
 export function getLanguageFromPath(filePath: string): string {
