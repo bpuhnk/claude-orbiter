@@ -144,6 +144,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
             id: o.id, label: o.label, plannerCardId: o.plannerCardId, projectId: o.projectId,
             status: o.status === 'running' ? 'paused' as const
               : (o.status === 'analyzing' || o.status === 'strategy-review') ? 'idle' as const
+              : (o.status === 'recovery-analyzing' || o.status === 'recovery-review') ? 'error' as const
               : o.status,
             phases: o.phases.map((p) => ({
               ...p,
@@ -159,6 +160,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
             visible: o.visible,
             subPlans: (o.subPlans || []).map((sp) => ({ ...sp, childOrchestratorId: null, status: 'pending' as const })),
             parentOrchestratorId: o.parentOrchestratorId,
+            recoveryStrategy: null,
           }))
         : undefined,
       pipelineConnections: serializedPipelineConnections.length > 0 ? serializedPipelineConnections : undefined,
@@ -327,6 +329,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
         // Backward compat: ensure new fields have defaults for old sessions
         so.subPlans = so.subPlans ?? []
         so.parentOrchestratorId = so.parentOrchestratorId ?? null
+        so.recoveryStrategy = so.recoveryStrategy ?? null
         if (so.config) {
           so.config.monolithMode = so.config.monolithMode ?? false
           so.config.maxParallelSubPlans = so.config.maxParallelSubPlans ?? 2
@@ -357,7 +360,16 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
             if (typeof diskData.rawPlan === 'string') orch.rawPlan = diskData.rawPlan
             // Use disk status if it was saved more recently than the session
             if (typeof diskData.savedAt === 'number' && diskData.savedAt > ((data as any).savedAt || 0)) {
-              if (typeof diskData.status === 'string') orch.status = diskData.status as typeof orch.status
+              if (typeof diskData.status === 'string') {
+                // Normalize transient statuses that shouldn't survive a restart
+                const ds = diskData.status as string
+                orch.status = (
+                  ds === 'running' ? 'paused'
+                  : ds === 'analyzing' || ds === 'strategy-review' ? 'idle'
+                  : ds === 'recovery-analyzing' || ds === 'recovery-review' ? 'error'
+                  : ds
+                ) as typeof orch.status
+              }
             }
           }
         } catch { /* disk read failed — use session data as-is */ }

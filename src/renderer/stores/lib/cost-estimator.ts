@@ -1,7 +1,16 @@
 // ─── Cost Estimator ───
 // Model pricing + heuristic token/time estimates for orchestrator strategy review.
 
-import type { ExecutionStrategy, CostEstimate, TimeEstimate, CostBreakdownEntry } from '../../../shared/orchestrator-types'
+import type {
+  ExecutionStrategy,
+  CostEstimate,
+  CostRange,
+  TimeEstimate,
+  CostBreakdownEntry,
+  RecoveryStrategy,
+  StrategyPhase,
+  AgentManifest,
+} from '../../../shared/orchestrator-types'
 
 // Pricing per million tokens (USD) — input / output
 const MODEL_PRICING: Record<string, { input: number; output: number }> = {
@@ -41,11 +50,32 @@ const MIN_PHASE_MINUTES = 2
 const MAX_PHASE_MINUTES = 5
 const REVIEW_MINUTES = 1
 
-export function estimateCost(strategy: ExecutionStrategy): CostEstimate {
-  const breakdown: CostBreakdownEntry[] = []
-  const { agentManifest, phases } = strategy
+// Low multiplier: optimistic first-try success
+const COST_LOW_MULTIPLIER = 0.8
+// High multiplier: pessimistic with retries
+const COST_HIGH_MULTIPLIER = 1.3
+// Extra overhead per retry attempt (context duplication, fix instructions)
+const RETRY_OVERHEAD_RATIO = 0.15
 
-  // Brain cost
+function costRange(baseCost: number, maxRetries = 2): CostRange {
+  return {
+    low: baseCost * COST_LOW_MULTIPLIER,
+    high: baseCost * COST_HIGH_MULTIPLIER + baseCost * RETRY_OVERHEAD_RATIO * maxRetries,
+  }
+}
+
+function sumCostRanges(...ranges: CostRange[]): CostRange {
+  return ranges.reduce((acc, r) => ({ low: acc.low + r.low, high: acc.high + r.high }), { low: 0, high: 0 })
+}
+
+export function estimateCost(strategy: ExecutionStrategy): CostEstimate {
+  return estimatePhaseCost(strategy.phases, strategy.agentManifest)
+}
+
+function estimatePhaseCost(phases: StrategyPhase[], agentManifest: AgentManifest): CostEstimate {
+  const breakdown: CostBreakdownEntry[] = []
+
+  // Brain cost (deterministic single invocation — no range)
   const brainInput = BRAIN_TURNS * BRAIN_INPUT_PER_TURN
   const brainOutput = BRAIN_TURNS * BRAIN_OUTPUT_PER_TURN
   const brainCost = tokenCost(agentManifest.brainModel, brainInput, brainOutput)
@@ -54,58 +84,64 @@ export function estimateCost(strategy: ExecutionStrategy): CostEstimate {
     model: agentManifest.brainModel,
     estimatedInputTokens: brainInput,
     estimatedOutputTokens: brainOutput,
-    costUsd: brainCost,
+    costRange: { low: brainCost, high: brainCost },
   })
 
   // Dev costs per phase (with sub-agent fan-out support)
-  let totalDevCost = 0
+  const devRanges: CostRange[] = []
   for (const phase of phases) {
+    const maxRetries = phase.maxRetries ?? 2
     const subAgentCount = phase.subAgents?.length ?? 0
     if (subAgentCount > 0) {
-      // Fan-out: distribute tokens across sub-agents with 1.1x overhead for context duplication
       const perAgentTokens = Math.round((phase.estimatedTokens / subAgentCount) * 1.1)
       const outputTokens = Math.round(perAgentTokens * DEV_OUTPUT_RATIO)
       const inputTokens = perAgentTokens - outputTokens
       const perAgentCost = tokenCost(phase.agentModel, inputTokens, outputTokens)
       const totalPhaseCost = perAgentCost * subAgentCount
-      totalDevCost += totalPhaseCost
+      const range = costRange(totalPhaseCost, maxRetries)
+      devRanges.push(range)
       breakdown.push({
         label: `Dev: ${phase.title} (${subAgentCount} agents)`,
         model: phase.agentModel,
         estimatedInputTokens: inputTokens * subAgentCount,
         estimatedOutputTokens: outputTokens * subAgentCount,
-        costUsd: totalPhaseCost,
+        costRange: range,
       })
     } else {
       const outputTokens = Math.round(phase.estimatedTokens * DEV_OUTPUT_RATIO)
       const inputTokens = phase.estimatedTokens - outputTokens
-      const cost = tokenCost(phase.agentModel, inputTokens, outputTokens)
-      totalDevCost += cost
+      const baseCost = tokenCost(phase.agentModel, inputTokens, outputTokens)
+      const range = costRange(baseCost, maxRetries)
+      devRanges.push(range)
       breakdown.push({
         label: `Dev: ${phase.title}`,
         model: phase.agentModel,
         estimatedInputTokens: inputTokens,
         estimatedOutputTokens: outputTokens,
-        costUsd: cost,
+        costRange: range,
       })
     }
   }
 
   // Reviewer costs
-  const reviewCost = phases.length * tokenCost(agentManifest.reviewModel, REVIEWER_INPUT, REVIEWER_OUTPUT)
+  const baseReviewCost = phases.length * tokenCost(agentManifest.reviewModel, REVIEWER_INPUT, REVIEWER_OUTPUT)
+  const reviewRange = costRange(baseReviewCost, 2)
   breakdown.push({
     label: `Reviewers (${agentManifest.reviewCount}x ${shortModel(agentManifest.reviewModel)})`,
     model: agentManifest.reviewModel,
     estimatedInputTokens: REVIEWER_INPUT * phases.length,
     estimatedOutputTokens: REVIEWER_OUTPUT * phases.length,
-    costUsd: reviewCost,
+    costRange: reviewRange,
   })
+
+  const devCostRange = sumCostRanges(...devRanges)
+  const totalCostRange = sumCostRanges({ low: brainCost, high: brainCost }, devCostRange, reviewRange)
 
   return {
     brainCostUsd: brainCost,
-    devCostUsd: totalDevCost,
-    reviewCostUsd: reviewCost,
-    totalCostUsd: brainCost + totalDevCost + reviewCost,
+    devCostRange,
+    reviewCostRange: reviewRange,
+    totalCostRange,
     breakdown,
   }
 }
@@ -148,41 +184,55 @@ export function estimateMonolithCost(strategy: ExecutionStrategy): CostEstimate 
     model: agentManifest.brainModel,
     estimatedInputTokens: brainInput,
     estimatedOutputTokens: brainOutput,
-    costUsd: brainCost,
+    costRange: { low: brainCost, high: brainCost },
   })
 
-  let totalDevCost = 0
-  let totalReviewCost = 0
+  const devRanges: CostRange[] = []
+  const reviewRanges: CostRange[] = []
 
   for (const subPlan of strategy.subPlans) {
+    const subDevRanges: CostRange[] = []
     for (const phase of subPlan.phases) {
       const outputTokens = Math.round(phase.estimatedTokens * DEV_OUTPUT_RATIO)
       const inputTokens = phase.estimatedTokens - outputTokens
-      const cost = tokenCost(phase.agentModel, inputTokens, outputTokens)
-      totalDevCost += cost
+      const baseCost = tokenCost(phase.agentModel, inputTokens, outputTokens)
+      subDevRanges.push(costRange(baseCost, phase.maxRetries ?? 2))
     }
-    const reviewCost = subPlan.phases.length * tokenCost(agentManifest.reviewModel, REVIEWER_INPUT, REVIEWER_OUTPUT)
-    totalReviewCost += reviewCost
+    const baseReviewCost = subPlan.phases.length * tokenCost(agentManifest.reviewModel, REVIEWER_INPUT, REVIEWER_OUTPUT)
+    const subReviewRange = costRange(baseReviewCost, 2)
+    reviewRanges.push(subReviewRange)
+
+    const subPlanDevRange = sumCostRanges(...subDevRanges)
+    devRanges.push(subPlanDevRange)
 
     breakdown.push({
       label: `Sub-plan: ${subPlan.title} (${subPlan.phases.length} phases)`,
       model: agentManifest.devModel,
       estimatedInputTokens: subPlan.phases.reduce((sum, p) => sum + Math.round(p.estimatedTokens * (1 - DEV_OUTPUT_RATIO)), 0),
       estimatedOutputTokens: subPlan.phases.reduce((sum, p) => sum + Math.round(p.estimatedTokens * DEV_OUTPUT_RATIO), 0),
-      costUsd: subPlan.phases.reduce((sum, p) => {
-        const out = Math.round(p.estimatedTokens * DEV_OUTPUT_RATIO)
-        return sum + tokenCost(p.agentModel, p.estimatedTokens - out, out)
-      }, 0) + reviewCost,
+      costRange: sumCostRanges(subPlanDevRange, subReviewRange),
     })
   }
 
+  const devCostRange = sumCostRanges(...devRanges)
+  const reviewCostRange = sumCostRanges(...reviewRanges)
+  const totalCostRange = sumCostRanges({ low: brainCost, high: brainCost }, devCostRange, reviewCostRange)
+
   return {
     brainCostUsd: brainCost,
-    devCostUsd: totalDevCost,
-    reviewCostUsd: totalReviewCost,
-    totalCostUsd: brainCost + totalDevCost + totalReviewCost,
+    devCostRange,
+    reviewCostRange,
+    totalCostRange,
     breakdown,
   }
+}
+
+/** Estimate cost for recovery phases only. Includes brain re-analysis turn. */
+export function estimateRecoveryCost(
+  recoveryPhases: StrategyPhase[],
+  agentManifest: AgentManifest,
+): CostEstimate {
+  return estimatePhaseCost(recoveryPhases, agentManifest)
 }
 
 function shortModel(model: string): string {

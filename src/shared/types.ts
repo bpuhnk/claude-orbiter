@@ -547,6 +547,12 @@ export interface OrbiterAPI {
     delete: (projectPath: string, workflowId: string) => Promise<void>
     writeContext: (projectPath: string, workflowId: string, filename: string, content: string) => Promise<void>
     readContext: (projectPath: string, workflowId: string, filename: string) => Promise<string | null>
+    capturePhaseBaseline: (projectPath: string, workflowId: string, phaseIndex: number, phaseFiles: string[]) => Promise<void>
+    capturePhaseFailure: (projectPath: string, workflowId: string, phaseIndex: number) => Promise<void>
+    archive: (projectPath: string, workflowId: string) => Promise<void>
+    readIndex: (projectPath: string) => Promise<{ id: string; label: string; status: string; date: string; costUsd: number; phaseCount: number }[]>
+    updateIndex: (projectPath: string, entry: { id: string; label: string; status: string; date: string; costUsd: number; phaseCount: number }) => Promise<void>
+    removeFromIndex: (projectPath: string, workflowId: string) => Promise<void>
   }
 }
 

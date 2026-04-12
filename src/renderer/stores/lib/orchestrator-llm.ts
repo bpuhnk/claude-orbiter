@@ -6,7 +6,9 @@ import type { AgentTemplate } from '../../../shared/agent-template-types'
 import type {
   ExecutionStrategy,
   OrchestratorConfig,
+  OrchestratorEntry,
   PhaseDefinition,
+  RecoveryStrategy,
 } from '../../../shared/orchestrator-types'
 import type { OrbiterStore } from '../orbiter-store-types'
 import { watchCard, watchCardReady } from './orchestrator-watcher'
@@ -264,9 +266,10 @@ export async function ingestPlan(
   // For CLI: the brain was spawned with initialPrompt, so invoke() just sends
   // For SDK: invoke() sends the prompt to the engine
   const response = await brain.invoke(initialPrompt, onActivity)
-  onActivity?.('Brain produced execution strategy')
 
-  return parseStrategyFromResponse(response)
+  const strategy = parseStrategyFromResponse(response)
+  onActivity?.('Brain produced execution strategy')
+  return strategy
 }
 
 export async function generateFixInstructions(
@@ -370,10 +373,106 @@ export async function generateWorkflowSummary(
   return response
 }
 
+// ─── Recovery Functions ───
+
+export async function buildRecoveryPrompt(
+  orch: OrchestratorEntry,
+  projectPath: string,
+): Promise<string> {
+  const workflowId = orch.workflowId
+  const skillFilePath = `.orbiter/workflows/${workflowId}/recovery-skill.md`
+  const contextFilePath = `.orbiter/workflows/${workflowId}/recovery-context.md`
+
+  // Write the recovery skill instructions
+  const skill = await window.api.loadSkill('recovery-plan-ingestion', projectPath)
+  if (skill?.body) {
+    await window.api.workflow.writeContext(projectPath, workflowId, 'recovery-skill.md', skill.body)
+  }
+
+  // Build recovery context file
+  const completedPhases = orch.phases.filter((p) => p.status === 'done' || p.status === 'skipped')
+  const erroredPhases = orch.phases.filter((p) => p.status === 'error')
+  const pendingPhases = orch.phases.filter((p) => p.status === 'pending')
+
+  const contextLines: string[] = [
+    `# Recovery Context`,
+    '',
+    `## Original Plan`,
+    orch.rawPlan ? orch.rawPlan.slice(0, 2000) : '(no raw plan available)',
+    '',
+    `## Completed Phases (${completedPhases.length})`,
+  ]
+
+  for (const p of completedPhases) {
+    contextLines.push(`- **${p.title}** (${p.id}): ${p.status}, files: ${p.files.join(', ')}, dev cost: $${p.devCostUsd.toFixed(3)}, review cost: $${p.reviewCostUsd.toFixed(3)}`)
+  }
+
+  contextLines.push('', `## Errored Phases (${erroredPhases.length})`)
+  for (const p of erroredPhases) {
+    contextLines.push(`- **${p.title}** (${p.id}): retries ${p.retryCount}/${p.maxRetries}, files: ${p.files.join(', ')}`)
+    contextLines.push(`  - See \`failure-log.md\` for detailed review feedback`)
+    contextLines.push(`  - Baseline manifest: \`phase-${p.index}-baseline.manifest.json\``)
+    contextLines.push(`  - Failure manifest: \`phase-${p.index}-failure.manifest.json\``)
+    contextLines.push(`  - Content snapshots: \`snapshots/phase-${p.index}/\``)
+  }
+
+  contextLines.push('', `## Pending Phases (${pendingPhases.length})`)
+  for (const p of pendingPhases) {
+    contextLines.push(`- **${p.title}** (${p.id}): files: ${p.files.join(', ')}`)
+  }
+
+  contextLines.push('', `## Original Strategy Summary`)
+  if (orch.strategy) {
+    contextLines.push(`Phases: ${orch.strategy.phases.length}, Groups: ${orch.strategy.parallelGroups.length}`)
+    contextLines.push(`Brain reasoning: ${orch.strategy.brainReasoning.slice(0, 500)}`)
+  }
+
+  await window.api.workflow.writeContext(projectPath, workflowId, 'recovery-context.md', contextLines.join('\n'))
+
+  return [
+    `Analyze a failed workflow and produce a RecoveryStrategy.`,
+    '',
+    `1. Read the recovery context at \`${contextFilePath}\``,
+    `2. Read the detailed instructions at \`${skillFilePath}\``,
+    `3. Read \`.orbiter/workflows/${workflowId}/failure-log.md\` for failure history`,
+    `4. Use Glob, Grep, and Read to explore the codebase and understand the current state`,
+    `5. Produce your RecoveryStrategy JSON (see required format below)`,
+    '',
+    `Project path: ${projectPath}`,
+    '',
+    'IMPORTANT: After your analysis, your FINAL response MUST end with a fenced JSON code block (triple-backtick json) containing this structure:',
+    '',
+    '  Required top-level keys: completedPhases, errorContext, recoveryPhases, parallelGroups, agentManifest, importantIndicators, brainReasoning',
+    '  - completedPhases: array of { phaseId, title, status ("done"|"skipped"), devCostUsd, reviewCostUsd }',
+    '  - errorContext: array of { phaseId, title, retryCount, maxRetries, lastReviewFeedback, escalationReason }',
+    '  - recoveryPhases: array of { id ("recovery-phase-N"), index, title, description, files, dependsOn, parallelGroup, agentModel, estimatedTokens, successCriteria, maxRetries }',
+    '  - parallelGroups: array of { groupIndex, phaseIds, description }',
+    '  - agentManifest: { brainModel, brainCount, devModel, devCount, reviewModel, reviewCount, maxConcurrentAgents }',
+    '  - importantIndicators: array of { type, description, severity } (type: "database-migration"|"api-key"|"destructive-operation"|"external-service"|"breaking-change"; severity: "info"|"warning"|"critical")',
+    '  - brainReasoning: string explaining recovery decisions',
+    '',
+    '  Use agentModel "claude-sonnet-4-6" for dev, "claude-haiku-4-5-20251001" for review.',
+    '  Recovery phase IDs must be "recovery-phase-0", "recovery-phase-1", etc.',
+  ].join('\n')
+}
+
+export async function generateRecoveryStrategy(
+  brain: OrchestratorBrain,
+  prompt: string,
+  onActivity?: (text: string) => void,
+): Promise<RecoveryStrategy> {
+  onActivity?.('Brain analyzing failed workflow...')
+  const response = await brain.invoke(prompt, onActivity)
+
+  const recovery = parseRecoveryFromResponse(response)
+  onActivity?.('Brain produced recovery strategy')
+  return recovery
+}
+
 // ─── Response Parsers ───
 
 function parseStrategyFromResponse(response: string): ExecutionStrategy {
-  const jsonMatch = response.match(/```json\s*([\s\S]*?)```/)
+  const jsonMatch = response.match(/```json\s*([\s\S]*?)```/) || response.match(/```\s*(\{[\s\S]*?\})\s*```/)
   if (!jsonMatch) {
     throw new Error('Brain response did not contain a JSON code block')
   }
@@ -398,9 +497,47 @@ function parseStrategyFromResponse(response: string): ExecutionStrategy {
     phases: parsed.phases,
     parallelGroups: parsed.parallelGroups,
     agentManifest: parsed.agentManifest,
-    costEstimate: { brainCostUsd: 0, devCostUsd: 0, reviewCostUsd: 0, totalCostUsd: 0, breakdown: [] },
+    costEstimate: { brainCostUsd: 0, devCostRange: { low: 0, high: 0 }, reviewCostRange: { low: 0, high: 0 }, totalCostRange: { low: 0, high: 0 }, breakdown: [] },
     timeEstimate: { estimatedMinutes: 0, parallelGroupEstimates: [] },
     brainReasoning: parsed.brainReasoning || '',
+  }
+}
+
+function parseRecoveryFromResponse(response: string): RecoveryStrategy {
+  // Try ```json first, then bare ``` with JSON content
+  const jsonMatch = response.match(/```json\s*([\s\S]*?)```/) || response.match(/```\s*(\{[\s\S]*?\})\s*```/)
+  if (!jsonMatch) {
+    throw new Error('Brain response did not contain a JSON code block')
+  }
+
+  const parsed = JSON.parse(jsonMatch[1])
+
+  if (!parsed.recoveryPhases || !Array.isArray(parsed.recoveryPhases)) {
+    throw new Error('Recovery strategy missing recoveryPhases array')
+  }
+  if (parsed.recoveryPhases.length === 0) {
+    throw new Error('Recovery strategy has 0 recovery phases')
+  }
+
+  return {
+    completedPhases: parsed.completedPhases || [],
+    errorContext: parsed.errorContext || [],
+    recoveryPhases: parsed.recoveryPhases,
+    parallelGroups: parsed.parallelGroups || [],
+    agentManifest: parsed.agentManifest || {
+      brainModel: 'claude-opus-4-6',
+      brainCount: 1,
+      devModel: 'claude-sonnet-4-6',
+      devCount: parsed.recoveryPhases.length,
+      reviewModel: 'claude-haiku-4-5-20251001',
+      reviewCount: parsed.recoveryPhases.length,
+      maxConcurrentAgents: 2,
+    },
+    costEstimate: { brainCostUsd: 0, devCostRange: { low: 0, high: 0 }, reviewCostRange: { low: 0, high: 0 }, totalCostRange: { low: 0, high: 0 }, breakdown: [] },
+    timeEstimate: { estimatedMinutes: 0, parallelGroupEstimates: [] },
+    importantIndicators: parsed.importantIndicators || [],
+    brainReasoning: parsed.brainReasoning || '',
+    costSpentSoFar: 0,
   }
 }
 

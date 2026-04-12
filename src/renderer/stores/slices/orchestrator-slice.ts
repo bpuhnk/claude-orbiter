@@ -35,9 +35,12 @@ import {
   generateFixInstructions,
   handleEscalation,
   generateWorkflowSummary,
+  buildRecoveryPrompt,
+  generateRecoveryStrategy,
   type OrchestratorBrain,
 } from '../lib/orchestrator-llm'
-import { estimateCost, estimateMonolithCost, estimateTime } from '../lib/cost-estimator'
+import { estimateCost, estimateMonolithCost, estimateRecoveryCost, estimateTime } from '../lib/cost-estimator'
+import { sdkEventCleanups } from '../lib/event-processor'
 import { OrchestratorCard } from '../../components/Card/OrchestratorCard'
 
 // Active brain instances — keyed by orchestratorId
@@ -71,6 +74,11 @@ registerCardType({
 
 // ─── Helpers ───
 
+function extractPlanTitle(planText: string): string {
+  const match = planText.match(/^#\s+(.+)$/m)
+  return match ? match[1].trim().slice(0, 60) : 'Orchestrator'
+}
+
 function logEntry(
   type: ActivityLogEntry['type'],
   message: string,
@@ -84,6 +92,18 @@ function logEntry(
     phaseId,
     message,
     details,
+  }
+}
+
+/** Archive workflow files on completion (best-effort, non-blocking). */
+function archiveOnComplete(get: () => OrbiterStore, orchestratorId: string): void {
+  const orch = get().orchestrators[orchestratorId]
+  if (!orch) return
+  const project = orch.projectId ? get().projects[orch.projectId] : null
+  if (project?.path) {
+    window.api.workflow.archive(project.path, orch.workflowId).catch((err: Error) => {
+      console.warn('[orchestrator] Failed to archive workflow on completion:', err.message)
+    })
   }
 }
 
@@ -105,15 +125,50 @@ function updatePhase(
   return orch.phases.map((p) => (p.id === phaseId ? { ...p, ...patch } : p))
 }
 
+const COLLAPSED_ROW_HEIGHT = 84 // ~72px ticker (3-row grid + controls) + 12px gap
+const DEFAULT_COLLAPSED_HEIGHT = 72
+
 function getSpawnPosition(
   orch: OrchestratorEntry,
   phaseIndex: number,
   isReviewer: boolean,
+  cards?: Record<string, { position?: { x: number; y: number }; size?: { width: number; height: number } }>,
 ): { x: number; y: number } {
-  const COLLAPSED_ROW_HEIGHT = 84 // ~72px ticker (3-row grid + controls) + 12px gap
   const baseX = (orch.position?.x ?? 100) + 460
   const reviewerOffset = isReviewer ? 420 : 0
-  const y = (orch.position?.y ?? 100) + phaseIndex * COLLAPSED_ROW_HEIGHT
+  const orchY = orch.position?.y ?? 100
+
+  // If we have cards state, compute Y from actual positions of existing phase cards
+  if (cards) {
+    const existingCards: Array<{ y: number; h: number }> = []
+    for (const phase of orch.phases) {
+      const targetId = isReviewer ? phase.reviewerCardId : phase.devCardId
+      if (targetId && cards[targetId]?.position) {
+        const c = cards[targetId]
+        existingCards.push({ y: c.position!.y, h: c.size?.height ?? DEFAULT_COLLAPSED_HEIGHT })
+      }
+      // Also collect sub-agent cards for the same column
+      if (!isReviewer) {
+        for (const sa of phase.subAgents || []) {
+          if (sa.devCardId && cards[sa.devCardId]?.position) {
+            const c = cards[sa.devCardId]
+            existingCards.push({ y: c.position!.y, h: c.size?.height ?? DEFAULT_COLLAPSED_HEIGHT })
+          }
+        }
+      }
+    }
+    if (existingCards.length > 0) {
+      let maxBottom = -Infinity
+      for (const ec of existingCards) {
+        const bottom = ec.y + ec.h
+        if (bottom > maxBottom) maxBottom = bottom
+      }
+      return { x: baseX + reviewerOffset, y: maxBottom + 12 }
+    }
+  }
+
+  // Fallback: fixed formula based on phase index
+  const y = orchY + phaseIndex * COLLAPSED_ROW_HEIGHT
   return { x: baseX + reviewerOffset, y }
 }
 
@@ -167,6 +222,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       visible: false,
       subPlans: [],
       parentOrchestratorId: null,
+      recoveryStrategy: null,
     }
 
     // Orchestrator starts invisible — brain activity renders on the planner card.
@@ -255,6 +311,14 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       }
     }
 
+    // Archive workflow files (keep plan, failure log, workflow.json; delete intermediates)
+    const archiveProject = orch.projectId ? get().projects[orch.projectId] : null
+    if (archiveProject?.path && orch.status !== 'error' && orch.status !== 'paused') {
+      window.api.workflow.archive(archiveProject.path, orch.workflowId).catch((err: Error) => {
+        console.warn('[orchestrator] Failed to archive workflow:', err.message)
+      })
+    }
+
     // Remove orchestrator, all descendant cards, and their connections
     // Use fresh state via set(fn) to avoid overwriting changes from recursive child dismissals
     set((s) => {
@@ -281,6 +345,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
     set((s) => updateOrch(s, orchestratorId, {
       status: 'analyzing',
       rawPlan: planText,
+      label: extractPlanTitle(planText),
       activityLog: [
         ...orch.activityLog,
         logEntry('plan-received', `Plan received`),
@@ -336,7 +401,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
           status: freshOrch.config.autoApproveStrategy ? 'running' : 'strategy-review',
           activityLog: [
             ...freshOrch.activityLog,
-            logEntry('brain-strategy', `Strategy: ${strategy.phases.length} phases, ${strategy.parallelGroups.length} parallel groups, ~$${costEst.totalCostUsd.toFixed(2)}`),
+            logEntry('brain-strategy', `Strategy: ${strategy.phases.length} phases, ${strategy.parallelGroups.length} parallel groups, ~$${costEst.totalCostRange.low.toFixed(2)} - $${costEst.totalCostRange.high.toFixed(2)}`),
           ],
         }))
 
@@ -392,6 +457,165 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
     set((s) => updateOrch(s, orchestratorId, { status: 'running' }))
     scheduleWorkflowSave(get, orchestratorId)
     get()._advanceWorkflow(orchestratorId)
+  },
+
+  quickRetry: (orchestratorId) => {
+    const state = get()
+    const orch = state.orchestrators[orchestratorId]
+    if (!orch || orch.status !== 'error') return
+
+    // Reset errored phases to pending with fresh retry count
+    // Null devCardId/reviewerCardId so new cards are spawned (old cards stay on canvas as history)
+    const resetPhases = orch.phases.map((p) =>
+      p.status === 'error'
+        ? { ...p, status: 'pending' as const, retryCount: 0, devCardId: null, reviewerCardId: null }
+        : p
+    )
+
+    // Also reset errored sub-plans for monolith mode
+    const resetSubPlans = orch.subPlans.map((sp) =>
+      sp.status === 'error'
+        ? { ...sp, status: 'pending' as const, childOrchestratorId: null }
+        : sp
+    )
+
+    set((s) => updateOrch(s, orchestratorId, {
+      status: 'running',
+      phases: resetPhases,
+      subPlans: resetSubPlans,
+      activityLog: [...orch.activityLog, logEntry('retry-from-error', 'Quick retry \u2014 errored phases reset to pending')],
+    }))
+    scheduleWorkflowSave(get, orchestratorId)
+
+    // Resume execution based on mode
+    if (orch.subPlans.length > 0) {
+      get()._advanceMonolithWorkflow(orchestratorId)
+    } else {
+      get()._advanceWorkflow(orchestratorId)
+    }
+  },
+
+  retryWithRecovery: (orchestratorId) => {
+    const state = get()
+    const orch = state.orchestrators[orchestratorId]
+    if (!orch || orch.status !== 'error') return
+
+    const projectId = orch.projectId
+    const project = projectId ? state.projects[projectId] : null
+    const projectPath = project?.path
+    if (!projectPath) {
+      // No project path — fall back to quick retry
+      get().quickRetry(orchestratorId)
+      return
+    }
+
+    // Set recovery-analyzing status
+    set((s) => updateOrch(s, orchestratorId, {
+      status: 'recovery-analyzing',
+      activityLog: [...orch.activityLog, logEntry('recovery-analyzing', 'Brain re-analyzing workflow for recovery...')],
+    }))
+
+    // Always create a fresh brain for recovery (avoids context bloat from original workflow)
+    ;(async () => {
+      try {
+        // Destroy old brain if exists
+        destroyBrain(orchestratorId)
+
+        const brain = await createBrain(get, orch.config, orchestratorId, projectId ?? undefined)
+        brainInstances.set(orchestratorId, brain)
+
+        // Position brain card next to orchestrator
+        const orchState = get().orchestrators[orchestratorId]
+        if (!orchState) return // Orchestrator dismissed during brain creation
+
+        set((s) => {
+          const updates: Record<string, unknown> = { brainCardId: brain.cardId }
+          const orchPos = orchState.position
+          if (orchPos && s.cards[brain.cardId]) {
+            return {
+              ...updateOrch(s, orchestratorId, updates as Partial<OrchestratorEntry>),
+              cards: { ...s.cards, [brain.cardId]: { ...s.cards[brain.cardId], position: { x: orchPos.x + 400, y: orchPos.y } } },
+              connections: [...s.connections, { source: orchestratorId, target: brain.cardId, toolUseId: `orch-brain-recovery-${orchestratorId}` }],
+            }
+          }
+          return updateOrch(s, orchestratorId, updates as Partial<OrchestratorEntry>)
+        })
+
+        const prompt = await buildRecoveryPrompt(orchState, projectPath)
+        const onActivity = (text: string) => {
+          set((s) => updateOrch(s, orchestratorId, {
+            activityLog: [...(s.orchestrators[orchestratorId]?.activityLog || []), logEntry('brain-analyzing', text)],
+          }))
+        }
+
+        const recovery = await generateRecoveryStrategy(brain, prompt, onActivity)
+
+        // Calculate cost spent so far from completed phases
+        const latestOrch = get().orchestrators[orchestratorId]
+        const costSpentSoFar = (latestOrch?.phases || [])
+          .filter((p) => p.status === 'done' || p.status === 'skipped')
+          .reduce((sum, p) => sum + p.devCostUsd + p.reviewCostUsd, 0)
+          + (latestOrch?.brainCostUsd || 0)
+
+        // Estimate recovery costs
+        const costEstimate = estimateRecoveryCost(recovery.recoveryPhases, recovery.agentManifest)
+        const timeEstimate = estimateTime({ phases: recovery.recoveryPhases, parallelGroups: recovery.parallelGroups, agentManifest: recovery.agentManifest, costEstimate, timeEstimate: { estimatedMinutes: 0, parallelGroupEstimates: [] }, brainReasoning: '' })
+
+        recovery.costEstimate = costEstimate
+        recovery.timeEstimate = timeEstimate
+        recovery.costSpentSoFar = costSpentSoFar
+
+        set((s) => updateOrch(s, orchestratorId, {
+          status: 'recovery-review',
+          recoveryStrategy: recovery,
+          activityLog: [...(s.orchestrators[orchestratorId]?.activityLog || []), logEntry('recovery-strategy', 'Recovery strategy ready for review')],
+        }))
+        scheduleWorkflowSave(get, orchestratorId)
+      } catch (err) {
+        console.error('[orchestrator] Recovery analysis failed, falling back to quick retry:', err)
+        set((s) => updateOrch(s, orchestratorId, {
+          status: 'error',
+          activityLog: [...(s.orchestrators[orchestratorId]?.activityLog || []),
+            logEntry('error', `Recovery analysis failed: ${err instanceof Error ? err.message : String(err)}. Use Quick Retry instead.`)],
+        }))
+      }
+    })()
+  },
+
+  approveRecoveryStrategy: (orchestratorId) => {
+    const orch = get().orchestrators[orchestratorId]
+    if (!orch || !orch.recoveryStrategy) return
+
+    const recovery = orch.recoveryStrategy
+    const recoveryPhases = convertStrategyToPhases(
+      { phases: recovery.recoveryPhases, parallelGroups: recovery.parallelGroups, agentManifest: recovery.agentManifest, costEstimate: recovery.costEstimate, timeEstimate: recovery.timeEstimate, brainReasoning: recovery.brainReasoning },
+      orch.config.maxRetries,
+    )
+
+    // Merge: keep completed phases, replace errored/pending with recovery phases
+    const completedPhases = orch.phases.filter((p) => p.status === 'done' || p.status === 'skipped')
+    const allPhases = [...completedPhases, ...recoveryPhases]
+
+    set((s) => updateOrch(s, orchestratorId, {
+      status: 'running',
+      phases: allPhases,
+      recoveryStrategy: null,
+      activityLog: [...orch.activityLog, logEntry('strategy-approved', `Recovery strategy approved \u2014 ${recoveryPhases.length} recovery phases`)],
+    }))
+    scheduleWorkflowSave(get, orchestratorId)
+    get()._advanceWorkflow(orchestratorId)
+  },
+
+  rejectRecoveryStrategy: (orchestratorId) => {
+    const orch = get().orchestrators[orchestratorId]
+    if (!orch) return
+
+    set((s) => updateOrch(s, orchestratorId, {
+      status: 'error',
+      recoveryStrategy: null,
+      activityLog: [...orch.activityLog, logEntry('brain-decision', 'Recovery strategy rejected')],
+    }))
+    scheduleWorkflowSave(get, orchestratorId)
   },
 
   approveStrategy: (orchestratorId) => {
@@ -513,6 +737,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
           destroyBrain(orchestratorId)
           scheduleWorkflowSave(get, orchestratorId)
           notifyOrchestratorComplete(orchestratorId)
+          archiveOnComplete(get, orchestratorId)
         }).catch(() => {
           // Brain summary failed — complete without it
           const freshOrch = get().orchestrators[orchestratorId]
@@ -524,6 +749,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
           destroyBrain(orchestratorId)
           scheduleWorkflowSave(get, orchestratorId)
           notifyOrchestratorComplete(orchestratorId)
+          archiveOnComplete(get, orchestratorId)
         })
       } else {
         set((s) => updateOrch(s, orchestratorId, {
@@ -532,6 +758,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         }))
         scheduleWorkflowSave(get, orchestratorId)
         notifyOrchestratorComplete(orchestratorId)
+        archiveOnComplete(get, orchestratorId)
       }
       return
     }
@@ -661,6 +888,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       destroyBrain(orchestratorId)
       scheduleWorkflowSave(get, orchestratorId)
       notifyOrchestratorComplete(orchestratorId)
+      archiveOnComplete(get, orchestratorId)
       return
     }
 
@@ -755,7 +983,27 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       scheduleWorkflowSave(get, orchestratorId)
       get()._advanceWorkflow(orchestratorId)
     } else {
-      // Review failed
+      // Review failed — capture failure snapshot and append to failure log
+      const failProject = orch.projectId ? state.projects[orch.projectId] : null
+      if (failProject?.path) {
+        window.api.workflow.capturePhaseFailure(failProject.path, orch.workflowId, phase.index).catch((err: Error) => {
+          console.warn('[orchestrator] Failed to capture phase failure:', err.message)
+        })
+        // Append to failure-log.md
+        const failureEntry = [
+          `## Phase ${phase.index}: "${phase.title}" — FAIL (retry ${phase.retryCount + 1}/${phase.maxRetries})`,
+          `Timestamp: ${new Date().toISOString()}`,
+          `Dev Card: ${phase.devCardId || 'unknown'}`,
+          `Files: ${phase.files.join(', ')}`,
+          `Review Feedback: ${feedback}`,
+          '',
+        ].join('\n')
+        window.api.workflow.readContext(failProject.path, orch.workflowId, 'failure-log.md').then((existing) => {
+          const content = (existing || '# Failure Log\n\n') + failureEntry + '\n'
+          window.api.workflow.writeContext(failProject.path!, orch.workflowId, 'failure-log.md', content)
+        }).catch(() => { /* best effort */ })
+      }
+
       if (phase.retryCount < phase.maxRetries) {
         set((s) => {
           const freshOrch = s.orchestrators[orchestratorId]
@@ -862,6 +1110,193 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       }
     }
   },
+
+  cleanupProjectAgents: (projectId, mode) => {
+    const state = get()
+    const completedCardStatuses = new Set(['completed', 'error', 'stopped'])
+    const completedOrchStatuses = new Set(['completed', 'error'])
+
+    // ── Step 1: Collect orchestrators for this project (including monolith children) ──
+    const orchIdsToRemove = new Set<string>()
+    const collectOrchestrators = (orchId: string) => {
+      const orch = state.orchestrators[orchId]
+      if (!orch || orchIdsToRemove.has(orchId)) return
+      if (mode === 'completed' && !completedOrchStatuses.has(orch.status)) return
+      orchIdsToRemove.add(orchId)
+      for (const sp of orch.subPlans || []) {
+        if (sp.childOrchestratorId) collectOrchestrators(sp.childOrchestratorId)
+      }
+    }
+    for (const [orchId, orch] of Object.entries(state.orchestrators)) {
+      if (orch.projectId === projectId) collectOrchestrators(orchId)
+    }
+
+    // ── Step 2: Collect agent card IDs ──
+    const cardIdsToRemove = new Set<string>()
+
+    // 2a: Direct project→card connections (these are always agent cards, not terminals/editors/etc)
+    for (const conn of state.connections) {
+      if (conn.source === projectId && state.cards[conn.target]) {
+        cardIdsToRemove.add(conn.target)
+      }
+    }
+
+    // 2b: Cards owned by orchestrators being removed
+    for (const orchId of orchIdsToRemove) {
+      const orch = state.orchestrators[orchId]
+      if (!orch) continue
+      if (orch.plannerCardId && state.cards[orch.plannerCardId]) cardIdsToRemove.add(orch.plannerCardId)
+      if (orch.brainCardId && state.cards[orch.brainCardId]) cardIdsToRemove.add(orch.brainCardId)
+      for (const phase of orch.phases) {
+        if (phase.devCardId && state.cards[phase.devCardId]) cardIdsToRemove.add(phase.devCardId)
+        if (phase.reviewerCardId && state.cards[phase.reviewerCardId]) cardIdsToRemove.add(phase.reviewerCardId)
+        for (const sa of phase.subAgents || []) {
+          if (sa.devCardId && state.cards[sa.devCardId]) cardIdsToRemove.add(sa.devCardId)
+        }
+      }
+    }
+
+    // 2c: BFS expand through childCardIds and outgoing connections
+    const queue = [...cardIdsToRemove]
+    const visited = new Set(cardIdsToRemove)
+    while (queue.length > 0) {
+      const cid = queue.pop()!
+      const card = state.cards[cid]
+      if (card) {
+        for (const childId of card.childCardIds) {
+          if (!visited.has(childId) && state.cards[childId]) {
+            visited.add(childId); cardIdsToRemove.add(childId); queue.push(childId)
+          }
+        }
+      }
+      for (const conn of state.connections) {
+        if (conn.source === cid && !visited.has(conn.target) && state.cards[conn.target]) {
+          visited.add(conn.target); cardIdsToRemove.add(conn.target); queue.push(conn.target)
+        }
+      }
+    }
+
+    // ── Step 3: Filter by mode ──
+    if (mode === 'completed') {
+      // Keep cards that belong to orchestrators we're NOT removing
+      const activeOrchCardIds = new Set<string>()
+      for (const [orchId, orch] of Object.entries(state.orchestrators)) {
+        if (orchIdsToRemove.has(orchId)) continue
+        if (orch.plannerCardId) activeOrchCardIds.add(orch.plannerCardId)
+        if (orch.brainCardId) activeOrchCardIds.add(orch.brainCardId)
+        for (const phase of orch.phases) {
+          if (phase.devCardId) activeOrchCardIds.add(phase.devCardId)
+          if (phase.reviewerCardId) activeOrchCardIds.add(phase.reviewerCardId)
+          for (const sa of phase.subAgents || []) {
+            if (sa.devCardId) activeOrchCardIds.add(sa.devCardId)
+          }
+        }
+      }
+
+      for (const cardId of [...cardIdsToRemove]) {
+        const card = state.cards[cardId]
+        if (!card) continue
+        if (activeOrchCardIds.has(cardId) || !completedCardStatuses.has(card.status)) {
+          cardIdsToRemove.delete(cardId)
+        }
+      }
+    }
+
+    // Nothing to clean up
+    if (cardIdsToRemove.size === 0 && orchIdsToRemove.size === 0) return
+
+    // ── Step 4: Stop processes and clean up watchers ──
+    for (const orchId of orchIdsToRemove) {
+      const orch = state.orchestrators[orchId]
+      if (!orch) continue
+      // Unwatch phase cards
+      for (const phase of orch.phases) {
+        if (phase.devCardId) unwatchCard(phase.devCardId)
+        if (phase.reviewerCardId) unwatchCard(phase.reviewerCardId)
+        for (const sa of phase.subAgents || []) {
+          if (sa.devCardId) unwatchCard(sa.devCardId)
+        }
+      }
+      // Unwatch child orchestrators
+      for (const sp of orch.subPlans || []) {
+        if (sp.childOrchestratorId) unwatchOrchestrator(sp.childOrchestratorId)
+      }
+      destroyBrain(orchId)
+      cancelWorkflowSave(orchId)
+    }
+
+    for (const cardId of cardIdsToRemove) {
+      const card = state.cards[cardId]
+      if (!card) continue
+      if (card.engineType === 'sdk' && card.engineId) {
+        window.api.sdkDestroy(card.engineId).catch(() => {})
+        const cleanup = sdkEventCleanups.get(cardId)
+        if (cleanup) { cleanup(); sdkEventCleanups.delete(cardId) }
+      } else if (card.engineType === 'sdk') {
+        const cleanup = sdkEventCleanups.get(cardId)
+        if (cleanup) { cleanup(); sdkEventCleanups.delete(cardId) }
+      } else if (card.processId && (card.status === 'running' || card.status === 'spawning')) {
+        window.api.stopClaude(card.processId)
+      }
+    }
+
+    // ── Step 5: Single batched state update ──
+    const allRemovedIds = new Set([...cardIdsToRemove, ...orchIdsToRemove])
+
+    set((s) => {
+      const newCards = { ...s.cards }
+      for (const cardId of cardIdsToRemove) delete newCards[cardId]
+
+      const newOrchestrators = { ...s.orchestrators }
+      for (const orchId of orchIdsToRemove) delete newOrchestrators[orchId]
+
+      // Remove parent→child references for cards whose parent survives
+      for (const cardId of cardIdsToRemove) {
+        const card = s.cards[cardId]
+        if (card?.parentCardId && newCards[card.parentCardId]) {
+          newCards[card.parentCardId] = {
+            ...newCards[card.parentCardId],
+            childCardIds: newCards[card.parentCardId].childCardIds.filter((id) => !cardIdsToRemove.has(id)),
+          }
+        }
+      }
+
+      const newConnections = s.connections.filter((c) =>
+        !allRemovedIds.has(c.source) && !allRemovedIds.has(c.target)
+      )
+
+      const newBottomTabs = s.focusModeBottomTabs.filter((t) => !allRemovedIds.has(t.cardId))
+      let newBottomActive = s.focusModeActiveBottomTabId
+      if (newBottomActive && !newBottomTabs.find((t) => t.id === newBottomActive)) {
+        newBottomActive = newBottomTabs[0]?.id || null
+      }
+
+      // Clean up groups — remove tabs for cleaned cards, dissolve nearly-empty groups
+      const newGroups = { ...s.groups }
+      for (const [gid, group] of Object.entries(newGroups)) {
+        const filteredTabs = group.tabs.filter((t) => !cardIdsToRemove.has(t.cardId))
+        if (filteredTabs.length <= 1) {
+          delete newGroups[gid]
+        } else if (filteredTabs.length !== group.tabs.length) {
+          newGroups[gid] = {
+            ...group,
+            tabs: filteredTabs,
+            activeTabIndex: Math.min(group.activeTabIndex, filteredTabs.length - 1),
+          }
+        }
+      }
+
+      return {
+        cards: newCards,
+        orchestrators: newOrchestrators,
+        connections: newConnections,
+        groups: newGroups,
+        focusModeBottomTabs: newBottomTabs,
+        focusModeActiveBottomTabId: newBottomActive,
+        selectedCardId: allRemovedIds.has(s.selectedCardId ?? '') ? null : s.selectedCardId,
+      }
+    })
+  },
 })
 
 // ─── Internal Helpers (not exported on slice, use get/set directly) ───
@@ -880,14 +1315,20 @@ function spawnDevForPhase(
   const phase = orch.phases.find((p) => p.id === phaseId)
   if (!phase) return
 
+  // Capture baseline snapshot before phase starts
+  const project = orch.projectId ? state.projects[orch.projectId] : null
+  const projectPath = project?.path || '~'
+  if (projectPath !== '~') {
+    window.api.workflow.capturePhaseBaseline(projectPath, orch.workflowId, phase.index, phase.files).catch((err: Error) => {
+      console.warn('[orchestrator] Failed to capture phase baseline:', err.message)
+    })
+  }
+
   // Fan-out: spawn multiple sub-agents instead of single dev
   if (phase.subAgents.length > 0) {
     spawnSubAgentsForPhase(get, set, orchestratorId, phaseId, retryFeedback)
     return
   }
-
-  const project = orch.projectId ? state.projects[orch.projectId] : null
-  const projectPath = project?.path || '~'
 
   const template: AgentTemplate = {
     id: `orch-dev-${phase.id}`,
@@ -904,7 +1345,7 @@ function spawnDevForPhase(
   }
 
   const devPrompt = buildDevPrompt(phase, orch.rawPlan, projectPath, retryFeedback)
-  const spawnPos = getSpawnPosition(orch, phase.index, false)
+  const spawnPos = getSpawnPosition(orch, phase.index, false, state.cards)
 
   const wireUpDevCard = (cardId: string) => {
     set((s) => {
@@ -1081,7 +1522,7 @@ function spawnReviewerForPhase(
     maxTurns: 20,
   }
 
-  const spawnPos = getSpawnPosition(orch, phase.index, true)
+  const spawnPos = getSpawnPosition(orch, phase.index, true, state.cards)
 
   // Build review prompt: fan-out aggregates all sub-agent messages, single-dev uses devCardId
   let reviewPrompt: string
@@ -1266,6 +1707,7 @@ function scheduleWorkflowSave(get: () => OrbiterStore, orchestratorId: string): 
     const normalizeOrchStatus = (s: OrchestratorEntry['status']) =>
       s === 'running' ? 'paused' as const
         : (s === 'analyzing' || s === 'strategy-review') ? 'idle' as const
+        : (s === 'recovery-analyzing' || s === 'recovery-review') ? 'error' as const
         : s
 
     const data = {
@@ -1318,7 +1760,6 @@ function spawnSubAgentsForPhase(
 
   const project = orch.projectId ? state.projects[orch.projectId] : null
   const projectPath = project?.path || '~'
-  const COLLAPSED_ROW_HEIGHT = 84 // ~72px ticker (3-row grid + controls) + 12px gap
 
   // On retry, reset sub-agent statuses and unwatch old cards
   if (retryFeedback) {
@@ -1374,9 +1815,9 @@ function spawnSubAgentsForPhase(
 
     const devPrompt = buildSubAgentDevPrompt(phase, subAgent, orch.rawPlan, projectPath, retryFeedback)
 
-    // Offset sub-agent cards vertically within the phase row
-    const basePos = getSpawnPosition(orch, phase.index, false)
-    const spawnPos = { x: basePos.x, y: basePos.y + i * (COLLAPSED_ROW_HEIGHT * 0.5) }
+    // Offset sub-agent cards vertically below existing orchestrator children
+    const basePos = getSpawnPosition(orch, phase.index, false, get().cards)
+    const spawnPos = { x: basePos.x, y: basePos.y + i * COLLAPSED_ROW_HEIGHT }
 
     const wireUpSubAgentCard = (cardId: string) => {
       set((s) => {
@@ -1483,7 +1924,7 @@ function spawnChildOrchestrator(
         reviewCount: parentOrch.config.reviewEnabled ? subPlan.phases.length : 0,
         maxConcurrentAgents: parentOrch.config.maxParallelSubPlans,
       },
-      costEstimate: { brainCostUsd: 0, devCostUsd: 0, reviewCostUsd: 0, totalCostUsd: 0, breakdown: [] },
+      costEstimate: { brainCostUsd: 0, devCostRange: { low: 0, high: 0 }, reviewCostRange: { low: 0, high: 0 }, totalCostRange: { low: 0, high: 0 }, breakdown: [] },
       timeEstimate: { estimatedMinutes: 0, parallelGroupEstimates: [] },
       brainReasoning: `Sub-plan of monolith workflow: ${subPlan.title}`,
     }

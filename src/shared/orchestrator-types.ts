@@ -21,6 +21,8 @@ export type OrchestratorStatus =
   | 'paused'
   | 'completed'
   | 'error'
+  | 'recovery-analyzing'
+  | 'recovery-review'
 
 export type ReviewVerdict = 'pass' | 'fail' | 'pass-with-notes'
 
@@ -92,6 +94,9 @@ export type ActivityLogEntryType =
   | 'subagent-completed'
   | 'subplan-started'
   | 'subplan-completed'
+  | 'retry-from-error'
+  | 'recovery-analyzing'
+  | 'recovery-strategy'
 
 export interface ActivityLogEntry {
   id: string
@@ -114,6 +119,49 @@ export interface SubPlanDefinition {
   phases: StrategyPhase[]
 }
 
+export type ImportantIndicatorType =
+  | 'database-migration'
+  | 'api-key'
+  | 'destructive-operation'
+  | 'external-service'
+  | 'breaking-change'
+
+export interface ImportantIndicator {
+  type: ImportantIndicatorType
+  description: string
+  severity: 'info' | 'warning' | 'critical'
+}
+
+export interface CompletedPhaseSummary {
+  phaseId: string
+  title: string
+  status: 'done' | 'skipped'
+  devCostUsd: number
+  reviewCostUsd: number
+}
+
+export interface ErrorPhaseSummary {
+  phaseId: string
+  title: string
+  retryCount: number
+  maxRetries: number
+  lastReviewFeedback: string | null
+  escalationReason: string | null
+}
+
+export interface RecoveryStrategy {
+  completedPhases: CompletedPhaseSummary[]
+  errorContext: ErrorPhaseSummary[]
+  recoveryPhases: StrategyPhase[]
+  parallelGroups: ParallelGroup[]
+  agentManifest: AgentManifest
+  costEstimate: CostEstimate
+  timeEstimate: TimeEstimate
+  importantIndicators: ImportantIndicator[]
+  brainReasoning: string
+  costSpentSoFar: number
+}
+
 export interface OrchestratorEntry {
   id: string
   label: string
@@ -134,6 +182,7 @@ export interface OrchestratorEntry {
   visible: boolean
   subPlans: SubPlanDefinition[]
   parentOrchestratorId: string | null
+  recoveryStrategy: RecoveryStrategy | null
 }
 
 export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = {
@@ -187,19 +236,24 @@ export interface AgentManifest {
   maxConcurrentAgents: number
 }
 
+export interface CostRange {
+  low: number   // optimistic: first-try success, 0.8x multiplier
+  high: number  // pessimistic: max retries, 1.3x + retry overhead
+}
+
 export interface CostBreakdownEntry {
   label: string
   model: string
   estimatedInputTokens: number
   estimatedOutputTokens: number
-  costUsd: number
+  costRange: CostRange
 }
 
 export interface CostEstimate {
   brainCostUsd: number
-  devCostUsd: number
-  reviewCostUsd: number
-  totalCostUsd: number
+  devCostRange: CostRange
+  reviewCostRange: CostRange
+  totalCostRange: CostRange
   breakdown: CostBreakdownEntry[]
 }
 

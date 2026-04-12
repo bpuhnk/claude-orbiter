@@ -765,43 +765,82 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
 
   dismissCard: (cardId) => {
     const card = get().cards[cardId]
-    if (card?.engineType === 'sdk' && card.engineId) {
-      window.api.sdkDestroy(card.engineId).catch(() => {})
-      const cleanup = sdkEventCleanups.get(cardId)
-      if (cleanup) { cleanup(); sdkEventCleanups.delete(cardId) }
-    } else if (card?.engineType === 'sdk') {
-      const cleanup = sdkEventCleanups.get(cardId)
-      if (cleanup) { cleanup(); sdkEventCleanups.delete(cardId) }
-    } else if (card?.processId && (card.status === 'running' || card.status === 'spawning')) {
-      window.api.stopClaude(card.processId)
+    if (!card) return
+
+    // Collect ALL descendant cards (children, their children, etc.) via BFS
+    const allDescendants = new Set<string>()
+    const queue = [...(card.childCardIds || [])]
+    const cards = get().cards
+    const connections = get().connections
+    while (queue.length > 0) {
+      const cid = queue.pop()!
+      if (allDescendants.has(cid)) continue
+      allDescendants.add(cid)
+      const child = cards[cid]
+      if (child) {
+        for (const grandchildId of child.childCardIds || []) queue.push(grandchildId)
+      }
+      // Also follow outgoing connections from this card
+      for (const conn of connections) {
+        if (conn.source === cid && !allDescendants.has(conn.target) && cards[conn.target]) {
+          queue.push(conn.target)
+        }
+      }
     }
 
-    // If this planner card is linked to an invisible orchestrator, dismiss it too
-    if (card?.orchestratorId) {
-      const dismissOrchestrator = get().dismissOrchestrator
-      if (dismissOrchestrator) dismissOrchestrator(card.orchestratorId)
+    // Stop processes and clean up SDK for this card and all descendants
+    const allCardIds = [cardId, ...allDescendants]
+    for (const cid of allCardIds) {
+      const c = get().cards[cid]
+      if (!c) continue
+      if (c.engineType === 'sdk' && c.engineId) {
+        window.api.sdkDestroy(c.engineId).catch(() => {})
+        const cleanup = sdkEventCleanups.get(cid)
+        if (cleanup) { cleanup(); sdkEventCleanups.delete(cid) }
+      } else if (c.engineType === 'sdk') {
+        const cleanup = sdkEventCleanups.get(cid)
+        if (cleanup) { cleanup(); sdkEventCleanups.delete(cid) }
+      } else if (c.processId && (c.status === 'running' || c.status === 'spawning')) {
+        window.api.stopClaude(c.processId)
+      }
+    }
+
+    // Dismiss linked orchestrators for this card and all descendants
+    for (const cid of allCardIds) {
+      const c = get().cards[cid]
+      if (c?.orchestratorId) {
+        const dismissOrchestrator = get().dismissOrchestrator
+        if (dismissOrchestrator) dismissOrchestrator(c.orchestratorId)
+      }
     }
 
     set((state) => {
       const card = state.cards[cardId]
       if (!card) return state
       const newCards = { ...state.cards }
+
+      // Remove this card from its parent's childCardIds
       if (card.parentCardId && newCards[card.parentCardId]) {
         newCards[card.parentCardId] = {
           ...newCards[card.parentCardId],
           childCardIds: newCards[card.parentCardId].childCardIds.filter((id) => id !== cardId),
         }
       }
+
+      // Delete this card and all descendants
       delete newCards[cardId]
-      const newConnections = state.connections.filter((c) => c.source !== cardId && c.target !== cardId)
-      const newBottomTabs = state.focusModeBottomTabs.filter((t) => t.cardId !== cardId)
+      for (const cid of allDescendants) delete newCards[cid]
+
+      const removedIds = new Set([cardId, ...allDescendants])
+      const newConnections = state.connections.filter((c) => !removedIds.has(c.source) && !removedIds.has(c.target))
+      const newBottomTabs = state.focusModeBottomTabs.filter((t) => !removedIds.has(t.cardId))
       let newBottomActive = state.focusModeActiveBottomTabId
       if (newBottomActive && !newBottomTabs.find((t) => t.id === newBottomActive)) {
         newBottomActive = newBottomTabs[0]?.id || null
       }
       return {
         cards: newCards, connections: newConnections,
-        selectedCardId: state.selectedCardId === cardId ? null : state.selectedCardId,
+        selectedCardId: removedIds.has(state.selectedCardId ?? '') ? null : state.selectedCardId,
         focusModeBottomTabs: newBottomTabs, focusModeActiveBottomTabId: newBottomActive,
       }
     })

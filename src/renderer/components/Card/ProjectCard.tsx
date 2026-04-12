@@ -322,6 +322,18 @@ export function ProjectCard({ id }: NodeProps) {
     !inGroup ? Object.values(s.editors).find((e) => e.dockedTo?.targetId === id && e.dockedTo.side === 'right') || null : null
   )
 
+  // Count cleanable agent cards + orchestrators for this project
+  const cleanableCount = useOrbiterStore((s) => {
+    let count = 0
+    for (const conn of s.connections) {
+      if (conn.source === id && s.cards[conn.target]) count++
+    }
+    for (const orch of Object.values(s.orchestrators)) {
+      if (orch.projectId === id) count++
+    }
+    return count
+  })
+
   const isTutorial = project?.isTutorial ?? false
   const scale = useNodeScale(id)
 
@@ -715,6 +727,52 @@ export function ProjectCard({ id }: NodeProps) {
             </>
           )}
         </HeaderDropdown>
+
+        {cleanableCount > 0 && (
+          <HeaderDropdown
+            title="Clean up agents"
+            icon={
+              <span className="flex items-center gap-[0.25em]">
+                <svg viewBox="0 0 16 16" fill="none" className="w-[0.75em] h-[0.75em]" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 13L7 3" />
+                  <path d="M5 13h6" />
+                  <path d="M7 3c0 0 1.5-1 3-1s2.5 1 3 2c.5 1-.5 2-2 2.5S7.5 7 7 9" />
+                </svg>
+                <span>Clean</span>
+                <span className="ml-[0.0625em] px-[0.25em] py-[0.0625em] text-[0.75em] bg-theme-muted/20 text-theme-muted rounded-full min-w-[1.25em] text-center leading-tight">
+                  {cleanableCount}
+                </span>
+              </span>
+            }
+          >
+            {(close) => (
+              <>
+                <DropdownLabel label="Clean Up" />
+                <DropdownItem
+                  onClick={() => { close(); useOrbiterStore.getState().cleanupProjectAgents(id, 'completed') }}
+                  label="Clean completed"
+                  icon={
+                    <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="8" cy="8" r="6" />
+                      <path d="M5.5 8l2 2 3.5-4" />
+                    </svg>
+                  }
+                />
+                <DropdownSeparator />
+                <DropdownItem
+                  onClick={() => { close(); useOrbiterStore.getState().cleanupProjectAgents(id, 'all') }}
+                  label="Clean all agents"
+                  accent
+                  icon={
+                    <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M4 4l8 8M12 4l-8 8" />
+                    </svg>
+                  }
+                />
+              </>
+            )}
+          </HeaderDropdown>
+        )}
       </div>
 
       {!collapsed && (

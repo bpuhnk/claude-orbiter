@@ -511,6 +511,36 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     return readContextFile(projectPath, workflowId, filename)
   })
 
+  ipcMain.handle('workflow:capture-phase-baseline', async (_event, projectPath: string, workflowId: string, phaseIndex: number, phaseFiles: string[]) => {
+    const { capturePhaseBaseline } = await import('./workflow-manager')
+    await capturePhaseBaseline(projectPath, workflowId, phaseIndex, phaseFiles)
+  })
+
+  ipcMain.handle('workflow:capture-phase-failure', async (_event, projectPath: string, workflowId: string, phaseIndex: number) => {
+    const { capturePhaseFailure } = await import('./workflow-manager')
+    await capturePhaseFailure(projectPath, workflowId, phaseIndex)
+  })
+
+  ipcMain.handle('workflow:archive', async (_event, projectPath: string, workflowId: string) => {
+    const { archiveWorkflow } = await import('./workflow-manager')
+    await archiveWorkflow(projectPath, workflowId)
+  })
+
+  ipcMain.handle('workflow:read-index', async (_event, projectPath: string) => {
+    const { readWorkflowIndex } = await import('./workflow-manager')
+    return readWorkflowIndex(projectPath)
+  })
+
+  ipcMain.handle('workflow:update-index', async (_event, projectPath: string, entry: import('./workflow-manager').WorkflowIndexEntry) => {
+    const { updateWorkflowIndex } = await import('./workflow-manager')
+    await updateWorkflowIndex(projectPath, entry)
+  })
+
+  ipcMain.handle('workflow:remove-from-index', async (_event, projectPath: string, workflowId: string) => {
+    const { removeFromWorkflowIndex } = await import('./workflow-manager')
+    await removeFromWorkflowIndex(projectPath, workflowId)
+  })
+
   // ─── Skills ───
 
   ipcMain.handle('skills:load', async (_event, name: string, projectPath?: string) => {

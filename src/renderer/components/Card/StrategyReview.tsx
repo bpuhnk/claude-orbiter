@@ -2,7 +2,7 @@
 // Displayed in OrchestratorCard when status === 'strategy-review'.
 // Shows phase DAG, agent manifest, cost/time estimates, approve/reject buttons.
 
-import type { ExecutionStrategy } from '../../../shared/orchestrator-types'
+import type { CostRange, ExecutionStrategy } from '../../../shared/orchestrator-types'
 
 interface StrategyReviewProps {
   strategy: ExecutionStrategy
@@ -111,19 +111,19 @@ export function StrategyReview({ strategy, onApprove, onReject }: StrategyReview
             label="Brain"
             count={agentManifest.brainCount}
             model={shortModel(agentManifest.brainModel)}
-            cost={costEstimate.brainCostUsd}
+            costRange={{ low: costEstimate.brainCostUsd, high: costEstimate.brainCostUsd }}
           />
           <ManifestRow
             label="Dev"
             count={agentManifest.devCount}
             model={shortModel(agentManifest.devModel)}
-            cost={costEstimate.devCostUsd}
+            costRange={costEstimate.devCostRange}
           />
           <ManifestRow
             label="Reviewer"
             count={agentManifest.reviewCount}
             model={shortModel(agentManifest.reviewModel)}
-            cost={costEstimate.reviewCostUsd}
+            costRange={costEstimate.reviewCostRange}
           />
           <div className="flex items-center justify-between text-[9px] text-theme-faint pt-0.5">
             <span>Max concurrent: {agentManifest.maxConcurrentAgents}</span>
@@ -136,7 +136,7 @@ export function StrategyReview({ strategy, onApprove, onReject }: StrategyReview
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <span className="text-[10px] text-theme-primary font-medium">
-              Est. Cost: ~${costEstimate.totalCostUsd.toFixed(2)}
+              Est. Cost: {formatCostRange(costEstimate.totalCostRange)}
             </span>
             <span className="text-theme-faint">&middot;</span>
             <span className="text-[10px] text-theme-primary font-medium">
@@ -179,17 +179,22 @@ export function StrategyReview({ strategy, onApprove, onReject }: StrategyReview
   )
 }
 
-function ManifestRow({ label, count, model, cost }: {
-  label: string; count: number; model: string; cost: number
+function ManifestRow({ label, count, model, costRange }: {
+  label: string; count: number; model: string; costRange: CostRange
 }) {
   return (
     <div className="flex items-center justify-between text-[10px]">
       <span className="text-theme-muted">
         {label}: <span className="text-theme-primary font-medium">{count}x {model}</span>
       </span>
-      <span className="text-theme-faint font-mono">${cost.toFixed(2)}</span>
+      <span className="text-theme-faint font-mono">{formatCostRange(costRange)}</span>
     </div>
   )
+}
+
+function formatCostRange(range: CostRange): string {
+  if (Math.abs(range.low - range.high) < 0.01) return `~$${range.low.toFixed(2)}`
+  return `~$${range.low.toFixed(2)} - $${range.high.toFixed(2)}`
 }
 
 function shortModel(model: string): string {

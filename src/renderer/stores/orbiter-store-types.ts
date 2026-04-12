@@ -325,6 +325,11 @@ export interface OrchestratorSlice {
   _onSubAgentCompleted: (orchestratorId: string, phaseId: string, subAgentId: string) => void
   _advanceMonolithWorkflow: (orchestratorId: string) => void
   _onChildOrchestratorCompleted: (parentOrchId: string, subPlanId: string) => void
+  quickRetry: (orchestratorId: string) => void
+  retryWithRecovery: (orchestratorId: string) => void
+  approveRecoveryStrategy: (orchestratorId: string) => void
+  rejectRecoveryStrategy: (orchestratorId: string) => void
+  cleanupProjectAgents: (projectId: string, mode: 'completed' | 'all') => void
 }
 
 // ─── Composed Store Type ───

@@ -11,6 +11,7 @@ import { CardHandles } from './CardHandles'
 import { ResizeGrip } from './ResizeGrip'
 import { PhaseRow } from './PhaseRow'
 import { StrategyReview } from './StrategyReview'
+import { RecoveryStrategyReview } from './RecoveryStrategyReview'
 import type { OrchestratorEntry } from '../../../shared/orchestrator-types'
 
 export function OrchestratorCard({ id }: NodeProps) {
@@ -23,6 +24,10 @@ export function OrchestratorCard({ id }: NodeProps) {
   const approveStrategy = useOrbiterStore((s) => s.approveStrategy)
   const rejectStrategy = useOrbiterStore((s) => s.rejectStrategy)
   const updateOrchestratorConfig = useOrbiterStore((s) => s.updateOrchestratorConfig)
+  const quickRetry = useOrbiterStore((s) => s.quickRetry)
+  const retryWithRecovery = useOrbiterStore((s) => s.retryWithRecovery)
+  const approveRecoveryStrategy = useOrbiterStore((s) => s.approveRecoveryStrategy)
+  const rejectRecoveryStrategy = useOrbiterStore((s) => s.rejectRecoveryStrategy)
 
   const [showLog, setShowLog] = useState(orch?.status !== 'completed')
   const prevStatusRef = useRef(orch?.status)
@@ -99,6 +104,18 @@ export function OrchestratorCard({ id }: NodeProps) {
               {'\u25B6'}
             </ActionButton>
           )}
+          {orch.status === 'error' && (
+            <>
+              <ActionButton onClick={() => quickRetry(id)} title="Quick Retry">
+                {'\u26A1'}
+              </ActionButton>
+              {orch.subPlans.length === 0 && (
+                <ActionButton onClick={() => retryWithRecovery(id)} title="Recovery Plan">
+                  {'\u{1F9E0}'}
+                </ActionButton>
+              )}
+            </>
+          )}
           <ActionButton onClick={() => dismissOrchestrator(id)} title="Close" danger>
             {'\u2715'}
           </ActionButton>
@@ -156,6 +173,26 @@ export function OrchestratorCard({ id }: NodeProps) {
             strategy={orch.strategy}
             onApprove={() => approveStrategy(id)}
             onReject={() => rejectStrategy(id)}
+          />
+        )}
+
+        {/* Recovery Analyzing State — Brain re-analyzing */}
+        {orch.status === 'recovery-analyzing' && (
+          <div className="flex flex-col items-center justify-center h-full px-4 text-center gap-3">
+            <div className="animate-spin text-2xl">{'\u{1F9E0}'}</div>
+            <p className="text-xs text-purple-400 font-medium">Recovery analysis...</p>
+            <p className="text-[10px] text-theme-faint">
+              Brain is analyzing the partially-modified codebase and generating a recovery plan.
+            </p>
+          </div>
+        )}
+
+        {/* Recovery Strategy Review State */}
+        {orch.status === 'recovery-review' && orch.recoveryStrategy && (
+          <RecoveryStrategyReview
+            recovery={orch.recoveryStrategy}
+            onApprove={() => approveRecoveryStrategy(id)}
+            onReject={() => rejectRecoveryStrategy(id)}
           />
         )}
 
@@ -325,6 +362,8 @@ function StatusBadge({ status }: { status: string }) {
     'paused': 'bg-orange-500/10 text-orange-400',
     'completed': 'bg-emerald-500/10 text-emerald-400',
     'error': 'bg-red-500/10 text-red-400',
+    'recovery-analyzing': 'bg-purple-500/10 text-purple-400',
+    'recovery-review': 'bg-amber-500/10 text-amber-400',
   }
   const labels: Record<string, string> = {
     'idle': 'Ready',
@@ -335,6 +374,8 @@ function StatusBadge({ status }: { status: string }) {
     'paused': 'Paused',
     'completed': 'Done',
     'error': 'Error',
+    'recovery-analyzing': 'Recovery...',
+    'recovery-review': 'Recovery Review',
   }
   return (
     <span className={`text-[9px] px-1.5 py-0.5 rounded font-medium ${colors[status] || ''}`}>

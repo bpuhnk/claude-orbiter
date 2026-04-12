@@ -393,6 +393,18 @@ const api: OrbiterAPI = {
       ipcRenderer.invoke('workflow:write-context', projectPath, workflowId, filename, content),
     readContext: (projectPath: string, workflowId: string, filename: string) =>
       ipcRenderer.invoke('workflow:read-context', projectPath, workflowId, filename),
+    capturePhaseBaseline: (projectPath: string, workflowId: string, phaseIndex: number, phaseFiles: string[]) =>
+      ipcRenderer.invoke('workflow:capture-phase-baseline', projectPath, workflowId, phaseIndex, phaseFiles),
+    capturePhaseFailure: (projectPath: string, workflowId: string, phaseIndex: number) =>
+      ipcRenderer.invoke('workflow:capture-phase-failure', projectPath, workflowId, phaseIndex),
+    archive: (projectPath: string, workflowId: string) =>
+      ipcRenderer.invoke('workflow:archive', projectPath, workflowId),
+    readIndex: (projectPath: string) =>
+      ipcRenderer.invoke('workflow:read-index', projectPath),
+    updateIndex: (projectPath: string, entry: { id: string; label: string; status: string; date: string; costUsd: number; phaseCount: number }) =>
+      ipcRenderer.invoke('workflow:update-index', projectPath, entry),
+    removeFromIndex: (projectPath: string, workflowId: string) =>
+      ipcRenderer.invoke('workflow:remove-from-index', projectPath, workflowId),
   },
 }
 
