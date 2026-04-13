@@ -125,6 +125,27 @@ function updatePhase(
   return orch.phases.map((p) => (p.id === phaseId ? { ...p, ...patch } : p))
 }
 
+/** Mark orchestrator-owned cards as 'completed' when their phase reaches a terminal state. */
+function markCardsCompleted(
+  cards: OrbiterStore['cards'],
+  ids: (string | null | undefined)[],
+): OrbiterStore['cards'] {
+  let updated = cards
+  for (const id of ids) {
+    if (id && updated[id]) updated = { ...updated, [id]: { ...updated[id], status: 'completed' } }
+  }
+  return updated
+}
+
+/** Collect all card IDs owned by a phase (dev + reviewer + sub-agents). */
+function getPhaseCardIds(phase: PhaseDefinition): (string | null | undefined)[] {
+  return [
+    phase.devCardId,
+    phase.reviewerCardId,
+    ...phase.subAgents.map((sa) => sa.devCardId),
+  ]
+}
+
 const COLLAPSED_ROW_HEIGHT = 84 // ~72px ticker (3-row grid + controls) + 12px gap
 const DEFAULT_COLLAPSED_HEIGHT = 72
 
@@ -204,7 +225,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       label: 'Orchestrator',
       plannerCardId: plannerCardId ?? null,
       projectId: resolvedProjectId,
-      status: 'waiting-for-plan',
+      status: 'configuring',
       phases: [],
       rawPlan: '',
       activityLog: [],
@@ -223,6 +244,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       subPlans: [],
       parentOrchestratorId: null,
       recoveryStrategy: null,
+      hiddenChildIds: [],
     }
 
     // Orchestrator starts invisible — brain activity renders on the planner card.
@@ -261,10 +283,19 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
     }
     if (orch.brainCardId) directChildIds.add(orch.brainCardId)
 
-    // Walk card.childCardIds and connections to collect the full descendant tree
-    const allCardIds = new Set<string>(directChildIds)
+    // Seed with cards reachable via outgoing connections from the orchestrator itself.
+    // After session restore, phase devCardId/reviewerCardId are null but connections survive,
+    // so this ensures orphaned agent cards are still collected for cleanup.
     const cards = get().cards
     const connections = get().connections
+    for (const conn of connections) {
+      if (conn.source === id && cards[conn.target]) {
+        directChildIds.add(conn.target)
+      }
+    }
+
+    // Walk card.childCardIds and connections to collect the full descendant tree
+    const allCardIds = new Set<string>(directChildIds)
     const queue = [...directChildIds]
     while (queue.length > 0) {
       const cid = queue.pop()!
@@ -325,6 +356,10 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       const { [id]: _, ...remainingOrchestrators } = s.orchestrators
       const newCards = { ...s.cards }
       for (const cardId of allCardIds) delete newCards[cardId]
+      // Clear orchestratorId on planner card so "Implement with Orchestrator" button reappears
+      if (orch.plannerCardId && newCards[orch.plannerCardId]) {
+        newCards[orch.plannerCardId] = { ...newCards[orch.plannerCardId], orchestratorId: null }
+      }
       return {
         orchestrators: remainingOrchestrators,
         cards: newCards,
@@ -341,14 +376,34 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
     const orch = get().orchestrators[orchestratorId]
     if (!orch) return
 
-    // Set status to analyzing and store raw plan
+    // Buffer the plan without starting analysis — user configures first
     set((s) => updateOrch(s, orchestratorId, {
-      status: 'analyzing',
       rawPlan: planText,
       label: extractPlanTitle(planText),
       activityLog: [
         ...orch.activityLog,
         logEntry('plan-received', `Plan received`),
+      ],
+    }))
+  },
+
+  confirmConfiguration: (orchestratorId) => {
+    const orch = get().orchestrators[orchestratorId]
+    if (!orch || !orch.rawPlan) return
+
+    // Clean up old brain card if retrying after error
+    if (orch.brainCardId) {
+      const oldBrainCard = get().cards[orch.brainCardId]
+      if (oldBrainCard) get().dismissCard(orch.brainCardId)
+    }
+    destroyBrain(orchestratorId)
+
+    // Transition to analyzing and start brain
+    set((s) => updateOrch(s, orchestratorId, {
+      status: 'analyzing',
+      brainCardId: null,
+      activityLog: [
+        ...orch.activityLog,
         logEntry('brain-analyzing', 'Brain analyzing plan...'),
       ],
     }))
@@ -361,7 +416,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
     // For SDK: the prompt is sent via invoke() after engine ready
     const setupPromise = (async () => {
       if (projectPath !== '~') {
-        await window.api.workflow.writeContext(projectPath, orch.id, 'plan.md', planText)
+        await window.api.workflow.writeContext(projectPath, orch.id, 'plan.md', orch.rawPlan)
       }
       return buildIngestPlanPrompt(orch.id, projectPath, orch.config.monolithMode)
     })()
@@ -415,21 +470,21 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       .catch((err: Error) => {
         console.warn('[Orchestrator] Brain failed:', err.message)
 
-        // Clean up: destroy brain, remove orchestrator, clear planner link so user can retry
         const freshOrch = get().orchestrators[orchestratorId]
         if (!freshOrch) return
 
-        destroyBrain(orchestratorId)
+        // Don't destroy brain card — keep it so user can read the full analysis.
+        // Brain will be cleaned up on Retry (confirmConfiguration) or Dismiss (dismissOrchestrator).
+        brainInstances.delete(orchestratorId)
         cancelWorkflowSave(orchestratorId)
 
-        const { [orchestratorId]: _, ...remainingOrchestrators } = get().orchestrators
-        set((s) => ({
-          orchestrators: remainingOrchestrators,
-          connections: s.connections.filter((c) => c.source !== orchestratorId && c.target !== orchestratorId),
-          // Clear orchestratorId on planner card so "Implement with Orchestrator" button reappears
-          ...(freshOrch.plannerCardId && s.cards[freshOrch.plannerCardId]
-            ? { cards: { ...s.cards, [freshOrch.plannerCardId]: { ...s.cards[freshOrch.plannerCardId], orchestratorId: null } } }
-            : {}),
+        // Transition to error state instead of silently removing — user can see what went wrong
+        set((s) => updateOrch(s, orchestratorId, {
+          status: 'error',
+          activityLog: [
+            ...freshOrch.activityLog,
+            logEntry('brain-error', `Brain failed: ${err.message}`),
+          ],
         }))
       })
   },
@@ -726,47 +781,62 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         }).then((summary) => {
           const freshOrch = get().orchestrators[orchestratorId]
           if (!freshOrch) return
-          set((s) => updateOrch(s, orchestratorId, {
-            status: 'completed',
-            activityLog: [
-              ...freshOrch.activityLog,
-              logEntry('brain-summary', summary),
-              logEntry('workflow-completed', 'All phases completed successfully'),
-            ],
+          set((s) => ({
+            ...updateOrch(s, orchestratorId, {
+              status: 'completed',
+              activityLog: [
+                ...freshOrch.activityLog,
+                logEntry('brain-summary', summary),
+                logEntry('workflow-completed', 'All phases completed successfully'),
+              ],
+            }),
+            cards: markCardsCompleted(s.cards, [freshOrch.plannerCardId, freshOrch.brainCardId]),
           }))
           destroyBrain(orchestratorId)
           scheduleWorkflowSave(get, orchestratorId)
           notifyOrchestratorComplete(orchestratorId)
           archiveOnComplete(get, orchestratorId)
+          if (freshOrch.config.autoCleanup) get().hideAgentCards(orchestratorId)
         }).catch(() => {
           // Brain summary failed — complete without it
           const freshOrch = get().orchestrators[orchestratorId]
           if (!freshOrch) return
-          set((s) => updateOrch(s, orchestratorId, {
-            status: 'completed',
-            activityLog: [...freshOrch.activityLog, logEntry('workflow-completed', 'All phases completed successfully')],
+          set((s) => ({
+            ...updateOrch(s, orchestratorId, {
+              status: 'completed',
+              activityLog: [...freshOrch.activityLog, logEntry('workflow-completed', 'All phases completed successfully')],
+            }),
+            cards: markCardsCompleted(s.cards, [freshOrch.plannerCardId, freshOrch.brainCardId]),
           }))
           destroyBrain(orchestratorId)
           scheduleWorkflowSave(get, orchestratorId)
           notifyOrchestratorComplete(orchestratorId)
           archiveOnComplete(get, orchestratorId)
+          if (freshOrch.config.autoCleanup) get().hideAgentCards(orchestratorId)
         })
       } else {
-        set((s) => updateOrch(s, orchestratorId, {
-          status: 'completed',
-          activityLog: [...orch.activityLog, logEntry('workflow-completed', 'All phases completed successfully')],
+        set((s) => ({
+          ...updateOrch(s, orchestratorId, {
+            status: 'completed',
+            activityLog: [...orch.activityLog, logEntry('workflow-completed', 'All phases completed successfully')],
+          }),
+          cards: markCardsCompleted(s.cards, [orch.plannerCardId, orch.brainCardId]),
         }))
         scheduleWorkflowSave(get, orchestratorId)
         notifyOrchestratorComplete(orchestratorId)
         archiveOnComplete(get, orchestratorId)
+        if (orch.config.autoCleanup) get().hideAgentCards(orchestratorId)
       }
       return
     }
 
     if (hasWorkflowError(orch.phases)) {
-      set((s) => updateOrch(s, orchestratorId, {
-        status: 'error',
-        activityLog: [...orch.activityLog, logEntry('error', 'Workflow stopped due to phase errors')],
+      set((s) => ({
+        ...updateOrch(s, orchestratorId, {
+          status: 'error',
+          activityLog: [...orch.activityLog, logEntry('error', 'Workflow stopped due to phase errors')],
+        }),
+        cards: markCardsCompleted(s.cards, [orch.plannerCardId, orch.brainCardId]),
       }))
       scheduleWorkflowSave(get, orchestratorId)
       return
@@ -809,9 +879,12 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       // Skip review — mark done and advance
       const freshOrch = get().orchestrators[orchestratorId]
       if (!freshOrch) return
-      set((s) => updateOrch(s, orchestratorId, {
-        phases: updatePhase(freshOrch, phaseId, { status: 'done', completedAt: Date.now() }),
-        activityLog: [...freshOrch.activityLog, logEntry('phase-completed', `Phase "${phase.title}" completed (review skipped)`, phaseId)],
+      set((s) => ({
+        ...updateOrch(s, orchestratorId, {
+          phases: updatePhase(freshOrch, phaseId, { status: 'done', completedAt: Date.now() }),
+          activityLog: [...freshOrch.activityLog, logEntry('phase-completed', `Phase "${phase.title}" completed (review skipped)`, phaseId)],
+        }),
+        cards: markCardsCompleted(s.cards, getPhaseCardIds(phase)),
       }))
       get()._advanceWorkflow(orchestratorId)
     }
@@ -864,9 +937,12 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       } else {
         const freshOrch = get().orchestrators[orchestratorId]
         if (!freshOrch) return
-        set((s) => updateOrch(s, orchestratorId, {
-          phases: updatePhase(freshOrch, phaseId, { status: 'done', completedAt: Date.now() }),
-          activityLog: [...freshOrch.activityLog, logEntry('phase-completed', `Phase "${phase.title}" completed (review skipped)`, phaseId)],
+        set((s) => ({
+          ...updateOrch(s, orchestratorId, {
+            phases: updatePhase(freshOrch, phaseId, { status: 'done', completedAt: Date.now() }),
+            activityLog: [...freshOrch.activityLog, logEntry('phase-completed', `Phase "${phase.title}" completed (review skipped)`, phaseId)],
+          }),
+          cards: markCardsCompleted(s.cards, getPhaseCardIds(phase)),
         }))
         get()._advanceWorkflow(orchestratorId)
       }
@@ -881,22 +957,29 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
     // Check if all sub-plans are done
     const allDone = orch.subPlans.every((sp) => sp.status === 'completed' || sp.status === 'skipped')
     if (allDone && orch.subPlans.length > 0) {
-      set((s) => updateOrch(s, orchestratorId, {
-        status: 'completed',
-        activityLog: [...orch.activityLog, logEntry('workflow-completed', 'All sub-plans completed')],
+      set((s) => ({
+        ...updateOrch(s, orchestratorId, {
+          status: 'completed',
+          activityLog: [...orch.activityLog, logEntry('workflow-completed', 'All sub-plans completed')],
+        }),
+        cards: markCardsCompleted(s.cards, [orch.plannerCardId, orch.brainCardId]),
       }))
       destroyBrain(orchestratorId)
       scheduleWorkflowSave(get, orchestratorId)
       notifyOrchestratorComplete(orchestratorId)
       archiveOnComplete(get, orchestratorId)
+      if (orch.config.autoCleanup) get().hideAgentCards(orchestratorId)
       return
     }
 
     const hasError = orch.subPlans.some((sp) => sp.status === 'error')
     if (hasError && !orch.subPlans.some((sp) => sp.status === 'running')) {
-      set((s) => updateOrch(s, orchestratorId, {
-        status: 'error',
-        activityLog: [...orch.activityLog, logEntry('error', 'Monolith workflow stopped due to sub-plan errors')],
+      set((s) => ({
+        ...updateOrch(s, orchestratorId, {
+          status: 'error',
+          activityLog: [...orch.activityLog, logEntry('error', 'Monolith workflow stopped due to sub-plan errors')],
+        }),
+        cards: markCardsCompleted(s.cards, [orch.plannerCardId, orch.brainCardId]),
       }))
       scheduleWorkflowSave(get, orchestratorId)
       return
@@ -966,19 +1049,22 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       set((s) => {
         const freshOrch = s.orchestrators[orchestratorId]
         if (!freshOrch) return s
-        return updateOrch(s, orchestratorId, {
-          phases: updatePhase(freshOrch, phaseId, {
-            status: 'done',
-            reviewVerdict: verdict,
-            completedAt: Date.now(),
-            reviewCostUsd: reviewCost,
+        return {
+          ...updateOrch(s, orchestratorId, {
+            phases: updatePhase(freshOrch, phaseId, {
+              status: 'done',
+              reviewVerdict: verdict,
+              completedAt: Date.now(),
+              reviewCostUsd: reviewCost,
+            }),
+            activityLog: [
+              ...freshOrch.activityLog,
+              logEntry('review-verdict', `Review: ${verdict === 'pass' ? 'PASS' : 'PASS (with notes)'}`, phaseId),
+              logEntry('phase-completed', `Phase "${phase.title}" completed`, phaseId),
+            ],
           }),
-          activityLog: [
-            ...freshOrch.activityLog,
-            logEntry('review-verdict', `Review: ${verdict === 'pass' ? 'PASS' : 'PASS (with notes)'}`, phaseId),
-            logEntry('phase-completed', `Phase "${phase.title}" completed`, phaseId),
-          ],
-        })
+          cards: markCardsCompleted(s.cards, getPhaseCardIds(phase)),
+        }
       })
       scheduleWorkflowSave(get, orchestratorId)
       get()._advanceWorkflow(orchestratorId)
@@ -1002,6 +1088,32 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
           const content = (existing || '# Failure Log\n\n') + failureEntry + '\n'
           window.api.workflow.writeContext(failProject.path!, orch.workflowId, 'failure-log.md', content)
         }).catch(() => { /* best effort */ })
+      }
+
+      // Haiku escalation: if a Haiku dev failed review, escalate to Sonnet immediately
+      // Skip brain fix-instructions (failure is likely a model capability gap, not a prompt gap)
+      const isHaiku = phase.agentModel?.includes('haiku')
+      if (isHaiku && phase.retryCount < phase.maxRetries) {
+        set((s) => {
+          const freshOrch = s.orchestrators[orchestratorId]
+          if (!freshOrch) return s
+          return updateOrch(s, orchestratorId, {
+            phases: updatePhase(freshOrch, phaseId, {
+              status: 'retrying',
+              reviewVerdict: 'fail',
+              retryCount: phase.retryCount + 1,
+              agentModel: 'claude-sonnet-4-6',
+              reviewCostUsd: (phase.reviewCostUsd || 0) + reviewCost,
+            }),
+            activityLog: [
+              ...freshOrch.activityLog,
+              logEntry('review-verdict', `Review: FAIL — escalating Haiku → Sonnet`, phaseId),
+              logEntry('model-escalated', `Dev model escalated from Haiku to Sonnet`, phaseId),
+            ],
+          })
+        })
+        spawnDevForPhase(get, set, orchestratorId, phaseId, feedback)
+        return
       }
 
       if (phase.retryCount < phase.maxRetries) {
@@ -1044,18 +1156,21 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         set((s) => {
           const freshOrch = s.orchestrators[orchestratorId]
           if (!freshOrch) return s
-          return updateOrch(s, orchestratorId, {
-            phases: updatePhase(freshOrch, phaseId, {
-              status: 'error',
-              reviewVerdict: 'fail',
-              reviewCostUsd: (phase.reviewCostUsd || 0) + reviewCost,
+          return {
+            ...updateOrch(s, orchestratorId, {
+              phases: updatePhase(freshOrch, phaseId, {
+                status: 'error',
+                reviewVerdict: 'fail',
+                reviewCostUsd: (phase.reviewCostUsd || 0) + reviewCost,
+              }),
+              activityLog: [
+                ...freshOrch.activityLog,
+                logEntry('review-verdict', `Review: FAIL (max retries exhausted)`, phaseId),
+                logEntry('error', `Phase "${phase.title}" failed after ${phase.maxRetries} retries`, phaseId, feedback),
+              ],
             }),
-            activityLog: [
-              ...freshOrch.activityLog,
-              logEntry('review-verdict', `Review: FAIL (max retries exhausted)`, phaseId),
-              logEntry('error', `Phase "${phase.title}" failed after ${phase.maxRetries} retries`, phaseId, feedback),
-            ],
-          })
+            cards: markCardsCompleted(s.cards, getPhaseCardIds(phase)),
+          }
         })
 
         // Use brain for escalation decision, fall back to pause
@@ -1071,22 +1186,28 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
             const freshOrch = get().orchestrators[orchestratorId]
             if (!freshOrch) return
             if (decision.action === 'skip') {
-              set((s) => updateOrch(s, orchestratorId, {
-                phases: updatePhase(freshOrch, phaseId, { status: 'skipped' }),
-                activityLog: [
-                  ...freshOrch.activityLog,
-                  logEntry('brain-escalation', `Brain: skip phase — ${decision.reason}`, phaseId),
-                ],
+              set((s) => ({
+                ...updateOrch(s, orchestratorId, {
+                  phases: updatePhase(freshOrch, phaseId, { status: 'skipped' }),
+                  activityLog: [
+                    ...freshOrch.activityLog,
+                    logEntry('brain-escalation', `Brain: skip phase — ${decision.reason}`, phaseId),
+                  ],
+                }),
+                cards: markCardsCompleted(s.cards, getPhaseCardIds(phase)),
               }))
               scheduleWorkflowSave(get, orchestratorId)
               get()._advanceWorkflow(orchestratorId)
             } else if (decision.action === 'abort') {
-              set((s) => updateOrch(s, orchestratorId, {
-                status: 'error',
-                activityLog: [
-                  ...freshOrch.activityLog,
-                  logEntry('brain-escalation', `Brain: abort workflow — ${decision.reason}`, phaseId),
-                ],
+              set((s) => ({
+                ...updateOrch(s, orchestratorId, {
+                  status: 'error',
+                  activityLog: [
+                    ...freshOrch.activityLog,
+                    logEntry('brain-escalation', `Brain: abort workflow — ${decision.reason}`, phaseId),
+                  ],
+                }),
+                cards: markCardsCompleted(s.cards, getPhaseCardIds(phase)),
               }))
               scheduleWorkflowSave(get, orchestratorId)
             } else {
@@ -1296,6 +1417,37 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         selectedCardId: allRemovedIds.has(s.selectedCardId ?? '') ? null : s.selectedCardId,
       }
     })
+  },
+
+  hideAgentCards: (orchestratorId) => {
+    const orch = get().orchestrators[orchestratorId]
+    if (!orch) return
+
+    const idsToHide: string[] = []
+    for (const phase of orch.phases) {
+      if (phase.devCardId) idsToHide.push(phase.devCardId)
+      if (phase.reviewerCardId) idsToHide.push(phase.reviewerCardId)
+      for (const sa of phase.subAgents || []) {
+        if (sa.devCardId) idsToHide.push(sa.devCardId)
+      }
+    }
+
+    if (idsToHide.length === 0) return
+    set((s) => updateOrch(s, orchestratorId, {
+      hiddenChildIds: [...new Set([...orch.hiddenChildIds, ...idsToHide])],
+    }))
+  },
+
+  toggleCardVisibility: (orchestratorId, cardId) => {
+    const orch = get().orchestrators[orchestratorId]
+    if (!orch) return
+
+    const isHidden = orch.hiddenChildIds.includes(cardId)
+    set((s) => updateOrch(s, orchestratorId, {
+      hiddenChildIds: isHidden
+        ? orch.hiddenChildIds.filter((id) => id !== cardId)
+        : [...orch.hiddenChildIds, cardId],
+    }))
   },
 })
 
@@ -1945,6 +2097,7 @@ function spawnChildOrchestrator(
         [childId]: {
           ...freshChild,
           label: `Sub: ${subPlan.title}`,
+          status: 'strategy-review', // skip configuring — child inherits parent config
           parentOrchestratorId: parentOrchId,
           config: {
             ...parentOrch.config,

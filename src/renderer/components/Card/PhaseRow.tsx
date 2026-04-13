@@ -18,13 +18,18 @@ const STATUS_CONFIG: Record<string, { icon: string; color: string; pulse?: boole
   'skipped':        { icon: '\u23ED', color: 'text-theme-faint' },
 }
 
-export function PhaseRow({ phase, engineType, workflowId }: {
+export function PhaseRow({ phase, engineType, workflowId, orchestratorId, hiddenChildIds }: {
   phase: PhaseDefinition
   engineType?: 'sdk' | 'cli'
   workflowId?: string
+  orchestratorId?: string
+  hiddenChildIds?: string[]
 }) {
   const [expanded, setExpanded] = useState(false)
   const zoomToNode = useOrbiterStore((s) => s.zoomToNode)
+  const toggleCardVisibility = useOrbiterStore((s) => s.toggleCardVisibility)
+
+  const hiddenSet = hiddenChildIds ? new Set(hiddenChildIds) : null
 
   const cfg = STATUS_CONFIG[phase.status] || STATUS_CONFIG.pending
 
@@ -52,6 +57,18 @@ export function PhaseRow({ phase, engineType, workflowId }: {
         <span className="flex-1 truncate text-theme-primary font-medium">
           {phase.title}
         </span>
+
+        {phase.agentModel && (
+          <span className={`text-[9px] px-1 py-0.5 rounded flex-shrink-0 ${
+            phase.agentModel.includes('haiku')
+              ? 'bg-teal-500/10 text-teal-400'
+              : phase.agentModel.includes('opus')
+                ? 'bg-purple-500/10 text-purple-400'
+                : 'bg-blue-500/10 text-blue-400'
+          }`}>
+            {phase.agentModel.includes('haiku') ? 'Haiku' : phase.agentModel.includes('sonnet') ? 'Sonnet' : phase.agentModel.includes('opus') ? 'Opus' : phase.agentModel}
+          </span>
+        )}
 
         {phase.subAgents.length > 0 && (
           <span className="text-[9px] px-1 py-0.5 rounded bg-blue-500/10 text-blue-400 flex-shrink-0">
@@ -119,12 +136,15 @@ export function PhaseRow({ phase, engineType, workflowId }: {
                     <span className="text-theme-faint font-mono">{sa.files.length}f</span>
                     {sa.devCostUsd > 0 && <span className="text-theme-faint font-mono">${sa.devCostUsd.toFixed(2)}</span>}
                     {sa.devCardId && (
-                      <button
-                        onClick={(e) => { e.stopPropagation(); zoomToNode(sa.devCardId!) }}
-                        className="text-[9px] px-1 py-0.5 rounded bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 transition"
-                      >
-                        {sa.devCardId}
-                      </button>
+                      <CardVisibilityButton
+                        cardId={sa.devCardId}
+                        label={sa.devCardId}
+                        isHidden={hiddenSet?.has(sa.devCardId) ?? false}
+                        orchestratorId={orchestratorId}
+                        onZoom={zoomToNode}
+                        onToggle={toggleCardVisibility}
+                        color="blue"
+                      />
                     )}
                   </div>
                 )
@@ -144,20 +164,26 @@ export function PhaseRow({ phase, engineType, workflowId }: {
 
           <div className="flex items-center gap-2 flex-wrap">
             {phase.devCardId && (
-              <button
-                onClick={(e) => { e.stopPropagation(); zoomToNode(phase.devCardId!) }}
-                className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 transition"
-              >
-                Dev: {phase.devCardId}
-              </button>
+              <CardVisibilityButton
+                cardId={phase.devCardId}
+                label={`Dev: ${phase.devCardId}`}
+                isHidden={hiddenSet?.has(phase.devCardId) ?? false}
+                orchestratorId={orchestratorId}
+                onZoom={zoomToNode}
+                onToggle={toggleCardVisibility}
+                color="blue"
+              />
             )}
             {phase.reviewerCardId && (
-              <button
-                onClick={(e) => { e.stopPropagation(); zoomToNode(phase.reviewerCardId!) }}
-                className="text-[9px] px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 transition"
-              >
-                Reviewer: {phase.reviewerCardId}
-              </button>
+              <CardVisibilityButton
+                cardId={phase.reviewerCardId}
+                label={`Reviewer: ${phase.reviewerCardId}`}
+                isHidden={hiddenSet?.has(phase.reviewerCardId) ?? false}
+                orchestratorId={orchestratorId}
+                onZoom={zoomToNode}
+                onToggle={toggleCardVisibility}
+                color="purple"
+              />
             )}
             {engineType === 'cli' && workflowId && (
               <span className="text-[9px] px-1.5 py-0.5 rounded bg-border-subtle text-theme-faint font-mono">
@@ -176,6 +202,61 @@ function CardOutputSummary({ cardId, label, cost }: { cardId: string; label: str
   if (!messages || messages.length === 0) return null
   const text = extractLastAssistantText(messages)
   return <OutputSummary label={label} text={text} cost={cost} />
+}
+
+function CardVisibilityButton({ cardId, label, isHidden, orchestratorId, onZoom, onToggle, color }: {
+  cardId: string
+  label: string
+  isHidden: boolean
+  orchestratorId?: string
+  onZoom: (id: string) => void
+  onToggle: (orchId: string, cardId: string) => void
+  color: 'blue' | 'purple'
+}) {
+  const bg = color === 'blue' ? 'bg-blue-500/10' : 'bg-purple-500/10'
+  const text_ = color === 'blue' ? 'text-blue-400' : 'text-purple-400'
+  const hoverBg = color === 'blue' ? 'hover:bg-blue-500/20' : 'hover:bg-purple-500/20'
+
+  if (isHidden && orchestratorId) {
+    return (
+      <button
+        onClick={(e) => { e.stopPropagation(); onToggle(orchestratorId, cardId); onZoom(cardId) }}
+        className={`text-[9px] px-1.5 py-0.5 rounded ${bg} ${text_} ${hoverBg} transition flex items-center gap-1`}
+        title="Show card on canvas"
+      >
+        <svg viewBox="0 0 16 16" fill="none" className="w-2.5 h-2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5z" />
+          <circle cx="8" cy="8" r="2" />
+        </svg>
+        {label}
+      </button>
+    )
+  }
+
+  return (
+    <span className="inline-flex items-center gap-0.5">
+      <button
+        onClick={(e) => { e.stopPropagation(); onZoom(cardId) }}
+        className={`text-[9px] px-1.5 py-0.5 rounded-l ${bg} ${text_} ${hoverBg} transition`}
+      >
+        {label}
+      </button>
+      {orchestratorId && (
+        <button
+          onClick={(e) => { e.stopPropagation(); onToggle(orchestratorId, cardId) }}
+          className={`text-[9px] px-1 py-0.5 rounded-r ${bg} ${text_} ${hoverBg} transition`}
+          title="Hide card from canvas"
+        >
+          <svg viewBox="0 0 16 16" fill="none" className="w-2.5 h-2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2 2l12 12" />
+            <path d="M6.5 6.5a2 2 0 002.8 2.8" />
+            <path d="M1 8s2.5-5 7-5c1 0 1.8.2 2.5.5" />
+            <path d="M15 8s-2.5 5-7 5c-1 0-1.8-.2-2.5-.5" />
+          </svg>
+        </button>
+      )}
+    </span>
+  )
 }
 
 function OutputSummary({ label, text, cost }: { label: string; text: string | null; cost?: number }) {

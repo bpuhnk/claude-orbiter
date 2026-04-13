@@ -14,6 +14,7 @@ export type PhaseStatus =
 
 export type OrchestratorStatus =
   | 'idle'
+  | 'configuring'
   | 'waiting-for-plan'
   | 'analyzing'
   | 'strategy-review'
@@ -69,6 +70,8 @@ export interface OrchestratorConfig {
   engineType: 'sdk' | 'cli'
   monolithMode: boolean
   maxParallelSubPlans: number
+  autoCleanup: boolean
+  useAgentTeams: boolean
 }
 
 export type ActivityLogEntryType =
@@ -97,6 +100,7 @@ export type ActivityLogEntryType =
   | 'retry-from-error'
   | 'recovery-analyzing'
   | 'recovery-strategy'
+  | 'brain-error'
 
 export interface ActivityLogEntry {
   id: string
@@ -183,6 +187,7 @@ export interface OrchestratorEntry {
   subPlans: SubPlanDefinition[]
   parentOrchestratorId: string | null
   recoveryStrategy: RecoveryStrategy | null
+  hiddenChildIds: string[]
 }
 
 export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = {
@@ -196,6 +201,8 @@ export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = {
   engineType: 'sdk',
   monolithMode: false,
   maxParallelSubPlans: 2,
+  autoCleanup: false,
+  useAgentTeams: false,
 }
 
 // ─── Brain / Strategy Types ───

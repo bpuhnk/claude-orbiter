@@ -81,6 +81,9 @@ export function StrategyReview({ strategy, onApprove, onReject }: StrategyReview
                         className="px-1.5 py-0.5 rounded bg-accent/10 text-accent text-[10px]"
                       >
                         {name}{subCount > 0 && <span className="text-blue-400 ml-1">[{subCount}]</span>}
+                        <span className={`ml-1 text-[8px] ${phase?.agentModel?.includes('haiku') ? 'text-teal-400' : 'text-theme-faint'}`}>
+                          {shortModel(phase?.agentModel || '')}
+                        </span>
                       </span>
                     )
                   })}

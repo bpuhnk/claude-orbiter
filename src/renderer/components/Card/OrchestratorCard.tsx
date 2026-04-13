@@ -12,6 +12,7 @@ import { ResizeGrip } from './ResizeGrip'
 import { PhaseRow } from './PhaseRow'
 import { StrategyReview } from './StrategyReview'
 import { RecoveryStrategyReview } from './RecoveryStrategyReview'
+import { ConfigurationPanel } from './ConfigurationPanel'
 import type { OrchestratorEntry } from '../../../shared/orchestrator-types'
 
 export function OrchestratorCard({ id }: NodeProps) {
@@ -20,10 +21,8 @@ export function OrchestratorCard({ id }: NodeProps) {
   const startWorkflow = useOrbiterStore((s) => s.startWorkflow)
   const pauseWorkflow = useOrbiterStore((s) => s.pauseWorkflow)
   const resumeWorkflow = useOrbiterStore((s) => s.resumeWorkflow)
-  const receivePlan = useOrbiterStore((s) => s.receivePlan)
   const approveStrategy = useOrbiterStore((s) => s.approveStrategy)
   const rejectStrategy = useOrbiterStore((s) => s.rejectStrategy)
-  const updateOrchestratorConfig = useOrbiterStore((s) => s.updateOrchestratorConfig)
   const quickRetry = useOrbiterStore((s) => s.quickRetry)
   const retryWithRecovery = useOrbiterStore((s) => s.retryWithRecovery)
   const approveRecoveryStrategy = useOrbiterStore((s) => s.approveRecoveryStrategy)
@@ -37,8 +36,6 @@ export function OrchestratorCard({ id }: NodeProps) {
     }
     prevStatusRef.current = orch?.status
   }, [orch?.status])
-  const [showPasteInput, setShowPasteInput] = useState(false)
-  const [pasteText, setPasteText] = useState('')
 
   const onResizeEnd = useCallback(
     (s: { width: number; height: number }) => useOrbiterStore.getState().updateNodeSize(id, s),
@@ -63,14 +60,6 @@ export function OrchestratorCard({ id }: NodeProps) {
     const summaries = orch.activityLog.filter((e) => e.type === 'brain-summary')
     return summaries.length > 0 ? summaries[summaries.length - 1].message : null
   }, [isCompleted, orch.activityLog])
-
-  const handlePaste = () => {
-    if (pasteText.trim()) {
-      receivePlan(id, pasteText.trim())
-      setPasteText('')
-      setShowPasteInput(false)
-    }
-  }
 
   return (
     <div
@@ -123,7 +112,7 @@ export function OrchestratorCard({ id }: NodeProps) {
       </div>
 
       {/* Status Bar */}
-      {(orch.phases.length > 0 || orch.subPlans.length > 0 || orch.status !== 'waiting-for-plan') && (
+      {(orch.phases.length > 0 || orch.subPlans.length > 0 || (orch.status !== 'waiting-for-plan' && orch.status !== 'configuring')) && (
         <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border-subtle text-[10px] text-theme-muted flex-shrink-0">
           <span className="px-1 py-0.5 rounded bg-border-subtle text-theme-faint font-mono text-[9px]">
             {orch.config.engineType.toUpperCase()}
@@ -156,6 +145,16 @@ export function OrchestratorCard({ id }: NodeProps) {
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto min-h-0 nodrag nowheel">
+        {/* Configuration State — User configures before analysis */}
+        {orch.status === 'configuring' && (
+          <ConfigurationPanel
+            orchestratorId={id}
+            config={orch.config}
+            hasPlan={!!orch.rawPlan}
+            planText={orch.rawPlan}
+          />
+        )}
+
         {/* Analyzing State — Brain working */}
         {orch.status === 'analyzing' && (
           <div className="flex flex-col items-center justify-center h-full px-4 text-center gap-3">
@@ -196,93 +195,6 @@ export function OrchestratorCard({ id }: NodeProps) {
           />
         )}
 
-        {orch.status === 'waiting-for-plan' && !showPasteInput && (
-          <div className="flex flex-col items-center justify-center h-full px-4 text-center gap-3">
-            <span className="text-2xl">{'\u{1F4CB}'}</span>
-            <p className="text-xs text-theme-muted">Waiting for plan...</p>
-            <p className="text-[10px] text-theme-faint">
-              Click "Implement" on a Planner card, or paste a plan below.
-            </p>
-            <button
-              onClick={() => setShowPasteInput(true)}
-              className="text-[10px] px-3 py-1.5 rounded border border-dashed border-border text-theme-muted hover:text-theme-secondary hover:border-theme-muted transition"
-            >
-              Paste Plan
-            </button>
-          </div>
-        )}
-
-        {showPasteInput && (
-          <div className="p-3 space-y-2">
-            <textarea
-              value={pasteText}
-              onChange={(e) => setPasteText(e.target.value)}
-              placeholder="Paste your plan markdown here..."
-              className="w-full h-32 rounded border border-border bg-surface-base px-2 py-1.5 text-[11px] text-theme-primary placeholder:text-theme-faint resize-none focus:outline-none focus:border-accent"
-            />
-            <div className="flex gap-2 justify-end">
-              <button
-                onClick={() => { setShowPasteInput(false); setPasteText('') }}
-                className="text-[10px] px-2 py-1 rounded text-theme-muted hover:text-theme-secondary transition"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handlePaste}
-                disabled={!pasteText.trim()}
-                className="text-[10px] px-3 py-1 rounded bg-accent text-white hover:bg-accent/80 transition disabled:opacity-50"
-              >
-                Load Plan
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Config Panel — visible before workflow starts */}
-        {(orch.status === 'waiting-for-plan' || orch.status === 'idle') && (
-          <div className="border-b border-border-subtle">
-            <details>
-              <summary className="flex items-center justify-between w-full px-3 py-1.5 text-[10px] text-theme-muted hover:text-theme-secondary transition cursor-pointer">
-                <span className="font-medium">Config</span>
-              </summary>
-              <div className="px-3 pb-2 space-y-2">
-                <label className="flex items-center gap-2 text-[10px] text-theme-muted cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={orch.config.monolithMode}
-                    onChange={(e) => updateOrchestratorConfig(id, { monolithMode: e.target.checked })}
-                    className="rounded border-border accent-accent"
-                  />
-                  Monolith Mode
-                  <span className="text-[9px] text-theme-faint">(hierarchical sub-plans)</span>
-                </label>
-                {orch.config.monolithMode && (
-                  <label className="flex items-center gap-2 text-[10px] text-theme-muted pl-4">
-                    Max parallel sub-plans:
-                    <input
-                      type="number"
-                      min={1}
-                      max={5}
-                      value={orch.config.maxParallelSubPlans}
-                      onChange={(e) => updateOrchestratorConfig(id, { maxParallelSubPlans: Math.max(1, Math.min(5, parseInt(e.target.value) || 2)) })}
-                      className="w-10 px-1 py-0.5 rounded border border-border bg-surface-base text-theme-primary text-[10px] text-center"
-                    />
-                  </label>
-                )}
-                <label className="flex items-center gap-2 text-[10px] text-theme-muted cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={orch.config.reviewEnabled}
-                    onChange={(e) => updateOrchestratorConfig(id, { reviewEnabled: e.target.checked })}
-                    className="rounded border-border accent-accent"
-                  />
-                  Review enabled
-                </label>
-              </div>
-            </details>
-          </div>
-        )}
-
         {/* Sub-Plan List (monolith mode) */}
         {orch.subPlans.length > 0 && !isCompleted && (
           <div>
@@ -296,7 +208,7 @@ export function OrchestratorCard({ id }: NodeProps) {
         {orch.phases.length > 0 && !isCompleted && (
           <div>
             {orch.phases.map((phase) => (
-              <PhaseRow key={phase.id} phase={phase} engineType={orch.config.engineType} workflowId={orch.workflowId} />
+              <PhaseRow key={phase.id} phase={phase} engineType={orch.config.engineType} workflowId={orch.workflowId} orchestratorId={id} hiddenChildIds={orch.hiddenChildIds} />
             ))}
           </div>
         )}
@@ -355,6 +267,7 @@ export function OrchestratorCard({ id }: NodeProps) {
 function StatusBadge({ status }: { status: string }) {
   const colors: Record<string, string> = {
     'idle': 'bg-blue-500/10 text-blue-400',
+    'configuring': 'bg-cyan-500/10 text-cyan-400',
     'waiting-for-plan': 'bg-yellow-500/10 text-yellow-400',
     'analyzing': 'bg-purple-500/10 text-purple-400',
     'strategy-review': 'bg-amber-500/10 text-amber-400',
@@ -367,6 +280,7 @@ function StatusBadge({ status }: { status: string }) {
   }
   const labels: Record<string, string> = {
     'idle': 'Ready',
+    'configuring': 'Configure',
     'waiting-for-plan': 'Waiting',
     'analyzing': 'Analyzing',
     'strategy-review': 'Review Strategy',

@@ -816,6 +816,7 @@ function PlanFileDisplay({ input, projectPath, cardId }: { input: Record<string,
 
 function ExitPlanModeDisplay({ cardId }: { cardId: string }) {
   const cardStatus = useOrbiterStore((s) => s.cards[cardId]?.status)
+  const hasOrchestrator = useOrbiterStore((s) => !!s.cards[cardId]?.orchestratorId)
   const [submitted, setSubmitted] = useState(false)
   const disabled = submitted || cardStatus === 'running'
 
@@ -844,22 +845,52 @@ function ExitPlanModeDisplay({ cardId }: { cardId: string }) {
   const handleSendToPipeline = () => {
     if (disabled) return
     setSubmitted(true)
-    // The pipeline auto-forward will trigger when the card goes idle after the plan is finalized.
-    // Send a message to the card so it completes its turn, which triggers onCardCompleted.
     const store = useOrbiterStore.getState()
     store.addUserMessage(cardId, 'yes')
     store.sendCardMessage(cardId, 'yes')
   }
 
+  const handleOrchestrator = () => {
+    if (disabled) return
+    const store = useOrbiterStore.getState()
+    const card = store.cards[cardId]
+    if (!card) return
+
+    // Extract plan text from last assistant message (skip tool_use-only messages like ExitPlanMode)
+    let planText = ''
+    for (let i = card.messages.length - 1; i >= 0; i--) {
+      if (card.messages[i].role === 'assistant') {
+        const text = card.messages[i].content
+          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
+          .map((c) => c.text)
+          .join('\n')
+        if (text) {
+          planText = text
+          break
+        }
+      }
+    }
+    if (!planText) return
+
+    // Find project connected to this planner card
+    const parentProjectId = store.connections.find((c) => c.target === cardId && store.projects[c.source])?.source
+    const orchId = store.createOrchestrator(cardId, parentProjectId)
+    store.receivePlan(orchId, planText)
+    setSubmitted(true)
+  }
+
   const hasAutoTargets = pipelineTargets.some((t) => t.mode === 'auto')
   const targetNames = pipelineTargets.map((t) => t.label).join(', ')
+
+  // Don't show orchestrator option if one is already attached
+  const showOrchOption = !hasOrchestrator && pipelineTargets.length === 0
 
   return (
     <div className="my-[0.5em] rounded-lg border border-accent bg-accent/5 p-[0.625em]">
       <div className="text-[0.6875em] text-theme-secondary mb-[0.5em]">
         {pipelineTargets.length > 0
           ? `Plan complete. ${hasAutoTargets ? `Sending to ${targetNames}` : `Send to ${targetNames}?`}`
-          : 'Exit plan mode and start implementing?'
+          : 'Plan complete. How would you like to proceed?'
         }
       </div>
       <div className="flex gap-[0.375em] flex-wrap">
@@ -890,6 +921,19 @@ function ExitPlanModeDisplay({ cardId }: { cardId: string }) {
           </>
         ) : (
           <>
+            {showOrchOption && (
+              <button
+                disabled={disabled}
+                onClick={handleOrchestrator}
+                className={`px-[0.75em] py-[0.25em] rounded-md text-[0.6875em] border transition ${
+                  disabled
+                    ? 'border-border-subtle text-theme-faint cursor-default'
+                    : 'border-purple-500/60 text-purple-400 hover:bg-purple-500/10'
+                }`}
+              >
+                Orchestrator
+              </button>
+            )}
             <button
               disabled={disabled}
               onClick={() => handleConfirm('yes')}
@@ -899,7 +943,7 @@ function ExitPlanModeDisplay({ cardId }: { cardId: string }) {
                   : 'border-accent text-accent hover:bg-accent-subtle'
               }`}
             >
-              Yes, implement
+              Implement
             </button>
             <button
               disabled={disabled}

@@ -161,6 +161,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
             subPlans: (o.subPlans || []).map((sp) => ({ ...sp, childOrchestratorId: null, status: 'pending' as const })),
             parentOrchestratorId: o.parentOrchestratorId,
             recoveryStrategy: null,
+            hiddenChildIds: [], // agent cards don't survive session boundary
           }))
         : undefined,
       pipelineConnections: serializedPipelineConnections.length > 0 ? serializedPipelineConnections : undefined,
@@ -330,9 +331,12 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
         so.subPlans = so.subPlans ?? []
         so.parentOrchestratorId = so.parentOrchestratorId ?? null
         so.recoveryStrategy = so.recoveryStrategy ?? null
+        so.hiddenChildIds = so.hiddenChildIds ?? []
         if (so.config) {
           so.config.monolithMode = so.config.monolithMode ?? false
           so.config.maxParallelSubPlans = so.config.maxParallelSubPlans ?? 2
+          so.config.autoCleanup = so.config.autoCleanup ?? false
+          so.config.useAgentTeams = so.config.useAgentTeams ?? false
         }
         for (const p of so.phases ?? []) {
           p.subAgents = p.subAgents ?? []

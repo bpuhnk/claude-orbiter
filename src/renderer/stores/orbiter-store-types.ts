@@ -330,6 +330,9 @@ export interface OrchestratorSlice {
   approveRecoveryStrategy: (orchestratorId: string) => void
   rejectRecoveryStrategy: (orchestratorId: string) => void
   cleanupProjectAgents: (projectId: string, mode: 'completed' | 'all') => void
+  confirmConfiguration: (orchestratorId: string) => void
+  hideAgentCards: (orchestratorId: string) => void
+  toggleCardVisibility: (orchestratorId: string, cardId: string) => void
 }
 
 // ─── Composed Store Type ───

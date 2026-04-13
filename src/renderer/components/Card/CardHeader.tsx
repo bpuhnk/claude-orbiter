@@ -15,10 +15,16 @@ function formatModelName(model: string): string {
   return MODEL_DISPLAY_NAMES[model] || model.replace('claude-', '').replace(/-/g, ' ')
 }
 
-function getStatusLabel(status: string): string | null {
-  if (status === 'completed') return 'Done'
-  if (status === 'error') return 'Error'
-  if (status === 'stopped') return 'Stopped'
+function getStatusLabel(card: CardState): { text: string; className: string } | null {
+  if (card.status === 'completed') return { text: 'Done', className: 'bg-border text-theme-tertiary' }
+  if (card.status === 'error') return { text: 'Error', className: 'bg-status-error/10 text-status-error' }
+  if (card.status === 'stopped') return { text: 'Stopped', className: 'bg-border text-theme-muted' }
+  if (card.status === 'spawning') return { text: 'Starting...', className: 'bg-accent/10 text-accent animate-pulse' }
+  if (card.status === 'running') {
+    if (card.currentToolUse) return { text: card.currentToolUse.name, className: 'bg-accent/10 text-accent' }
+    if (card.streamingText) return { text: 'Writing...', className: 'bg-accent/10 text-accent' }
+    return { text: 'Thinking...', className: 'bg-accent/10 text-accent animate-pulse' }
+  }
   return null
 }
 
@@ -57,7 +63,7 @@ export function CardHeader({ card, collapsed, onToggleCollapse, onDismiss, onRen
     window.api.stopClaude(card.processId)
   }
 
-  const statusLabel = getStatusLabel(card.status)
+  const statusLabel = getStatusLabel(card)
   const isDead = card.status === 'completed' || card.status === 'error' || card.status === 'stopped'
 
   return (
@@ -92,14 +98,8 @@ export function CardHeader({ card, collapsed, onToggleCollapse, onDismiss, onRen
           </span>
         )}
         {statusLabel && (
-          <span className={`text-[0.5625em] px-[0.375em] py-[0.125em] rounded-full font-medium ${
-            card.status === 'completed'
-              ? 'bg-border text-theme-tertiary'
-              : card.status === 'error'
-                ? 'bg-status-error/10 text-status-error'
-                : 'bg-border text-theme-muted'
-          }`}>
-            {statusLabel}
+          <span className={`text-[0.5625em] px-[0.375em] py-[0.125em] rounded-full font-medium ${statusLabel.className}`}>
+            {statusLabel.text}
           </span>
         )}
       </div>

@@ -69,8 +69,27 @@ After your analysis, output a single JSON block with this structure:
 }
 ```
 
+## Model Selection Rules
+
+Default to `claude-sonnet-4-6` for all dev agents. Only assign `claude-haiku-4-5-20251001` when a phase meets ALL of the following criteria:
+
+- **Single file** — touches exactly 1 file
+- **Mechanical change** — the edit is one of:
+  - Adding/removing imports or exports
+  - Renaming a symbol (variable, function, type)
+  - Adding a field/property to an existing interface, type, or object literal
+  - Updating a config value, constant, or string literal
+  - Deleting dead/unused code
+- **No logic** — no conditionals, loops, error handling, or algorithmic reasoning required
+- **No tests** — phase does not involve writing or modifying test files
+
+If uncertain, use Sonnet. A failed Haiku attempt costs more than using Sonnet upfront due to retry overhead.
+
+When assigning Haiku, include the reason in `brainReasoning` (e.g., "phase-2 assigned Haiku: single-file import addition").
+
 ## Rules
 
+- You MUST produce at least 1 sub-plan with at least 1 phase each. If the plan is unclear, create sub-plans for the most reasonable interpretation. Never output empty arrays.
 - Sub-plan IDs must be `subplan-0`, `subplan-1`, etc. (zero-indexed)
 - Phase IDs within each sub-plan are scoped: `phase-0`, `phase-1`, etc. (reset per sub-plan)
 - `dependsOn` at the sub-plan level references other sub-plan IDs

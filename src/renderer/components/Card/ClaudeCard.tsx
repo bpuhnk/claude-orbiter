@@ -9,16 +9,11 @@ import { PinnedFiles } from './PinnedFiles'
 import { CardHandles } from './CardHandles'
 import { ResizeGrip } from './ResizeGrip'
 import { StrategyReview } from './StrategyReview'
+import { ConfigurationPanel } from './ConfigurationPanel'
 import { CardTicker } from './CardTicker'
 import { useNodeScale } from './FontScaleControl'
 
 const terminalStatuses = new Set(['completed', 'error', 'stopped'])
-
-function hasPlanReady(messages: import('../../../shared/types').ConversationMessage[]): boolean {
-  return messages.some((m) =>
-    m.role === 'assistant' && m.content.some((c) => c.type === 'tool_use' && c.name === 'ExitPlanMode')
-  )
-}
 
 export function ClaudeCard({ id }: NodeProps) {
   const card = useOrbiterStore((s) => s.cards[id])
@@ -64,7 +59,9 @@ export function ClaudeCard({ id }: NodeProps) {
   const isDead = terminalStatuses.has(card.status)
   const isSubAgent = card.parentCardId !== null
   const isCollapsed = isDead ? !expanded : expanded
+  const isConfiguringMode = linkedOrch?.status === 'configuring'
   const isBrainMode = linkedOrch && (linkedOrch.status === 'analyzing' || linkedOrch.status === 'strategy-review')
+  const isBrainError = linkedOrch?.status === 'error' && !linkedOrch.visible
 
   return (
     <div
@@ -72,7 +69,7 @@ export function ClaudeCard({ id }: NodeProps) {
       aria-label={`Claude card: ${card.label}`}
       className={`relative rounded-xl border bg-surface-card shadow-2xl shadow-black/30 transition-opacity duration-300 flex flex-col ${
         isDead && !expanded ? 'opacity-50 border-border-subtle' : 'opacity-100 border-border'
-      } ${isBrainMode ? 'ring-1 ring-purple-500/30' : ''}`}
+      } ${isConfiguringMode ? 'ring-1 ring-accent/30' : isBrainMode ? 'ring-1 ring-purple-500/30' : isBrainError ? 'ring-1 ring-red-500/30' : ''}`}
       style={{ width: size.width, minWidth: isCollapsed ? 280 : undefined, height: isCollapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
     >
       <CardHandles />
@@ -91,7 +88,7 @@ export function ClaudeCard({ id }: NodeProps) {
       ) : (
         <div className="drag-handle__claude flex-shrink-0">
           <CardHeader
-            card={{ ...card, label: isBrainMode ? `${card.label} — Orchestrating` : card.label }}
+            card={{ ...card, label: isConfiguringMode ? `${card.label} — Configure Orchestrator` : isBrainMode ? `${card.label} — Orchestrating` : isBrainError ? `${card.label} — Brain Error` : card.label }}
             collapsed={isCollapsed}
             onToggleCollapse={() => setExpanded(!expanded)}
             onDismiss={() => useOrbiterStore.getState().dismissCard(id)}
@@ -107,11 +104,29 @@ export function ClaudeCard({ id }: NodeProps) {
           <div className="flex items-center justify-center h-full text-theme-faint text-xs">
             Viewing in Focus Mode
           </div>
+        ) : isConfiguringMode ? (
+          <ConfigurationPanel
+            orchestratorId={linkedOrch.id}
+            config={linkedOrch.config}
+            hasPlan={!!linkedOrch.rawPlan}
+            planText={linkedOrch.rawPlan}
+            onCancel={() => useOrbiterStore.getState().dismissOrchestrator(linkedOrch.id)}
+          />
         ) : isBrainMode ? (
           <BrainModeContent
             orch={linkedOrch}
             onApprove={() => approveStrategy(linkedOrch.id)}
             onReject={() => rejectStrategy(linkedOrch.id)}
+          />
+        ) : isBrainError ? (
+          <BrainErrorContent
+            orch={linkedOrch}
+            onRetry={() => {
+              useOrbiterStore.getState().confirmConfiguration(linkedOrch.id)
+            }}
+            onDismiss={() => {
+              useOrbiterStore.getState().dismissOrchestrator(linkedOrch.id)
+            }}
           />
         ) : (
           <>
@@ -119,9 +134,6 @@ export function ClaudeCard({ id }: NodeProps) {
               <PinnedFiles cardId={id} pinnedFiles={card.pinnedFiles} projectPath={card.cwd} />
             )}
             <CardBody card={card} />
-            {card.status === 'idle' && hasPlanReady(card.messages) && !card.orchestratorId && (
-              <ImplementButton cardId={id} />
-            )}
             {!card.isTutorial && !isSubAgent && (card.status === 'spawning' || card.status === 'running' || card.status === 'idle' || card.status === 'error') && <CardInput card={card} />}
           </>
         )}
@@ -184,47 +196,107 @@ function BrainModeContent({ orch, onApprove, onReject }: {
   )
 }
 
-function ImplementButton({ cardId }: { cardId: string }) {
-  const card = useOrbiterStore((s) => s.cards[cardId])
-  const connections = useOrbiterStore((s) => s.connections)
-  const projects = useOrbiterStore((s) => s.projects)
-  const createOrchestrator = useOrbiterStore((s) => s.createOrchestrator)
-  const receivePlan = useOrbiterStore((s) => s.receivePlan)
-  const zoomToNode = useOrbiterStore((s) => s.zoomToNode)
+function BrainErrorContent({ orch, onRetry, onDismiss }: {
+  orch: import('../../../shared/orchestrator-types').OrchestratorEntry
+  onRetry: () => void
+  onDismiss: () => void
+}) {
+  const [showAnalysis, setShowAnalysis] = useState(true)
+  const [showLog, setShowLog] = useState(false)
+  const lastError = [...orch.activityLog].reverse().find((e) => e.type === 'brain-error')
 
-  const handleClick = () => {
-    if (!card) return
-    // Extract last assistant message that contains text (skip tool_use-only messages like ExitPlanMode)
-    let planText = ''
-    for (let i = card.messages.length - 1; i >= 0; i--) {
-      if (card.messages[i].role === 'assistant') {
-        const text = card.messages[i].content
+  // Read the brain card's messages to extract the full analysis text
+  const brainAnalysis = useOrbiterStore((s) => {
+    if (!orch.brainCardId) return null
+    const brainCard = s.cards[orch.brainCardId]
+    if (!brainCard) return null
+    for (let i = brainCard.messages.length - 1; i >= 0; i--) {
+      if (brainCard.messages[i].role === 'assistant') {
+        const texts = brainCard.messages[i].content
           .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
           .map((c) => c.text)
-          .join('\n')
-        if (text) {
-          planText = text
-          break
-        }
+        if (texts.length > 0) return texts.join('\n')
       }
     }
-    if (!planText) return
-
-    // Find project connected to this planner card
-    const parentProjectId = connections.find((c) => c.target === cardId && projects[c.source])?.source
-    const orchId = createOrchestrator(cardId, parentProjectId)
-    receivePlan(orchId, planText)
-  }
+    return null
+  })
 
   return (
-    <div className="px-3 py-2 border-t border-border-subtle flex-shrink-0">
-      <button
-        onClick={handleClick}
-        className="w-full rounded-md px-3 py-1.5 text-xs font-medium bg-accent text-white hover:bg-accent/80 transition flex items-center justify-center gap-2"
-      >
-        <span>{'\u{1F3AF}'}</span>
-        Implement with Orchestrator
-      </button>
+    <div className="flex flex-col flex-1 min-h-0">
+      {/* Error header */}
+      <div className="flex items-center gap-2 px-3 py-2 border-b border-red-500/20 bg-red-500/5">
+        <span className="text-sm">{'\u26A0\uFE0F'}</span>
+        <div className="flex-1 min-w-0">
+          <p className="text-[11px] text-red-400 font-medium">Brain Analysis Failed</p>
+          {lastError && (
+            <p className="text-[10px] text-theme-muted truncate">{lastError.message}</p>
+          )}
+        </div>
+      </div>
+
+      {/* Actions */}
+      <div className="px-3 py-2 border-b border-border-subtle flex gap-2">
+        <button
+          onClick={onRetry}
+          className="flex-1 rounded-md px-3 py-1.5 text-xs font-medium bg-accent text-white hover:bg-accent/80 transition"
+        >
+          Retry
+        </button>
+        <button
+          onClick={onDismiss}
+          className="flex-1 rounded-md px-3 py-1.5 text-xs font-medium border border-border text-theme-muted hover:text-theme-secondary hover:border-border-subtle transition"
+        >
+          Dismiss
+        </button>
+      </div>
+
+      {/* Brain's final analysis */}
+      {brainAnalysis && (
+        <div className="border-b border-border-subtle flex-1 min-h-0 flex flex-col">
+          <button
+            onClick={() => setShowAnalysis(!showAnalysis)}
+            className="flex items-center justify-between w-full px-3 py-1.5 text-[10px] text-theme-muted hover:text-theme-secondary transition"
+          >
+            <span className="font-medium">{'\u{1F9E0}'} Final Analysis</span>
+            <span>{showAnalysis ? '\u25BC' : '\u25B6'}</span>
+          </button>
+          {showAnalysis && (
+            <div className="px-3 pb-2 flex-1 min-h-0 overflow-y-auto">
+              <pre className="text-[10px] text-theme-secondary whitespace-pre-wrap break-words font-sans leading-relaxed">
+                {brainAnalysis}
+              </pre>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Activity log (collapsed by default) */}
+      {orch.activityLog.length > 0 && (
+        <div className="border-t border-border-subtle flex-shrink-0">
+          <button
+            onClick={() => setShowLog(!showLog)}
+            className="flex items-center justify-between w-full px-3 py-1.5 text-[10px] text-theme-muted hover:text-theme-secondary transition"
+          >
+            <span className="font-medium">Brain Activity</span>
+            <span>{showLog ? '\u25BC' : '\u25B6'} {orch.activityLog.length}</span>
+          </button>
+          {showLog && (
+            <div className="px-3 pb-2 max-h-[200px] overflow-y-auto">
+              {orch.activityLog.slice().reverse().map((entry) => (
+                <div key={entry.id} className="flex items-start gap-2 py-0.5">
+                  <span className="text-[9px] text-theme-faint flex-shrink-0 font-mono w-10">
+                    {new Date(entry.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                  <span className={`text-[10px] ${entry.type === 'brain-error' ? 'text-red-400' : 'text-purple-400'}`}>
+                    {entry.type === 'brain-error' ? '\u274C' : '\u{1F9E0}'} {entry.message}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
+

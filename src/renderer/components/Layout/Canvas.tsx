@@ -324,11 +324,12 @@ function CanvasInner() {
     return ids
   }, [canvasFilter, cards, connections, projects, groups])
 
-  // Hide brain cards from canvas — they're internal to the orchestrator
+  // Hide brain cards and auto-cleanup hidden cards from canvas
   const visibleCards = useMemo(() => {
     const hiddenIds = new Set<string>()
     for (const orch of Object.values(orchestrators)) {
       if (orch.brainCardId) hiddenIds.add(orch.brainCardId)
+      for (const cid of orch.hiddenChildIds || []) hiddenIds.add(cid)
     }
     if (hiddenIds.size === 0) return cards
     const filtered: typeof cards = {}
@@ -390,14 +391,15 @@ function CanvasInner() {
     useOrbiterStore.setState({ focusNodeId: null })
   }, [focusNodeId, nodes, reactFlow])
 
-  // Zoom to fit a single node when zoomToNodeId changes
+  // Zoom to fit a single node when zoomToNodeId changes.
+  // The node may not exist in `nodes` yet if it was just made visible in the same
+  // store update that set zoomToNodeId (node-sync effect hasn't run yet).
+  // In that case, leave zoomToNodeId set so this effect re-fires once nodes updates.
+  // A timeout clears stale requests if the node never materialises.
   useEffect(() => {
     if (!zoomToNodeId) return
     const node = nodes.find((n) => n.id === zoomToNodeId)
-    if (!node) {
-      useOrbiterStore.setState({ zoomToNodeId: null })
-      return
-    }
+    if (!node) return // wait for node-sync to add it; effect will re-fire when nodes changes
 
     const dim = getNodeDimensions(node.type || '')
     const w = dim.width
@@ -408,6 +410,15 @@ function CanvasInner() {
     )
     useOrbiterStore.setState({ zoomToNodeId: null })
   }, [zoomToNodeId, nodes, reactFlow])
+
+  // Safety: clear stale zoomToNodeId after 2s if the target node never appeared
+  useEffect(() => {
+    if (!zoomToNodeId) return
+    const timer = setTimeout(() => {
+      useOrbiterStore.setState((s) => s.zoomToNodeId === zoomToNodeId ? { zoomToNodeId: null } : {})
+    }, 2000)
+    return () => clearTimeout(timer)
+  }, [zoomToNodeId])
 
   // Build edges with dynamic handle selection based on current node positions
   const edges: Edge[] = useMemo(() => {
