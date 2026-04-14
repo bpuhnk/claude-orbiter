@@ -106,6 +106,12 @@ The Orchestrator's prompts are driven by composable skill files — markdown doc
 - **Brain tool restriction** — Brain uses `--tools Read,Glob,Grep` (not `--allowedTools`) to prevent permission deadlocks on non-interactive cards
 - **Error visibility** — Red error banner on OrchestratorCard displays the last error prominently, not buried in collapsed activity logs
 
+*Known limitations (to revisit):*
+- Poison pill detection relies on activity log string matching (`'crashed'`, `'crashed/OOM'`) — if message wording changes, the guard silently stops working. Planned fix: add structured `isCrash` field to log entries.
+- Model escalation chain is hardcoded to current model name substrings (`haiku`/`sonnet`/`opus`). Will need updating when model naming conventions change. Planned fix: model tier map or config-driven tiers.
+- Snapshot diffs match files by basename only — two files with the same name in different directories could match the wrong snapshot. Planned fix: store snapshots with relative paths.
+- `resetBrain()` has a theoretical race condition if two concurrent error handlers fire for the same orchestrator. In practice, the sequential phase flow prevents this. Planned fix: per-orchestrator mutex.
+
 **Markdown Export (Obsidian Integration)**
 - Export agent runs and orchestrations as structured markdown files with YAML frontmatter
 - Universal schema: `source: orbiter`, `orbiter-project`, `orbiter-parent`, `orbiter-node-type`, `orbiter-run-id`, cost/token fields
