@@ -278,8 +278,17 @@ function CanvasInner() {
         childIds.add(editor.id)
       }
     }
+    // Also hide tool sub-agents docked as side-tabs on parent cards
+    const allCards = useOrbiterStore.getState().cards
+    for (const card of Object.values(allCards)) {
+      if (card.dockedChildIds?.length > 0) {
+        for (const dockedId of card.dockedChildIds) {
+          childIds.add(dockedId)
+        }
+      }
+    }
     return { dockedChildIds: childIds, dockedChildToProject: childToProject }
-  }, [projects, connections, editors])
+  }, [projects, connections, editors, cards])
 
   // Compute which cards are inside groups
   const { groupedCardIds, cardToGroupMap } = useMemo(() => {

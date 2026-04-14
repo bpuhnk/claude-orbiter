@@ -103,6 +103,7 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       startedAt: Date.now(), completedAt: null, childCardIds: [],
       contextFiles: [], pinnedFiles: [], planMode: false,
       permissionMode: 'default', allowedTools: [], position,
+      dockedChildIds: [], activeDockedChildId: null, dockedPanelWidth: 400,
     }
 
     const newConnections = project
@@ -170,6 +171,7 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       planMode: template.planMode || false,
       permissionMode: template.permissionMode,
       allowedTools: template.tools, position,
+      dockedChildIds: [], activeDockedChildId: null, dockedPanelWidth: 400,
     }
 
     // Skip project connection for silent/orchestrator-spawned cards (they get orch→dev connections instead)
@@ -410,27 +412,26 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
           planMode: false, permissionMode: parentCard.permissionMode,
           allowedTools: tools || parentCard.allowedTools || [],
           spawnCollapsed: true,
-          position: (() => {
-            const siblings = (parentCard.childCardIds || [])
-              .map((cid) => get().cards[cid]).filter(Boolean)
-            return getZonePosition({
-              anchor: parentCard.position || { x: 100, y: 100 },
-              anchorSize: { w: 380, h: 400 },
-              direction: 'down',
-              offset: { x: 440, y: 0 },
-              cardSize: { w: 380, h: 400 },
-              siblings,
-              siblingDefaultSize: { w: 380, h: 400 },
-            })
-          })(),
+          dockedChildIds: [], activeDockedChildId: null, dockedPanelWidth: 400,
         }
 
-        set((s) => ({
-          cards: { ...s.cards, [childCardId]: childCard,
-            [cardId]: { ...s.cards[cardId], childCardIds: [...(s.cards[cardId]?.childCardIds || []), childCardId] },
-          },
-          connections: [...s.connections, { source: cardId, target: childCardId, toolUseId: `sub-${childEngineId}` }],
-        }))
+        // Dock tool sub-agent as side-tab on parent card (no canvas position or edge)
+        set((s) => {
+          const parent = s.cards[cardId]
+          if (!parent) return s
+          return {
+            cards: {
+              ...s.cards,
+              [childCardId]: childCard,
+              [cardId]: {
+                ...parent,
+                childCardIds: [...(parent.childCardIds || []), childCardId],
+                dockedChildIds: [...parent.dockedChildIds, childCardId],
+                activeDockedChildId: childCardId,
+              },
+            },
+          }
+        })
 
         const subCleanup = window.api.onSdkEvent(childEngineId, (childEvent) => {
           getStoreRef().getState().handleSdkEvent(childCardId, childEvent)
@@ -508,6 +509,7 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       planMode: pendingTemplate?.template.planMode || false,
       permissionMode: config.permissionMode || 'default',
       allowedTools: config.allowedTools || [], position,
+      dockedChildIds: [], activeDockedChildId: null, dockedPanelWidth: 400,
     }
 
     // Skip project connection for orchestrator-spawned cards (they get orch→dev connections instead)
@@ -553,12 +555,21 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
           const childCard = findCardByToolUseId(state.cards, sysEvent.tool_use_id!)
           if (!childCard) return state
           console.log(`[Store] task_notification completing card ${childCard.id} status=${sysEvent.status}`)
-          return {
-            cards: { ...state.cards, [childCard.id]: { ...state.cards[childCard.id],
+          const updates: Record<string, CardState> = {
+            [childCard.id]: { ...state.cards[childCard.id],
               status: sysEvent.status === 'completed' ? 'completed' : 'error',
               completedAt: Date.now(), currentToolUse: null, streamingText: '',
-            } }
+            },
           }
+          // Auto-switch docked panel to next running tool
+          if (childCard.parentCardId) {
+            const parent = state.cards[childCard.parentCardId]
+            if (parent && parent.activeDockedChildId === childCard.id) {
+              const nextActive = parent.dockedChildIds.find((id) => id !== childCard.id && state.cards[id]?.status === 'running') || null
+              updates[parent.id] = { ...parent, ...updates[parent.id], activeDockedChildId: nextActive }
+            }
+          }
+          return { cards: { ...state.cards, ...updates } }
         })
       }
     }
@@ -658,18 +669,26 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       contextFiles: [], pinnedFiles: [], planMode: false,
       permissionMode: parentCard.permissionMode,
       allowedTools: parentCard.allowedTools,
-      position: {
-        x: (parentCard.position?.x || 100) + (parentCard.childCardIds.length * 420),
-        y: (parentCard.position?.y || 100) + 500,
-      },
+      dockedChildIds: [], activeDockedChildId: null, dockedPanelWidth: 400,
     }
 
-    set((state) => ({
-      cards: { ...state.cards, [id]: childCard,
-        [parentCard.id]: { ...state.cards[parentCard.id], childCardIds: [...state.cards[parentCard.id].childCardIds, id] },
-      },
-      connections: [...state.connections, { source: parentCard.id, target: id, toolUseId: info.toolUseId }],
-    }))
+    // Dock CLI sub-agent as side-tab on parent card (no canvas position or edge)
+    set((state) => {
+      const parent = state.cards[parentCard.id]
+      if (!parent) return state
+      return {
+        cards: {
+          ...state.cards,
+          [id]: childCard,
+          [parentCard.id]: {
+            ...parent,
+            childCardIds: [...parent.childCardIds, id],
+            dockedChildIds: [...parent.dockedChildIds, id],
+            activeDockedChildId: id,
+          },
+        },
+      }
+    })
 
     const buffered = pendingSubAgentEvents.get(info.toolUseId)
     if (buffered) {
@@ -686,12 +705,21 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       const childCard = findCardByToolUseId(state.cards, info.toolUseId)
       console.log('[Store] Found child card:', childCard?.id, 'parentToolUseId:', childCard?.parentToolUseId)
       if (!childCard) return state
-      return {
-        cards: { ...state.cards, [childCard.id]: { ...childCard,
+      const updates: Record<string, CardState> = {
+        [childCard.id]: { ...childCard,
           status: info.status === 'completed' ? 'completed' : 'error',
           completedAt: Date.now(), currentToolUse: null, streamingText: '',
-        } }
+        },
       }
+      // Auto-switch docked panel to next running tool
+      if (childCard.parentCardId) {
+        const parent = state.cards[childCard.parentCardId]
+        if (parent && parent.activeDockedChildId === childCard.id) {
+          const nextActive = parent.dockedChildIds.find((id) => id !== childCard.id && state.cards[id]?.status === 'running') || null
+          updates[parent.id] = { ...parent, ...updates[parent.id], activeDockedChildId: nextActive }
+        }
+      }
+      return { cards: { ...state.cards, ...updates } }
     })
   },
 
@@ -963,11 +991,17 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       if (!card) return state
       const newCards = { ...state.cards }
 
-      // Remove this card from its parent's childCardIds
+      // Remove this card from its parent's childCardIds and dockedChildIds
       if (card.parentCardId && newCards[card.parentCardId]) {
+        const parent = newCards[card.parentCardId]
+        const newDockedIds = parent.dockedChildIds.filter((id) => id !== cardId)
         newCards[card.parentCardId] = {
-          ...newCards[card.parentCardId],
-          childCardIds: newCards[card.parentCardId].childCardIds.filter((id) => id !== cardId),
+          ...parent,
+          childCardIds: parent.childCardIds.filter((id) => id !== cardId),
+          dockedChildIds: newDockedIds,
+          activeDockedChildId: parent.activeDockedChildId === cardId
+            ? newDockedIds.find((id) => newCards[id]?.status === 'running') || newDockedIds[0] || null
+            : parent.activeDockedChildId,
         }
       }
 
@@ -1071,6 +1105,65 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       const card = state.cards[cardId]
       if (!card) return state
       return { cards: { ...state.cards, [cardId]: { ...card, pinnedFiles: [] } } }
+    })
+  },
+
+  selectDockedTool: (parentCardId, childCardId) => {
+    set((state) => {
+      const card = state.cards[parentCardId]
+      if (!card || !card.dockedChildIds.includes(childCardId)) return state
+      return { cards: { ...state.cards, [parentCardId]: { ...card, activeDockedChildId: childCardId } } }
+    })
+  },
+
+  collapseDockedToolPanel: (parentCardId) => {
+    set((state) => {
+      const card = state.cards[parentCardId]
+      if (!card) return state
+      return { cards: { ...state.cards, [parentCardId]: { ...card, activeDockedChildId: null } } }
+    })
+  },
+
+  undockTool: (parentCardId, childCardId) => {
+    set((state) => {
+      const card = state.cards[parentCardId]
+      const child = state.cards[childCardId]
+      if (!card || !child || !card.dockedChildIds.includes(childCardId)) return state
+
+      const newDockedIds = card.dockedChildIds.filter((id) => id !== childCardId)
+      const nextActive = card.activeDockedChildId === childCardId
+        ? newDockedIds.find((id) => state.cards[id]?.status === 'running') || newDockedIds[0] || null
+        : card.activeDockedChildId
+
+      const position = getZonePosition({
+        anchor: card.position || { x: 100, y: 100 },
+        anchorSize: { w: 380, h: 400 },
+        direction: 'down',
+        offset: { x: 440, y: 0 },
+        cardSize: { w: 380, h: 400 },
+        siblings: (card.childCardIds || [])
+          .filter((id) => !newDockedIds.includes(id) && id !== childCardId)
+          .map((id) => state.cards[id]).filter(Boolean),
+        siblingDefaultSize: { w: 380, h: 400 },
+      })
+
+      return {
+        cards: {
+          ...state.cards,
+          [parentCardId]: { ...card, dockedChildIds: newDockedIds, activeDockedChildId: nextActive },
+          [childCardId]: { ...child, position },
+        },
+        connections: [...state.connections, { source: parentCardId, target: childCardId, toolUseId: child.parentToolUseId || `sub-${child.engineId}` }],
+      }
+    })
+  },
+
+  setDockedToolPanelWidth: (parentCardId, width) => {
+    set((state) => {
+      const card = state.cards[parentCardId]
+      if (!card) return state
+      const clamped = Math.max(250, Math.min(700, width))
+      return { cards: { ...state.cards, [parentCardId]: { ...card, dockedPanelWidth: clamped } } }
     })
   },
 })

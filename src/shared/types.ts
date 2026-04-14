@@ -262,6 +262,9 @@ export interface CardState {
   isTutorial?: boolean
   orchestratorId?: string | null   // Links planner card to its orchestrator (for brain mode rendering)
   spawnCollapsed?: boolean          // Cards spawned by orchestrator default to collapsed
+  dockedChildIds: string[]          // Tool sub-agent card IDs docked as side-tabs
+  activeDockedChildId: string | null // Which docked tab is expanded (null = all collapsed)
+  dockedPanelWidth: number          // Expanded panel width (default 400, clamped 250-700)
 }
 
 export interface ConversationMessage {
@@ -670,6 +673,9 @@ export interface SerializedCard {
   orchestratorId?: string
   spawnCollapsed?: boolean
   templateId?: string
+  dockedChildIds?: string[]
+  activeDockedChildId?: string
+  dockedPanelWidth?: number
 }
 
 export interface SerializedProject {

@@ -11,6 +11,7 @@ import { ResizeGrip } from './ResizeGrip'
 import { StrategyReview } from './StrategyReview'
 import { ConfigurationPanel } from './ConfigurationPanel'
 import { CardTicker } from './CardTicker'
+import { DockedToolPanel } from './DockedToolPanel'
 import { useNodeScale } from './FontScaleControl'
 
 const terminalStatuses = new Set(['completed', 'error', 'stopped'])
@@ -63,83 +64,95 @@ export function ClaudeCard({ id }: NodeProps) {
   const isBrainMode = linkedOrch && (linkedOrch.status === 'analyzing' || linkedOrch.status === 'strategy-review')
   const isBrainError = linkedOrch?.status === 'error' && !linkedOrch.visible
 
+  const hasDockedTools = card.dockedChildIds.length > 0 && !isCollapsed
+  const panelWidth = hasDockedTools
+    ? (card.activeDockedChildId ? card.dockedPanelWidth + 32 : 32)
+    : 0
+  const totalWidth = size.width + panelWidth
+
   return (
     <div
       role="region"
       aria-label={`Claude card: ${card.label}`}
-      className={`relative rounded-xl border bg-surface-card shadow-2xl shadow-black/30 transition-opacity duration-300 flex flex-col ${
+      className={`relative rounded-xl border bg-surface-card shadow-2xl shadow-black/30 transition-opacity duration-300 flex flex-row ${
         isDead && !expanded ? 'opacity-50 border-border-subtle' : 'opacity-100 border-border'
       } ${isConfiguringMode ? 'ring-1 ring-accent/30' : isBrainMode ? 'ring-1 ring-purple-500/30' : isBrainError ? 'ring-1 ring-red-500/30' : ''}`}
-      style={{ width: size.width, minWidth: isCollapsed ? 280 : undefined, height: isCollapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
+      style={{ width: totalWidth, minWidth: isCollapsed ? 280 : undefined, height: isCollapsed ? 'auto' : size.height, fontSize: `${16 * scale}px` }}
     >
-      <CardHandles />
+      {/* Main card body */}
+      <div className="flex flex-col flex-1 min-w-0 overflow-hidden" style={{ width: size.width }}>
+        <CardHandles />
 
-      {isCollapsed ? (
-        <div className="drag-handle__claude">
-          <CardTicker
-            card={card}
-            isBrainMode={!!isBrainMode}
-            orchStatus={linkedOrch?.status}
-            onToggleCollapse={() => setExpanded(!expanded)}
-            onDismiss={() => useOrbiterStore.getState().dismissCard(id)}
-            onZoomToFit={() => useOrbiterStore.getState().zoomToNode(id)}
-          />
-        </div>
-      ) : (
-        <div className="drag-handle__claude flex-shrink-0">
-          <CardHeader
-            card={{ ...card, label: isConfiguringMode ? `${card.label} — Configure Orchestrator` : isBrainMode ? `${card.label} — Orchestrating` : isBrainError ? `${card.label} — Brain Error` : card.label }}
-            collapsed={isCollapsed}
-            onToggleCollapse={() => setExpanded(!expanded)}
-            onDismiss={() => useOrbiterStore.getState().dismissCard(id)}
-            onRename={(label) => useOrbiterStore.getState().renameNode(id, label)}
-            onZoomToFit={() => useOrbiterStore.getState().zoomToNode(id)}
-            onReset={card.templateId?.includes('planner') ? () => useOrbiterStore.getState().resetCard(id) : undefined}
-            alwaysDismissable
-          />
-        </div>
-      )}
-      <div className="nodrag nowheel flex flex-col flex-1 min-h-0 overflow-hidden" style={{ display: isCollapsed ? 'none' : undefined }}>
-        {inFocusMode ? (
-          <div className="flex items-center justify-center h-full text-theme-faint text-xs">
-            Viewing in Focus Mode
+        {isCollapsed ? (
+          <div className="drag-handle__claude">
+            <CardTicker
+              card={card}
+              isBrainMode={!!isBrainMode}
+              orchStatus={linkedOrch?.status}
+              onToggleCollapse={() => setExpanded(!expanded)}
+              onDismiss={() => useOrbiterStore.getState().dismissCard(id)}
+              onZoomToFit={() => useOrbiterStore.getState().zoomToNode(id)}
+            />
           </div>
-        ) : isConfiguringMode ? (
-          <ConfigurationPanel
-            orchestratorId={linkedOrch.id}
-            config={linkedOrch.config}
-            hasPlan={!!linkedOrch.rawPlan}
-            planText={linkedOrch.rawPlan}
-            onCancel={() => useOrbiterStore.getState().dismissOrchestrator(linkedOrch.id)}
-          />
-        ) : isBrainMode ? (
-          <BrainModeContent
-            orch={linkedOrch}
-            onApprove={() => approveStrategy(linkedOrch.id)}
-            onReject={() => rejectStrategy(linkedOrch.id)}
-          />
-        ) : isBrainError ? (
-          <BrainErrorContent
-            orch={linkedOrch}
-            onRetry={() => {
-              useOrbiterStore.getState().confirmConfiguration(linkedOrch.id)
-            }}
-            onDismiss={() => {
-              useOrbiterStore.getState().dismissOrchestrator(linkedOrch.id)
-            }}
-          />
         ) : (
-          <>
-            {card.pinnedFiles.length > 0 && (
-              <PinnedFiles cardId={id} pinnedFiles={card.pinnedFiles} projectPath={card.cwd} />
-            )}
-            <CardBody card={card} />
-            {!card.isTutorial && !isSubAgent && (card.status === 'spawning' || card.status === 'running' || card.status === 'idle' || card.status === 'error') && <CardInput card={card} />}
-          </>
+          <div className="drag-handle__claude flex-shrink-0">
+            <CardHeader
+              card={{ ...card, label: isConfiguringMode ? `${card.label} — Configure Orchestrator` : isBrainMode ? `${card.label} — Orchestrating` : isBrainError ? `${card.label} — Brain Error` : card.label }}
+              collapsed={isCollapsed}
+              onToggleCollapse={() => setExpanded(!expanded)}
+              onDismiss={() => useOrbiterStore.getState().dismissCard(id)}
+              onRename={(label) => useOrbiterStore.getState().renameNode(id, label)}
+              onZoomToFit={() => useOrbiterStore.getState().zoomToNode(id)}
+              onReset={card.templateId?.includes('planner') ? () => useOrbiterStore.getState().resetCard(id) : undefined}
+              alwaysDismissable
+            />
+          </div>
         )}
+        <div className="nodrag nowheel flex flex-col flex-1 min-h-0 overflow-hidden" style={{ display: isCollapsed ? 'none' : undefined }}>
+          {inFocusMode ? (
+            <div className="flex items-center justify-center h-full text-theme-faint text-xs">
+              Viewing in Focus Mode
+            </div>
+          ) : isConfiguringMode ? (
+            <ConfigurationPanel
+              orchestratorId={linkedOrch.id}
+              config={linkedOrch.config}
+              hasPlan={!!linkedOrch.rawPlan}
+              planText={linkedOrch.rawPlan}
+              onCancel={() => useOrbiterStore.getState().dismissOrchestrator(linkedOrch.id)}
+            />
+          ) : isBrainMode ? (
+            <BrainModeContent
+              orch={linkedOrch}
+              onApprove={() => approveStrategy(linkedOrch.id)}
+              onReject={() => rejectStrategy(linkedOrch.id)}
+            />
+          ) : isBrainError ? (
+            <BrainErrorContent
+              orch={linkedOrch}
+              onRetry={() => {
+                useOrbiterStore.getState().confirmConfiguration(linkedOrch.id)
+              }}
+              onDismiss={() => {
+                useOrbiterStore.getState().dismissOrchestrator(linkedOrch.id)
+              }}
+            />
+          ) : (
+            <>
+              {card.pinnedFiles.length > 0 && (
+                <PinnedFiles cardId={id} pinnedFiles={card.pinnedFiles} projectPath={card.cwd} />
+              )}
+              <CardBody card={card} />
+              {!card.isTutorial && !isSubAgent && (card.status === 'spawning' || card.status === 'running' || card.status === 'idle' || card.status === 'error') && <CardInput card={card} />}
+            </>
+          )}
+        </div>
+
+        {!isCollapsed && <ResizeGrip onMouseDown={onResizeStart} />}
       </div>
 
-      {!isCollapsed && <ResizeGrip onMouseDown={onResizeStart} />}
+      {/* Docked tool sub-agent panel */}
+      {hasDockedTools && <DockedToolPanel parentCardId={id} />}
     </div>
   )
 }
