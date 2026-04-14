@@ -216,11 +216,17 @@ export const createProjectSlice: StateCreator<OrbiterStore, [], [], ProjectSlice
         }
       }
 
+      // Clean up plan queue state for this project
+      const { [projectId]: _pq, ...remainingQueues } = state.planQueues
+      const queueCardId = `plan-queue-${projectId}`
+      const { [queueCardId]: _qc, ...remainingQueueCards } = state.planQueueCards
+
       return {
         projects: newProjects, cards: newCards, terminals: newTerminals,
         editors: newEditors, quickCommands: newQuickCommands, browsers: newBrowsers,
         databases: newDatabases, queryCards: newQueryCards, tableCards: newTableCards,
         connections: newConnections, groups: finalGroups,
+        planQueues: remainingQueues, planQueueCards: remainingQueueCards,
         selectedCardId: removedIds.has(state.selectedCardId || '') ? null : state.selectedCardId,
         activeEditorId: removedIds.has(state.activeEditorId || '') ? null : state.activeEditorId,
         focusModeTabs: newFocusTabs, focusModeActiveTabId: newFocusActive,

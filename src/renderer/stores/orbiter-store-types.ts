@@ -18,7 +18,7 @@ import type {
 } from '../../shared/types'
 import type { DatabaseConfig, DatabaseConnectionStatus, QueryResult } from '../../shared/database-types'
 import type { AgentTemplate } from '../../shared/agent-template-types'
-import type { OrchestratorEntry } from '../../shared/orchestrator-types'
+import type { OrchestratorEntry, PlanQueueEntry, PlanQueueCardEntry } from '../../shared/orchestrator-types'
 import type { GroupCategory } from './card-registry'
 
 // ─── Entity Interfaces ───
@@ -165,6 +165,10 @@ export interface CardSlice {
   pinFile: (cardId: string, filePath: string) => void
   unpinFile: (cardId: string, filePath: string) => void
   unpinAllFiles: (cardId: string) => void
+  selectDockedTool: (parentCardId: string, childCardId: string) => void
+  collapseDockedToolPanel: (parentCardId: string) => void
+  undockTool: (parentCardId: string, childCardId: string) => void
+  setDockedToolPanelWidth: (parentCardId: string, width: number) => void
 }
 
 export interface ProjectSlice {
@@ -312,6 +316,8 @@ export interface TutorialSlice {
 
 export interface OrchestratorSlice {
   orchestrators: Record<string, OrchestratorEntry>
+  planQueues: Record<string, PlanQueueEntry[]>
+  planQueueCards: Record<string, PlanQueueCardEntry>
   createOrchestrator: (plannerCardId?: string, projectId?: string) => string
   dismissOrchestrator: (id: string) => void
   receivePlan: (orchestratorId: string, planText: string) => void
@@ -336,6 +342,12 @@ export interface OrchestratorSlice {
   confirmConfiguration: (orchestratorId: string) => void
   hideAgentCards: (orchestratorId: string) => void
   toggleCardVisibility: (orchestratorId: string, cardId: string) => void
+  enqueuePlan: (projectId: string, orchestratorId: string, plannerCardId: string, fileManifest: string[]) => void
+  advanceQueue: (projectId: string) => void
+  runStalenessCheck: (projectId: string, entryId: string) => Promise<void>
+  startQueuedPlan: (projectId: string, entryId: string) => void
+  reorderQueue: (projectId: string, entryId: string, newPosition: number) => void
+  removeFromQueue: (projectId: string, entryId: string) => void
 }
 
 // ─── Composed Store Type ───

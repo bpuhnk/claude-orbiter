@@ -17,7 +17,7 @@ registerCardType({
   storeKey: 'groups',
 })
 
-const MAX_TABS = 5
+const MAX_TABS = 6
 
 /** Check if a group is a project group (has a projectCard tab) */
 export function isProjectGroup(group: GroupEntry): boolean {

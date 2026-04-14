@@ -18,6 +18,16 @@ interface ConfigurationPanelProps {
 export function ConfigurationPanel({ orchestratorId, config, hasPlan, planText, onCancel }: ConfigurationPanelProps) {
   const updateConfig = useOrbiterStore((s) => s.updateOrchestratorConfig)
   const confirmConfiguration = useOrbiterStore((s) => s.confirmConfiguration)
+
+  // Check if project has a running orchestrator (will queue instead of start)
+  const willQueue = useOrbiterStore((s) => {
+    const orch = s.orchestrators[orchestratorId]
+    if (!orch?.projectId) return false
+    const runningStatuses = new Set(['analyzing', 'strategy-review', 'running', 'recovery-analyzing', 'recovery-review'])
+    return Object.values(s.orchestrators).some(
+      (o) => o.projectId === orch.projectId && o.id !== orchestratorId && runningStatuses.has(o.status)
+    )
+  })
   const receivePlan = useOrbiterStore((s) => s.receivePlan)
 
   const [showPaste, setShowPaste] = useState(false)
@@ -264,8 +274,13 @@ export function ConfigurationPanel({ orchestratorId, config, hasPlan, planText, 
           disabled={!hasPlan}
           className="w-full text-[11px] px-4 py-2 rounded bg-accent text-white hover:bg-accent/80 transition font-medium disabled:opacity-40 disabled:cursor-not-allowed"
         >
-          Start Analysis {'\u25B6'}
+          {willQueue ? 'Queue for Analysis \u23F3' : 'Start Analysis \u25B6'}
         </button>
+        {willQueue && hasPlan && (
+          <p className="text-[9px] text-indigo-400/70 text-center mt-1.5">
+            Another orchestrator is running. This plan will be queued.
+          </p>
+        )}
         {!hasPlan && (
           <p className="text-[9px] text-theme-faint text-center mt-1.5">
             Load a plan to begin

@@ -155,6 +155,11 @@ export function OrchestratorCard({ id }: NodeProps) {
           />
         )}
 
+        {/* Queued State — waiting for active orchestrator to complete */}
+        {orch.status === 'queued' && (
+          <QueuedStatePanel orchestratorId={id} orch={orch} />
+        )}
+
         {/* Analyzing State — Brain working */}
         {orch.status === 'analyzing' && (
           <div className="flex flex-col items-center justify-center h-full px-4 text-center gap-3">
@@ -279,6 +284,7 @@ function StatusBadge({ status }: { status: string }) {
   const colors: Record<string, string> = {
     'idle': 'bg-blue-500/10 text-blue-400',
     'configuring': 'bg-cyan-500/10 text-cyan-400',
+    'queued': 'bg-indigo-500/10 text-indigo-400',
     'waiting-for-plan': 'bg-yellow-500/10 text-yellow-400',
     'analyzing': 'bg-purple-500/10 text-purple-400',
     'strategy-review': 'bg-amber-500/10 text-amber-400',
@@ -292,6 +298,7 @@ function StatusBadge({ status }: { status: string }) {
   const labels: Record<string, string> = {
     'idle': 'Ready',
     'configuring': 'Configure',
+    'queued': 'Queued',
     'waiting-for-plan': 'Waiting',
     'analyzing': 'Analyzing',
     'strategy-review': 'Review Strategy',
@@ -351,6 +358,118 @@ function SubPlanRow({ subPlan }: { subPlan: import('../../../shared/orchestrator
             className="text-[9px] px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 transition"
           >
             {subPlan.childOrchestratorId}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function QueuedStatePanel({ orchestratorId, orch }: { orchestratorId: string; orch: OrchestratorEntry }) {
+  const zoomToNode = useOrbiterStore((s) => s.zoomToNode)
+  const startQueuedPlan = useOrbiterStore((s) => s.startQueuedPlan)
+  const removeFromQueue = useOrbiterStore((s) => s.removeFromQueue)
+
+  // Find the queue entry for this orchestrator
+  const queueEntry = useOrbiterStore((s) => {
+    if (!orch.projectId) return null
+    const queue = s.planQueues[orch.projectId]
+    return queue?.find((e) => e.orchestratorId === orchestratorId) || null
+  })
+
+  // Find the active orchestrator's label for display
+  const activeOrchLabel = useOrbiterStore((s) => {
+    if (!orch.projectId) return null
+    const active = Object.values(s.orchestrators).find(
+      (o) => o.projectId === orch.projectId && o.id !== orchestratorId &&
+        ['analyzing', 'strategy-review', 'running', 'recovery-analyzing', 'recovery-review'].includes(o.status)
+    )
+    return active?.label || null
+  })
+
+  const isReady = queueEntry?.status === 'ready'
+  const isStale = queueEntry?.status === 'stale'
+  const position = queueEntry ? queueEntry.position + 1 : '?'
+
+  return (
+    <div className="flex flex-col gap-3 px-4 py-4">
+      {/* Queue position */}
+      <div className="flex items-center gap-2">
+        <span className="text-2xl">{isReady ? '\u2705' : isStale ? '\u26A0\uFE0F' : '\u23F3'}</span>
+        <div>
+          <p className="text-xs font-medium text-theme-primary">
+            {isReady ? 'Ready to start' : isStale ? 'Files changed since plan was written' : `Queued (#${position})`}
+          </p>
+          {!isReady && !isStale && activeOrchLabel && (
+            <p className="text-[10px] text-theme-faint">Waiting for {activeOrchLabel} to complete</p>
+          )}
+        </div>
+      </div>
+
+      {/* Config summary */}
+      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[10px] text-theme-muted px-1">
+        <span>Dev Model</span>
+        <span className="text-theme-secondary font-mono">{orch.config.devModel.split('-').slice(-2).join('-')}</span>
+        <span>Review</span>
+        <span className="text-theme-secondary">{orch.config.reviewEnabled ? 'Enabled' : 'Disabled'}</span>
+        <span>Engine</span>
+        <span className="text-theme-secondary font-mono">{orch.config.engineType.toUpperCase()}</span>
+        {orch.config.monolithMode && (
+          <>
+            <span>Mode</span>
+            <span className="text-purple-400 font-mono">Monolith</span>
+          </>
+        )}
+      </div>
+
+      {/* Staleness report */}
+      {isStale && queueEntry?.stalenessReport && (
+        <div className="rounded bg-amber-500/10 border border-amber-500/20 px-3 py-2">
+          <p className="text-[10px] text-amber-400 font-medium mb-1">
+            {queueEntry.stalenessReport.conflictingFiles.length} file(s) overlap with changes
+          </p>
+          <div className="space-y-0.5">
+            {queueEntry.stalenessReport.conflictingFiles.map((f) => (
+              <p key={f} className="text-[9px] text-amber-300/70 font-mono truncate">{f}</p>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Navigate to planner */}
+      {orch.plannerCardId && (
+        <button
+          onClick={() => zoomToNode(orch.plannerCardId!)}
+          className="text-[10px] text-accent hover:text-accent/80 transition text-left"
+        >
+          View plan in planner card &rarr;
+        </button>
+      )}
+
+      {/* Actions */}
+      <div className="flex gap-2">
+        {(isReady || isStale) && orch.projectId && queueEntry && (
+          <button
+            onClick={() => startQueuedPlan(orch.projectId!, queueEntry.id)}
+            className="flex-1 text-[11px] px-3 py-1.5 rounded bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 transition font-medium"
+          >
+            {isStale ? 'Start Anyway' : 'Start'}
+          </button>
+        )}
+        {isStale && orch.plannerCardId && (
+          <button
+            onClick={() => zoomToNode(orch.plannerCardId!)}
+            className="flex-1 text-[11px] px-3 py-1.5 rounded bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 transition font-medium"
+          >
+            Re-audit
+          </button>
+        )}
+        {orch.projectId && queueEntry && (
+          <button
+            onClick={() => removeFromQueue(orch.projectId!, queueEntry.id)}
+            className="text-[11px] px-3 py-1.5 rounded bg-red-500/10 text-red-400 hover:bg-red-500/20 transition"
+          >
+            Cancel
           </button>
         )}
       </div>

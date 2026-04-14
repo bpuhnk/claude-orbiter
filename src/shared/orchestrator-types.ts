@@ -21,6 +21,7 @@ export type OrchestratorStatus =
   | 'running'
   | 'paused'
   | 'completed'
+  | 'queued'
   | 'error'
   | 'recovery-analyzing'
   | 'recovery-review'
@@ -286,6 +287,33 @@ export interface ExecutionStrategy {
   timeEstimate: TimeEstimate
   brainReasoning: string
   subPlans?: SubPlanStrategy[]
+}
+
+// ─── Plan Queue Types ───
+
+export type PlanQueueEntryStatus = 'queued' | 'ready' | 'stale' | 'active' | 'completed'
+
+export interface PlanQueueEntry {
+  id: string
+  orchestratorId: string
+  plannerCardId: string
+  projectId: string
+  status: PlanQueueEntryStatus
+  position: number
+  fileManifest: string[]
+  stalenessReport: {
+    conflictingFiles: string[]
+    changedFiles: string[]
+  } | null
+  queuedAt: number
+  gitRef: string | null
+}
+
+export interface PlanQueueCardEntry {
+  id: string
+  projectId: string
+  position?: { x: number; y: number }
+  size?: { width: number; height: number }
 }
 
 // ─── Skills Types ───

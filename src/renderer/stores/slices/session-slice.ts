@@ -49,6 +49,9 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       templateId: card.templateId || undefined,
       orchestratorId: card.orchestratorId || undefined,
       spawnCollapsed: card.spawnCollapsed || undefined,
+      dockedChildIds: card.dockedChildIds.length > 0 ? card.dockedChildIds : undefined,
+      activeDockedChildId: card.activeDockedChildId || undefined,
+      dockedPanelWidth: card.dockedPanelWidth !== 400 ? card.dockedPanelWidth : undefined,
     }))
 
     const serializedProjects: SerializedProject[] = realProjects.map((p) => ({
@@ -167,6 +170,21 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
             hiddenChildIds: [], // agent cards don't survive session boundary
           }))
         : undefined,
+      planQueues: Object.keys(state.planQueues).length > 0
+        ? Object.fromEntries(
+            Object.entries(state.planQueues).map(([pid, entries]) => [
+              pid,
+              entries.map((e) => ({
+                ...e,
+                // Reset active entries to queued (matching orchestrator paused-on-save)
+                status: e.status === 'active' ? 'queued' as const : e.status,
+              })),
+            ])
+          )
+        : undefined,
+      planQueueCards: Object.keys(state.planQueueCards).length > 0
+        ? Object.values(state.planQueueCards).map((c) => ({ id: c.id, projectId: c.projectId }))
+        : undefined,
       pipelineConnections: serializedPipelineConnections.length > 0 ? serializedPipelineConnections : undefined,
       globalFontScale: state.globalFontScale !== 1 ? state.globalFontScale : undefined,
       fontScales: Object.keys(state.fontScales).length > 0 ? state.fontScales : undefined,
@@ -200,6 +218,9 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
         streamingText: '', currentToolUse: null, planMode: sc.planMode ?? false,
         permissionMode: sc.permissionMode ?? 'default', allowedTools: sc.allowedTools ?? [],
         pinnedFiles: sc.pinnedFiles ?? [], status: restoredStatus,
+        dockedChildIds: sc.dockedChildIds ?? [],
+        activeDockedChildId: sc.activeDockedChildId ?? null,
+        dockedPanelWidth: sc.dockedPanelWidth ?? 400,
       }
     }
 
@@ -388,12 +409,24 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
     // The position module exports cardCounter as let, we need to set it
     setCardCounter(maxCounter)
 
+    // Restore plan queues
+    const restoredPlanQueues: Record<string, import('../../../shared/orchestrator-types').PlanQueueEntry[]> =
+      (data as any).planQueues ?? {}
+    const restoredPlanQueueCards: Record<string, import('../../../shared/orchestrator-types').PlanQueueCardEntry> = {}
+    if ((data as any).planQueueCards) {
+      for (const c of (data as any).planQueueCards) {
+        restoredPlanQueueCards[c.id] = c
+      }
+    }
+
     set({
       cards, projects, terminals, quickCommands, editors, browsers,
       databases: restoredDatabases, queryCards: restoredQueryCards,
       tableCards: restoredTableCards, savedConnections: restoredSavedConnections,
       groups: restoredGroups,
       orchestrators: restoredOrchestrators,
+      planQueues: restoredPlanQueues,
+      planQueueCards: restoredPlanQueueCards,
       connections: data.connections, selectedCardId: null,
       sessionName: data.name || 'default',
       globalFontScale: data.globalFontScale ?? 1,

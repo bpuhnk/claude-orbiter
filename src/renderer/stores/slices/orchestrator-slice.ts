@@ -7,11 +7,13 @@ import type {
   OrchestratorEntry,
   PhaseDefinition,
   ActivityLogEntry,
+  SubPlanDefinition,
+  PlanQueueEntry,
+  PlanQueueCardEntry,
 } from '../../../shared/orchestrator-types'
 import { DEFAULT_ORCHESTRATOR_CONFIG } from '../../../shared/orchestrator-types'
 import { registerCardType } from '../card-registry'
 import { getRightmostEdge, NODE_GAP, incrementCardCounter } from '../lib/position'
-import type { SubPlanDefinition } from '../../../shared/orchestrator-types'
 import {
   parsePlanToPhases,
   getReadyPhases,
@@ -26,6 +28,7 @@ import {
   parseReviewVerdict,
   extractReviewFeedback,
   convertStrategyToPhases,
+  extractFiles,
 } from '../lib/workflow-engine'
 import { watchCard, watchCardReady, unwatchCard, watchOrchestrator, unwatchOrchestrator, notifyOrchestratorComplete } from '../lib/orchestrator-watcher'
 import { exportCardsForProject } from '../../lib/markdown-export'
@@ -43,6 +46,7 @@ import {
 import { estimateCost, estimateMonolithCost, estimateRecoveryCost, estimateTime } from '../lib/cost-estimator'
 import { sdkEventCleanups } from '../lib/event-processor'
 import { OrchestratorCard } from '../../components/Card/OrchestratorCard'
+import { PlanQueueCard } from '../../components/Card/PlanQueueCard'
 
 // Active brain instances — keyed by orchestratorId
 const brainInstances = new Map<string, OrchestratorBrain>()
@@ -92,6 +96,18 @@ registerCardType({
   defaultPosition: { x: 100, y: 100 },
   exists: (state, id) => !!state.orchestrators[id],
   storeKey: 'orchestrators',
+})
+
+registerCardType({
+  typeId: 'planQueueCard',
+  component: PlanQueueCard,
+  dragHandle: '.drag-handle__planQueue',
+  defaultWidth: 380,
+  defaultHeight: 400,
+  defaultPosition: { x: 100, y: 100 },
+  exists: (state, id) => !!state.planQueueCards[id],
+  storeKey: 'planQueueCards',
+  groupCategory: 'workspace',
 })
 
 // ─── Helpers ───
@@ -224,8 +240,22 @@ function getSpawnPosition(
 
 // ─── Slice ───
 
+// ─── Active orchestrator check ───
+
+const RUNNING_STATUSES = new Set(['analyzing', 'strategy-review', 'running', 'recovery-analyzing', 'recovery-review'])
+
+function projectHasRunningOrchestrator(state: OrbiterStore, projectId: string, excludeOrchId?: string): boolean {
+  return Object.values(state.orchestrators).some(
+    (o) => o.projectId === projectId && o.id !== excludeOrchId && RUNNING_STATUSES.has(o.status)
+  )
+}
+
+let queueEntryCounter = 0
+
 export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], OrchestratorSlice> = (set, get) => ({
   orchestrators: {},
+  planQueues: {},
+  planQueueCards: {},
 
   createOrchestrator: (plannerCardId, projectId) => {
     const id = `orchestrator-${incrementCardCounter()}`
@@ -389,9 +419,19 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       if (orch.plannerCardId && newCards[orch.plannerCardId]) {
         newCards[orch.plannerCardId] = { ...newCards[orch.plannerCardId], orchestratorId: null }
       }
+
+      // Clean up plan queue entry referencing this orchestrator
+      const updatedQueues = { ...s.planQueues }
+      if (orch.projectId && updatedQueues[orch.projectId]) {
+        updatedQueues[orch.projectId] = updatedQueues[orch.projectId]
+          .filter((e) => e.orchestratorId !== id)
+          .map((e, i) => ({ ...e, position: i }))
+      }
+
       return {
         orchestrators: remainingOrchestrators,
         cards: newCards,
+        planQueues: updatedQueues,
         connections: s.connections.filter((c) =>
           c.source !== id && c.target !== id &&
           !allCardIds.has(c.source) && !allCardIds.has(c.target)
@@ -419,6 +459,19 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
   confirmConfiguration: (orchestratorId) => {
     const orch = get().orchestrators[orchestratorId]
     if (!orch || !orch.rawPlan) return
+
+    // Queue check: if project has another running orchestrator, queue instead of starting.
+    // Skip if this orchestrator is already in the queue as 'active' (being started via startQueuedPlan).
+    if (orch.projectId && orch.status === 'configuring' && projectHasRunningOrchestrator(get(), orch.projectId, orchestratorId)) {
+      const existingEntry = (get().planQueues[orch.projectId] || []).find(
+        (e) => e.orchestratorId === orchestratorId && e.status === 'active'
+      )
+      if (!existingEntry) {
+        const fileManifest = extractFiles(orch.rawPlan)
+        get().enqueuePlan(orch.projectId, orchestratorId, orch.plannerCardId || '', fileManifest)
+        return
+      }
+    }
 
     // Clean up old brain card if retrying after error
     if (orch.brainCardId) {
@@ -831,6 +884,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
           notifyOrchestratorComplete(orchestratorId)
           archiveOnComplete(get, orchestratorId)
           if (freshOrch.config.autoCleanup) get().hideAgentCards(orchestratorId)
+          if (freshOrch.projectId && !freshOrch.parentOrchestratorId) get().advanceQueue(freshOrch.projectId)
         }).catch(() => {
           // Brain summary failed — complete without it
           const freshOrch = get().orchestrators[orchestratorId]
@@ -847,6 +901,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
           notifyOrchestratorComplete(orchestratorId)
           archiveOnComplete(get, orchestratorId)
           if (freshOrch.config.autoCleanup) get().hideAgentCards(orchestratorId)
+          if (freshOrch.projectId && !freshOrch.parentOrchestratorId) get().advanceQueue(freshOrch.projectId)
         })
       } else {
         set((s) => ({
@@ -860,6 +915,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         notifyOrchestratorComplete(orchestratorId)
         archiveOnComplete(get, orchestratorId)
         if (orch.config.autoCleanup) get().hideAgentCards(orchestratorId)
+        if (orch.projectId && !orch.parentOrchestratorId) get().advanceQueue(orch.projectId)
       }
       return
     }
@@ -1087,6 +1143,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       notifyOrchestratorComplete(orchestratorId)
       archiveOnComplete(get, orchestratorId)
       if (orch.config.autoCleanup) get().hideAgentCards(orchestratorId)
+      if (orch.projectId && !orch.parentOrchestratorId) get().advanceQueue(orch.projectId)
       return
     }
 
@@ -1583,6 +1640,221 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         ? orch.hiddenChildIds.filter((id) => id !== cardId)
         : [...orch.hiddenChildIds, cardId],
     }))
+  },
+
+  // ─── Plan Queue Actions ───
+
+  enqueuePlan: (projectId, orchestratorId, plannerCardId, fileManifest) => {
+    const state = get()
+    const project = state.projects[projectId]
+    const projectPath = project?.path || '~'
+    const queue = state.planQueues[projectId] || []
+
+    const entryId = `queue-entry-${++queueEntryCounter}`
+    const entry: PlanQueueEntry = {
+      id: entryId,
+      orchestratorId,
+      plannerCardId,
+      projectId,
+      status: 'queued',
+      position: queue.length,
+      fileManifest,
+      stalenessReport: null,
+      queuedAt: Date.now(),
+      gitRef: null,
+    }
+
+    // Transition orchestrator to queued status
+    set((s) => ({
+      ...updateOrch(s, orchestratorId, {
+        status: 'queued',
+        activityLog: [
+          ...(s.orchestrators[orchestratorId]?.activityLog || []),
+          logEntry('plan-received', `Queued (#${queue.length + 1}) — waiting for active orchestrator`),
+        ],
+      }),
+      planQueues: {
+        ...s.planQueues,
+        [projectId]: [...(s.planQueues[projectId] || []), entry],
+      },
+    }))
+
+    // Capture git ref asynchronously
+    if (projectPath !== '~') {
+      window.api.gitRevParse(projectPath).then(({ success, hash }) => {
+        if (!success) return
+        set((s) => {
+          const q = s.planQueues[projectId]
+          if (!q) return s
+          return {
+            planQueues: {
+              ...s.planQueues,
+              [projectId]: q.map((e) => e.id === entryId ? { ...e, gitRef: hash } : e),
+            },
+          }
+        })
+      })
+    }
+
+    // Auto-create queue card for this project's group if not exists
+    const queueCardId = `plan-queue-${projectId}`
+    if (!state.planQueueCards[queueCardId]) {
+      const queueCard: PlanQueueCardEntry = { id: queueCardId, projectId }
+      set((s) => ({
+        planQueueCards: { ...s.planQueueCards, [queueCardId]: queueCard },
+      }))
+
+      // Add to project's group
+      const groupId = state.getGroupForCard(projectId)
+      if (groupId) {
+        get().addTabToGroup(groupId, queueCardId)
+      }
+    }
+  },
+
+  advanceQueue: (projectId) => {
+    const queue = get().planQueues[projectId]
+    if (!queue || queue.length === 0) return
+
+    // Mark active entry as completed
+    const updatedQueue = queue.map((e) =>
+      e.status === 'active' ? { ...e, status: 'completed' as const } : e
+    )
+
+    // Find next queued entry
+    const next = updatedQueue
+      .filter((e) => e.status === 'queued')
+      .sort((a, b) => a.position - b.position)[0]
+
+    set((s) => ({
+      planQueues: { ...s.planQueues, [projectId]: updatedQueue },
+    }))
+
+    if (next) {
+      get().runStalenessCheck(projectId, next.id)
+    }
+  },
+
+  runStalenessCheck: async (projectId, entryId) => {
+    const state = get()
+    const queue = state.planQueues[projectId]
+    const entry = queue?.find((e) => e.id === entryId)
+    if (!entry) return
+
+    const project = state.projects[projectId]
+    const projectPath = project?.path || '~'
+
+    let changedFiles: string[] = []
+    if (entry.gitRef && projectPath !== '~') {
+      const result = await window.api.gitDiffNameOnly(projectPath, entry.gitRef)
+      if (result.success) changedFiles = result.files
+    }
+
+    const conflictingFiles = entry.fileManifest.filter((f) => changedFiles.includes(f))
+    const hasConflicts = conflictingFiles.length > 0
+    const newStatus: PlanQueueEntry['status'] = hasConflicts ? 'stale' : 'ready'
+
+    set((s) => {
+      const q = s.planQueues[projectId]
+      if (!q) return s
+      return {
+        planQueues: {
+          ...s.planQueues,
+          [projectId]: q.map((e) => e.id === entryId ? {
+            ...e,
+            status: newStatus,
+            stalenessReport: { conflictingFiles, changedFiles },
+          } : e),
+        },
+      }
+    })
+
+    // Also update orchestrator status to reflect readiness
+    const orch = get().orchestrators[entry.orchestratorId]
+    if (orch && orch.status === 'queued') {
+      set((s) => updateOrch(s, entry.orchestratorId, {
+        activityLog: [
+          ...orch.activityLog,
+          logEntry('plan-received', hasConflicts
+            ? `Staleness detected: ${conflictingFiles.length} file(s) changed since plan was written`
+            : 'No file conflicts — ready to start'),
+        ],
+      }))
+    }
+  },
+
+  startQueuedPlan: (projectId, entryId) => {
+    const queue = get().planQueues[projectId]
+    const entry = queue?.find((e) => e.id === entryId)
+    if (!entry) return
+
+    // Mark entry as active
+    set((s) => ({
+      planQueues: {
+        ...s.planQueues,
+        [projectId]: (s.planQueues[projectId] || []).map((e) =>
+          e.id === entryId ? { ...e, status: 'active' as const } : e
+        ),
+      },
+    }))
+
+    // Transition orchestrator from queued back to configuring so confirmConfiguration can run
+    const orch = get().orchestrators[entry.orchestratorId]
+    if (orch) {
+      set((s) => updateOrch(s, entry.orchestratorId, { status: 'configuring' }))
+      get().confirmConfiguration(entry.orchestratorId)
+    }
+  },
+
+  reorderQueue: (projectId, entryId, newPosition) => {
+    const queue = get().planQueues[projectId]
+    if (!queue) return
+
+    const entry = queue.find((e) => e.id === entryId)
+    if (!entry || entry.status === 'active' || entry.status === 'completed') return
+
+    const others = queue.filter((e) => e.id !== entryId)
+    others.splice(newPosition, 0, entry)
+    const reindexed = others.map((e, i) => ({ ...e, position: i }))
+
+    set((s) => ({
+      planQueues: { ...s.planQueues, [projectId]: reindexed },
+    }))
+  },
+
+  removeFromQueue: (projectId, entryId) => {
+    const queue = get().planQueues[projectId]
+    if (!queue) return
+
+    const entry = queue.find((e) => e.id === entryId)
+    if (!entry) return
+
+    // Remove entry and reindex
+    const remaining = queue.filter((e) => e.id !== entryId).map((e, i) => ({ ...e, position: i }))
+
+    set((s) => ({
+      planQueues: { ...s.planQueues, [projectId]: remaining },
+    }))
+
+    // Dismiss the associated orchestrator
+    get().dismissOrchestrator(entry.orchestratorId)
+
+    // If queue is now empty, remove the queue card
+    if (remaining.length === 0 || remaining.every((e) => e.status === 'completed')) {
+      const queueCardId = `plan-queue-${projectId}`
+      const groupId = get().getGroupForCard(queueCardId)
+      if (groupId) {
+        const group = get().groups[groupId]
+        const tabIndex = group?.tabs.findIndex((t) => t.cardId === queueCardId)
+        if (tabIndex !== undefined && tabIndex >= 0) {
+          get().removeTabFromGroup(groupId, tabIndex)
+        }
+      }
+      set((s) => {
+        const { [queueCardId]: _, ...rest } = s.planQueueCards
+        return { planQueueCards: rest }
+      })
+    }
   },
 })
 

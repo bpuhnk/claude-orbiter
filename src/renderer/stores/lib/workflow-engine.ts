@@ -73,7 +73,7 @@ function buildPhase(
   }
 }
 
-function extractFiles(text: string): string[] {
+export function extractFiles(text: string): string[] {
   const files = new Set<string>()
   for (const m of text.matchAll(FILE_PATH)) files.add(m[1])
   for (const m of text.matchAll(SRC_PATH)) files.add(m[1])

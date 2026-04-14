@@ -190,6 +190,12 @@ const api: OrbiterAPI = {
   gitInit: (cwd: string) => {
     return ipcRenderer.invoke('git:init', cwd)
   },
+  gitDiffNameOnly: (cwd: string, sinceRef: string): Promise<{ success: boolean; files: string[] }> => {
+    return ipcRenderer.invoke('git:diff-name-only', cwd, sinceRef)
+  },
+  gitRevParse: (cwd: string): Promise<{ success: boolean; hash: string }> => {
+    return ipcRenderer.invoke('git:rev-parse', cwd)
+  },
 
   // Filesystem
   stat: (filePath: string) => {

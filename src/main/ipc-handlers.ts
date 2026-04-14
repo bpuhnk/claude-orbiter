@@ -266,6 +266,24 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     }
   })
 
+  ipcMain.handle('git:diff-name-only', async (_event, cwd: string, sinceRef: string) => {
+    try {
+      const { stdout } = await execFileAsync('git', ['diff', '--name-only', sinceRef, 'HEAD'], { cwd })
+      return { success: true, files: stdout.trim().split('\n').filter(Boolean) }
+    } catch {
+      return { success: false, files: [] }
+    }
+  })
+
+  ipcMain.handle('git:rev-parse', async (_event, cwd: string) => {
+    try {
+      const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd })
+      return { success: true, hash: stdout.trim() }
+    } catch {
+      return { success: false, hash: '' }
+    }
+  })
+
   ipcMain.handle('git:init', async (_event, cwd: string) => {
     try {
       await execFileAsync('git', ['init'], { cwd })

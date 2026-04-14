@@ -17,6 +17,7 @@ const TAB_ICONS: Record<string, string> = {
   databaseCard: '\u{1F5C4}',
   quickCommandsCard: '\u26A1',
   terminalCard: '\u{1F4BB}',
+  planQueueCard: '\u{1F4CB}',
 }
 
 function getTabLabel(typeId: string, cardId: string, state: ReturnType<typeof useOrbiterStore.getState>): string {
@@ -29,6 +30,7 @@ function getTabLabel(typeId: string, cardId: string, state: ReturnType<typeof us
   }
   if (typeId === 'quickCommandsCard') return 'Commands'
   if (typeId === 'terminalCard') return state.terminals[cardId]?.label || 'Terminal'
+  if (typeId === 'planQueueCard') return 'Queue'
   return typeId
 }
 
@@ -160,6 +162,7 @@ export function GroupCard({ id }: NodeProps) {
                 >
                   <span className="text-[10px]">{icon}</span>
                   <span className="truncate max-w-[100px]">{label}</span>
+                  {tab.typeId === 'planQueueCard' && <QueueTabBadge cardId={tab.cardId} />}
                   {/* Split button — hidden for project cards and permanent tabs in project groups */}
                   {tab.typeId !== 'projectCard' && !(isProjectGrp && tab.typeId === 'quickCommandsCard') && (
                     <button
@@ -204,5 +207,30 @@ export function GroupCard({ id }: NodeProps) {
       <CardHandles />
       <ResizeGrip onMouseDown={onResizeStart} />
     </div>
+  )
+}
+
+function QueueTabBadge({ cardId }: { cardId: string }) {
+  const badge = useOrbiterStore((s) => {
+    const qc = s.planQueueCards[cardId]
+    if (!qc) return null
+    const queue = s.planQueues[qc.projectId]
+    if (!queue) return null
+    const active = queue.filter((e) => e.status !== 'completed')
+    if (active.length === 0) return null
+    const needsAttention = active.some((e) => e.status === 'ready' || e.status === 'stale')
+    return { count: active.length, accent: needsAttention }
+  })
+
+  if (!badge) return null
+
+  return (
+    <span className={`ml-0.5 px-1 py-0 rounded-full text-[8px] font-bold leading-tight ${
+      badge.accent
+        ? 'bg-accent/20 text-accent'
+        : 'bg-border-subtle text-theme-faint'
+    }`}>
+      {badge.count}
+    </span>
   )
 }
