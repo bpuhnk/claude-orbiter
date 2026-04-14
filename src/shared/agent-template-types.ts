@@ -14,6 +14,7 @@ export interface AgentTemplate {
   category: string
   description: string
   engineType?: EngineType
+  extraArgs?: string[]
   createdAt?: number
   lastUsedAt?: number
   useCount?: number

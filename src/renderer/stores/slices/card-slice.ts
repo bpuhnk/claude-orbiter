@@ -10,6 +10,40 @@ import { processEventForCard, findCardByProcessId, findCardByToolUseId, sdkEvent
 import { announceToScreenReader } from '../lib/ipc-init'
 import type { CLIAssistantEvent } from '../../../shared/types'
 import { ClaudeCard } from '../../components/Card/ClaudeCard'
+import { exportCardToVault } from '../../lib/markdown-export'
+
+/**
+ * Build a concise text summary of prior conversation messages for session restoration.
+ * Extracts user and assistant text content, skips tool use/result noise.
+ * Truncates to ~8000 chars to avoid overwhelming the context.
+ */
+function buildConversationContext(messages: ConversationMessage[]): string {
+  const parts: string[] = []
+  let totalLen = 0
+  const MAX_LEN = 8000
+
+  for (const msg of messages) {
+    if (msg.role === 'system') continue
+    const textBlocks = msg.content
+      .filter((b): b is { type: 'text'; text: string } => b.type === 'text')
+      .map((b) => b.text)
+    if (textBlocks.length === 0) continue
+
+    const text = textBlocks.join('\n')
+    const prefix = msg.role === 'user' ? 'User' : 'Assistant'
+    const entry = `**${prefix}:** ${text}`
+
+    if (totalLen + entry.length > MAX_LEN) {
+      // Include a truncation notice and stop
+      parts.push('... (earlier messages truncated)')
+      break
+    }
+    parts.push(entry)
+    totalLen += entry.length
+  }
+
+  return parts.join('\n\n')
+}
 
 registerCardType({
   typeId: 'claudeCard',
@@ -209,6 +243,7 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       systemPrompt: template.systemPrompt || undefined,
       permissionMode: template.permissionMode,
       allowedTools: template.tools.length > 0 ? template.tools : undefined,
+      extraArgs: template.extraArgs,
       prompt: initialPrompt || undefined,
     }
 
@@ -284,6 +319,8 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
             }
           })
           import('../lib/orchestrator-watcher').then(({ notifyCardIdle }) => notifyCardIdle(cardId))
+        } else if (event.status === 'error') {
+          import('../lib/orchestrator-watcher').then(({ notifyCardError }) => notifyCardError(cardId))
         }
         break
 
@@ -591,6 +628,10 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
         }
       })
       import('../lib/orchestrator-watcher').then(({ notifyCardIdle }) => notifyCardIdle(prevCard.id))
+    } else if (prevCard && code !== 0) {
+      // Non-zero exit (context overflow, crash, etc.) — notify orchestrator so the
+      // phase doesn't stay stuck at dev-running forever
+      import('../lib/orchestrator-watcher').then(({ notifyCardError }) => notifyCardError(prevCard.id))
     }
 
     if (prevCard) {
@@ -695,6 +736,60 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       return
     }
 
+    // SDK card with no engine (e.g., restored from session) — re-create the SDK engine
+    if (card.engineType === 'sdk' && !card.engineId) {
+      set((s) => ({
+        cards: { ...s.cards, [cardId]: { ...s.cards[cardId], status: 'spawning' as const } },
+      }))
+
+      // Build conversation context from prior messages so the new engine has history
+      const priorContext = buildConversationContext(card.messages)
+
+      window.api.sdkCreate({
+        model: card.model,
+        cwd: card.cwd,
+        allowedTools: card.allowedTools.length > 0 ? card.allowedTools : undefined,
+        permissionMode: card.permissionMode,
+      }).then(({ engineId }) => {
+        set((s) => {
+          const c = s.cards[cardId]
+          if (!c) return s
+          return { cards: { ...s.cards, [cardId]: { ...c, engineId, status: 'running' as const } } }
+        })
+        // Register SDK event handler
+        const cleanup = window.api.onSdkEvent(engineId, (event) => {
+          getStoreRef().getState().handleSdkEvent(cardId, event)
+        })
+        sdkEventCleanups.set(cardId, cleanup)
+        // Re-add planner permission rules if this was a planner card
+        if (card.templateId === 'planner') {
+          const conn = state.connections.find((c) => c.target === cardId)
+          const project = conn ? state.projects[conn.source] : null
+          if (project) {
+            window.api.sdkAddPermissionRule(engineId, {
+              toolName: 'Write', pattern: `${project.path}/plans/**`,
+              decision: 'allow', description: 'Allow Write to plans/ directory',
+            })
+            window.api.sdkAddPermissionRule(engineId, {
+              toolName: 'Edit', pattern: `${project.path}/plans/**`,
+              decision: 'allow', description: 'Allow Edit in plans/ directory',
+            })
+          }
+        }
+        // Prepend prior conversation context to the first message
+        const resumeMessage = priorContext
+          ? `[Session restored — prior conversation context below]\n\n${priorContext}\n\n---\n\n${fullMessage}`
+          : fullMessage
+        window.api.sdkSendMessage(engineId, resumeMessage)
+      }).catch((err: Error) => {
+        console.error('[SDK] Failed to re-create engine for restored card:', err.message)
+        set((s) => ({
+          cards: { ...s.cards, [cardId]: { ...s.cards[cardId], status: 'error' as const } },
+        }))
+      })
+      return
+    }
+
     if (card.processId) {
       const extraArgs: string[] = []
       if (card.planMode) extraArgs.push('--permission-mode', 'plan')
@@ -753,12 +848,29 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
     if (allow) {
       const updatedCard = get().cards[cardId]
       if (!updatedCard) return
-      if (updatedCard.status === 'idle' || updatedCard.status === 'error') {
+
+      // For sub-agent cards, the retry must go through the parent card
+      // since sub-agents share the parent's CLI process and have no input box
+      const isSubAgent = !!updatedCard.parentCardId
+      const retryTargetId = isSubAgent ? updatedCard.parentCardId! : cardId
+      const retryTarget = get().cards[retryTargetId]
+      if (!retryTarget) return
+
+      // Also propagate the allowed tool to the parent card
+      if (isSubAgent && !retryTarget.allowedTools.includes(toolName)) {
+        set((state) => {
+          const p = state.cards[retryTargetId]
+          if (!p) return state
+          return { cards: { ...state.cards, [retryTargetId]: { ...p, allowedTools: [...p.allowedTools, toolName] } } }
+        })
+      }
+
+      if (retryTarget.status === 'idle' || retryTarget.status === 'error') {
         const retryMsg = 'Permission granted. Please proceed with the original task.'
-        get().addUserMessage(cardId, retryMsg)
-        get().sendCardMessage(cardId, retryMsg)
+        get().addUserMessage(retryTargetId, retryMsg)
+        get().sendCardMessage(retryTargetId, retryMsg)
       } else {
-        pendingPermissionRetry.add(cardId)
+        pendingPermissionRetry.add(retryTargetId)
       }
     }
   },
@@ -811,6 +923,36 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       if (c?.orchestratorId) {
         const dismissOrchestrator = get().dismissOrchestrator
         if (dismissOrchestrator) dismissOrchestrator(c.orchestratorId)
+      }
+    }
+
+    // Export card to vault before state deletion (fire-and-forget)
+    if (card) {
+      // Walk up the connection chain to find the owning project
+      const state = get()
+      let projectForExport: typeof state.projects[string] | null = null
+      let currentId: string | null = cardId
+      let depth = 0
+      while (currentId) {
+        const conn = state.connections.find((c) => c.target === currentId)
+        if (!conn) break
+        depth++
+        if (state.projects[conn.source]) {
+          projectForExport = state.projects[conn.source]
+          break
+        }
+        currentId = conn.source
+      }
+      if (projectForExport?.exportPath) {
+        exportCardToVault({
+          card: { ...card },
+          projectId: projectForExport.id,
+          projectName: projectForExport.name,
+          projectPath: projectForExport.path,
+          exportPath: projectForExport.exportPath,
+          parentCardId: card.parentCardId || null,
+          depth,
+        }).catch((err) => console.warn('[export] Failed to export card:', err))
       }
     }
 

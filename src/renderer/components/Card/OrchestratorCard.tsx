@@ -195,6 +195,17 @@ export function OrchestratorCard({ id }: NodeProps) {
           />
         )}
 
+        {/* Error Banner — shows the most recent error prominently */}
+        {orch.status === 'error' && (() => {
+          const lastError = [...orch.activityLog].reverse().find((e) => e.type === 'error')
+          return lastError ? (
+            <div className="mx-2 mt-2 px-3 py-2 rounded bg-red-500/10 border border-red-500/20">
+              <p className="text-[10px] text-red-400 font-medium mb-0.5">Last Error</p>
+              <p className="text-[10px] text-red-300/80 leading-relaxed">{lastError.message}</p>
+            </div>
+          ) : null
+        })()}
+
         {/* Sub-Plan List (monolith mode) */}
         {orch.subPlans.length > 0 && !isCompleted && (
           <div>

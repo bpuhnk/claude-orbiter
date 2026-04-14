@@ -318,4 +318,17 @@ export const createProjectSlice: StateCreator<OrbiterStore, [], [], ProjectSlice
       if (project.docked) get().undockProject(project.id)
     }
   },
+
+  setProjectExportPath: (projectId, exportPath) => {
+    set((state) => {
+      const project = state.projects[projectId]
+      if (!project) return state
+      return {
+        projects: {
+          ...state.projects,
+          [projectId]: { ...project, exportPath },
+        },
+      }
+    })
+  },
 })

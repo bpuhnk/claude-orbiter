@@ -23,6 +23,7 @@ import type { FileTreeEntry } from '../../../shared/types'
 import { TUTORIAL_FILE_TREE } from '../Tutorial/tutorialMockData'
 import { CLAUDE_MODELS } from '../../lib/constants'
 import { getEngineType } from '../../../shared/agent-template-types'
+import { ProjectSettingsModal } from './ProjectSettingsModal'
 
 const STORAGE_KEY = 'orbiter:claude-terminal-model'
 
@@ -310,6 +311,7 @@ export function ProjectCard({ id }: NodeProps) {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [creating, setCreating] = useState<{ parentPath: string; type: 'file' | 'folder' } | null>(null)
   const [renaming, setRenaming] = useState<FileTreeEntry | null>(null)
+  const [showSettings, setShowSettings] = useState(false)
 
   const groupCtx = useGroupContext()
   const inGroup = !!groupCtx
@@ -728,6 +730,18 @@ export function ProjectCard({ id }: NodeProps) {
           )}
         </HeaderDropdown>
 
+        <button
+          onClick={() => setShowSettings(true)}
+          className="flex items-center gap-[0.25em] px-[0.5em] py-[0.25em] text-[0.625em] text-theme-muted hover:text-theme-secondary hover:bg-border-subtle rounded transition flex-shrink-0 ml-auto"
+          aria-label="Project Settings"
+          title="Project Settings"
+        >
+          <svg viewBox="0 0 16 16" fill="none" className="w-[0.75em] h-[0.75em]" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="8" cy="8" r="2.5" />
+            <path d="M8 1v2M8 13v2M1 8h2M13 8h2M2.93 2.93l1.41 1.41M11.66 11.66l1.41 1.41M2.93 13.07l1.41-1.41M11.66 4.34l1.41-1.41" />
+          </svg>
+        </button>
+
         {cleanableCount > 0 && (
           <HeaderDropdown
             title="Clean up agents"
@@ -877,6 +891,10 @@ export function ProjectCard({ id }: NodeProps) {
           }}
           onServe={handleServeFile}
         />
+      )}
+
+      {showSettings && (
+        <ProjectSettingsModal projectId={id} onClose={() => setShowSettings(false)} />
       )}
     </div>
   )

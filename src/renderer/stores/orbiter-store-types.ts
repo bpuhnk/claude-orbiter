@@ -39,6 +39,7 @@ export interface ProjectState {
   isTutorial?: boolean
   docked?: boolean
   dockedChildOffsets?: Record<string, { x: number; y: number }>
+  exportPath?: string
 }
 
 export interface QuickCommandsState {
@@ -175,6 +176,7 @@ export interface ProjectSlice {
   undockProject: (projectId: string) => void
   dockAll: () => void
   undockAll: () => void
+  setProjectExportPath: (projectId: string, exportPath: string | undefined) => void
 }
 
 export interface TerminalSlice {
@@ -319,6 +321,7 @@ export interface OrchestratorSlice {
   approveStrategy: (orchestratorId: string) => void
   rejectStrategy: (orchestratorId: string) => void
   _onDevCompleted: (orchestratorId: string, phaseId: string) => void
+  _onDevErrored: (orchestratorId: string, phaseId: string) => void
   _onReviewCompleted: (orchestratorId: string, phaseId: string) => void
   _advanceWorkflow: (orchestratorId: string) => void
   updateOrchestratorConfig: (orchestratorId: string, patch: Partial<import('../../shared/orchestrator-types').OrchestratorConfig>) => void

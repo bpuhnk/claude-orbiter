@@ -12,7 +12,7 @@ import type {
 } from '../../../shared/orchestrator-types'
 import type { OrbiterStore } from '../orbiter-store-types'
 import { watchCard, watchCardReady } from './orchestrator-watcher'
-import { extractLastAssistantText } from './workflow-engine'
+import { extractLastAssistantText, extractAllAssistantText } from './workflow-engine'
 
 // ─── Interface ───
 
@@ -35,18 +35,22 @@ export async function createBrain(
   const systemSkill = await window.api.loadSkill('orchestrator-system')
   const systemPrompt = systemSkill?.body || ''
 
+  const brainTools = ['Read', 'Glob', 'Grep']
   const brainTemplate: AgentTemplate = {
     id: `orch-brain-${orchId}`,
     name: 'Brain: Orchestrator',
     icon: '\u{1F9E0}',
     model: config.model,
     systemPrompt,
-    tools: ['Read', 'Glob', 'Grep'],
+    tools: brainTools,
     permissionMode: 'default',
     isBuiltIn: false,
     category: 'Analysis',
     description: 'Orchestrator brain — coordinates multi-agent workflow',
     maxTurns: 50,
+    // Restrict CLI to only these tools so it never prompts for Bash/Write/Edit
+    // (the brain is non-interactive — permission prompts would hang forever)
+    extraArgs: ['--tools', brainTools.join(',')],
   }
 
   if (config.engineType === 'cli') {
@@ -95,6 +99,11 @@ async function createSdkBrain(
           if (progressInterval) clearInterval(progressInterval)
           const card = get().cards[cardId]
           resolve(extractLastAssistantText(card?.messages || []) || '')
+        }, () => {
+          if (progressInterval) clearInterval(progressInterval)
+          const card = get().cards[cardId]
+          const text = extractLastAssistantText(card?.messages || [])
+          reject(new Error(text || 'Brain agent errored'))
         })
         get().sendCardMessage(cardId, prompt)
       })
@@ -121,7 +130,7 @@ function createCliBrain(
       resolve({
         cardId,
         async invoke(prompt: string, onProgress?: (description: string) => void): Promise<string> {
-          return new Promise<string>((resolveInvoke) => {
+          return new Promise<string>((resolveInvoke, rejectInvoke) => {
             let lastDesc = ''
 
             const progressInterval = onProgress ? setInterval(() => {
@@ -138,6 +147,11 @@ function createCliBrain(
               if (progressInterval) clearInterval(progressInterval)
               const card = get().cards[cardId]
               resolveInvoke(extractLastAssistantText(card?.messages || []) || '')
+            }, () => {
+              if (progressInterval) clearInterval(progressInterval)
+              const card = get().cards[cardId]
+              const text = extractLastAssistantText(card?.messages || [])
+              rejectInvoke(new Error(text || 'Brain agent errored'))
             })
 
             if (firstTurnHandled) {
@@ -261,15 +275,28 @@ export async function ingestPlan(
   brain: OrchestratorBrain,
   initialPrompt: string,
   onActivity?: (text: string) => void,
+  getStore?: () => OrbiterStore,
 ): Promise<ExecutionStrategy> {
   onActivity?.('Brain analyzing plan...')
   // For CLI: the brain was spawned with initialPrompt, so invoke() just sends
   // For SDK: invoke() sends the prompt to the engine
   const response = await brain.invoke(initialPrompt, onActivity)
 
-  const strategy = parseStrategyFromResponse(response)
-  onActivity?.('Brain produced execution strategy')
-  return strategy
+  try {
+    return parseStrategyFromResponse(response)
+  } catch (err) {
+    // JSON not in last message — search all brain card messages
+    if (getStore) {
+      const card = getStore().cards[brain.cardId]
+      if (card) {
+        const allText = extractAllAssistantText(card.messages)
+        const strategy = parseStrategyFromResponse(allText)
+        onActivity?.('Brain produced execution strategy (found in earlier message)')
+        return strategy
+      }
+    }
+    throw err
+  }
 }
 
 export async function generateFixInstructions(
@@ -460,13 +487,28 @@ export async function generateRecoveryStrategy(
   brain: OrchestratorBrain,
   prompt: string,
   onActivity?: (text: string) => void,
+  getStore?: () => OrbiterStore,
 ): Promise<RecoveryStrategy> {
   onActivity?.('Brain analyzing failed workflow...')
   const response = await brain.invoke(prompt, onActivity)
 
-  const recovery = parseRecoveryFromResponse(response)
-  onActivity?.('Brain produced recovery strategy')
-  return recovery
+  try {
+    const recovery = parseRecoveryFromResponse(response)
+    onActivity?.('Brain produced recovery strategy')
+    return recovery
+  } catch (err) {
+    // JSON not in last message — search all brain card messages
+    if (getStore) {
+      const card = getStore().cards[brain.cardId]
+      if (card) {
+        const allText = extractAllAssistantText(card.messages)
+        const recovery = parseRecoveryFromResponse(allText)
+        onActivity?.('Brain produced recovery strategy (found in earlier message)')
+        return recovery
+      }
+    }
+    throw err
+  }
 }
 
 // ─── Response Parsers ───

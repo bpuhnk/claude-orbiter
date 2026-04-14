@@ -98,6 +98,26 @@ The Orchestrator's prompts are driven by composable skill files — markdown doc
 - Phase rows expandable to show description, success criteria, file list, dev/reviewer output summaries, and zoom-to-agent buttons
 - Canvas filtering hides brain cards and pre-approval orchestrators from the workspace
 
+*Resilience:*
+- **Agent crash detection** — `notifyCardError` detects non-zero CLI exits and SDK error status, preventing phases from staying stuck at `dev-running` forever
+- **Model escalation** — On agent crash, automatically escalates model tier (Haiku → Sonnet → Opus) and spawns a fresh card
+- **Poison pill guard** — Repeated crashes on the same phase skip escalation and mark error immediately (prevents burning money on data/environment issues)
+- **Brain session recovery** — If the brain's CLI session becomes poisoned (e.g., corrupt image in conversation history), `resetBrain()` destroys the old session and creates a fresh brain instance
+- **Brain tool restriction** — Brain uses `--tools Read,Glob,Grep` (not `--allowedTools`) to prevent permission deadlocks on non-interactive cards
+- **Error visibility** — Red error banner on OrchestratorCard displays the last error prominently, not buried in collapsed activity logs
+
+**Markdown Export (Obsidian Integration)**
+- Export agent runs and orchestrations as structured markdown files with YAML frontmatter
+- Universal schema: `source: orbiter`, `orbiter-project`, `orbiter-parent`, `orbiter-node-type`, `orbiter-run-id`, cost/token fields
+- Hierarchical folder structure: orchestrations export into dated subfolders (`2026-04-14-bug-fixes-and-ux/`), standalone cards remain flat
+- Role-aware filenames: `_orchestrator.md`, `_brain.md`, `p0-fix-images-dev.md`, `p0-fix-images-review.md`, with retry (`-retry1`) and fan-out (`-a1`, `-a2`) suffixes
+- Wiki-links use structured filenames for Obsidian graph view readability
+- Three-tier file diffs: git diff → snapshot diff → files-touched-only
+- Execution history derived from conversation messages (tool use, file edits, bash commands, errors)
+- Auto-generated `orbiter-schema.md` with Dataview query examples
+- Manage Exports UI: list, delete, and browse exported files per project
+- Compatible with Obsidian, Logseq, or any markdown-based knowledge base
+
 **MCP Integration**
 - Connect to MCP servers via stdio transport
 - MCP tools automatically wrapped as native tool definitions
@@ -196,6 +216,7 @@ The Orchestrator's prompts are driven by composable skill files — markdown doc
 - Tab context menu: Close, Close Others, Close All, Copy Path, Open Preview/Source
 - Editor with "Saved" flash indicator and markdown preview rendering
 - Session persistence (cards, connections, conversations, font scales, themes, database cards with query tabs, card groups, orchestrators)
+- SDK cards re-create their engine on first message after restore, with prior conversation context prepended
 - Browsers and DevTools intentionally not persisted (servers stop on restart)
 - Database cards auto-reconnect on session restore (if credentials persisted)
 

@@ -211,9 +211,16 @@ export function processEventForCard(
               })
 
               // Detect CLI permission denial → show inline permission prompt
-              if (block.is_error && resultText.includes("haven't granted it yet")) {
+              const isPermissionError = block.is_error && (
+                resultText.includes("haven't granted it yet") ||
+                resultText.includes('requires approval') ||
+                resultText.includes('requires permission') ||
+                resultText.includes('not yet been allowed')
+              )
+              if (isPermissionError) {
                 const toolName = card.currentToolUse?.name || 'Write'
                 const pathMatch = resultText.match(/permissions to \w+ (?:to|from|in) ([^,\n]+?),? but/)
+                  || resultText.match(/(?:file|path)[:\s]+([^\s,\n]+)/)
                 const filePath = pathMatch ? pathMatch[1].trim() : undefined
                 const alreadyHasPrompt = card.messages.some(
                   (m) => m.content.some((c) => c.type === 'cli_permission' && c.requestId === block.tool_use_id)
@@ -231,7 +238,9 @@ export function processEventForCard(
                     }],
                     timestamp: Date.now() + 1,
                   })
-                  if (card.processId) {
+                  // Only stop root cards — sub-agent cards share the parent process
+                  // and stopping it would kill the entire tree
+                  if (card.processId && !card.parentCardId) {
                     window.api.stopClaude(card.processId)
                   }
                 }

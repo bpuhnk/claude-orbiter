@@ -667,6 +667,9 @@ export interface SerializedCard {
   size?: { width: number; height: number }
   permissionMode?: PermissionMode
   allowedTools?: string[]
+  orchestratorId?: string
+  spawnCollapsed?: boolean
+  templateId?: string
 }
 
 export interface SerializedProject {
@@ -678,6 +681,7 @@ export interface SerializedProject {
   size?: { width: number; height: number }
   docked?: boolean
   dockedChildOffsets?: Record<string, { x: number; y: number }>
+  exportPath?: string
 }
 
 export interface SerializedTerminal {

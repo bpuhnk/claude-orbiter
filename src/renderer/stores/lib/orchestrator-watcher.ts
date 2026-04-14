@@ -4,12 +4,14 @@
 // spawned Dev/Reviewer agents complete their work.
 
 const idleCallbacks = new Map<string, () => void>()
+const errorCallbacks = new Map<string, () => void>()
 const readyCallbacks = new Map<string, () => void>()
 const orchCompleteCallbacks = new Map<string, () => void>()
 
 /** Register a callback for when a card's turn completes (running → idle). */
-export function watchCard(cardId: string, onIdle: () => void): void {
+export function watchCard(cardId: string, onIdle: () => void, onError?: () => void): void {
   idleCallbacks.set(cardId, onIdle)
+  if (onError) errorCallbacks.set(cardId, onError)
 }
 
 /** Register a callback for when a card's engine is ready (spawning → idle). */
@@ -20,6 +22,7 @@ export function watchCardReady(cardId: string, onReady: () => void): void {
 /** Remove all watchers for a card. */
 export function unwatchCard(cardId: string): void {
   idleCallbacks.delete(cardId)
+  errorCallbacks.delete(cardId)
   readyCallbacks.delete(cardId)
 }
 
@@ -27,6 +30,16 @@ export function unwatchCard(cardId: string): void {
 export function notifyCardIdle(cardId: string): void {
   const cb = idleCallbacks.get(cardId)
   if (cb) {
+    idleCallbacks.delete(cardId)
+    cb()
+  }
+}
+
+/** Called by card-slice when a card's turn completes with an error (non-zero exit). */
+export function notifyCardError(cardId: string): void {
+  const cb = errorCallbacks.get(cardId)
+  if (cb) {
+    errorCallbacks.delete(cardId)
     idleCallbacks.delete(cardId)
     cb()
   }

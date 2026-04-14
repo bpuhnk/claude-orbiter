@@ -18,6 +18,14 @@ You will be provided paths to:
 - **Hash manifests** — `phase-N-baseline.manifest.json` and `phase-N-failure.manifest.json` showing which files changed
 - **Content snapshots** — `snapshots/phase-N/` directories with pre-phase file contents
 
+### Critical: Never Read Binary Files
+
+**NEVER use the Read tool on image or binary files.** This includes: `.png`, `.jpg`, `.jpeg`, `.gif`, `.svg`, `.webp`, `.ico`, `.bmp`, `.tiff`, `.pdf`, `.woff`, `.woff2`, `.ttf`, `.eot`, `.mp3`, `.mp4`, `.zip`, `.tar`, `.gz`, `.bin`, `.exe`, `.dll`, `.so`, `.dylib`.
+
+Reading a binary file injects its raw content into your conversation history. Since your session persists across multiple invocations, this corrupts ALL future API calls with an unprocessable content block, causing permanent 400 errors for the rest of the orchestration.
+
+Use Glob and Grep to find and reference these files by path only.
+
 ### Steps
 
 1. **Read the recovery context file** to understand what completed, what failed, and the original plan

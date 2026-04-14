@@ -28,6 +28,7 @@ import {
   convertStrategyToPhases,
 } from '../lib/workflow-engine'
 import { watchCard, watchCardReady, unwatchCard, watchOrchestrator, unwatchOrchestrator, notifyOrchestratorComplete } from '../lib/orchestrator-watcher'
+import { exportCardsForProject } from '../../lib/markdown-export'
 import {
   createBrain,
   buildIngestPlanPrompt,
@@ -55,6 +56,27 @@ function getBrain(get: () => OrbiterStore, orchestratorId: string): Orchestrator
     return brainInstances.get(orch.parentOrchestratorId)
   }
   return undefined
+}
+
+/**
+ * Destroy and recreate the brain with a fresh session.
+ * Used when the brain's session is poisoned (e.g., contains corrupt image content
+ * that causes API 400 errors on every subsequent resume).
+ * Returns the new brain, or undefined if orchestrator not found.
+ * Caller should update brainCardId in the store if needed.
+ */
+async function resetBrain(get: () => OrbiterStore, orchestratorId: string): Promise<OrchestratorBrain | undefined> {
+  const orch = get().orchestrators[orchestratorId]
+  if (!orch) return undefined
+
+  // Destroy the old (poisoned) brain
+  destroyBrain(orchestratorId)
+
+  // Create a fresh brain — no initialPrompt since we're mid-workflow
+  const brain = await createBrain(get, orch.config, orchestratorId, orch.projectId ?? undefined)
+  brainInstances.set(orchestratorId, brain)
+
+  return brain
 }
 
 // Debounced workflow save — one timer per orchestrator
@@ -144,6 +166,13 @@ function getPhaseCardIds(phase: PhaseDefinition): (string | null | undefined)[] 
     phase.reviewerCardId,
     ...phase.subAgents.map((sa) => sa.devCardId),
   ]
+}
+
+/** Escalate model tier on crash: haiku → sonnet → opus. Returns same model if already at top. */
+function escalateModel(currentModel: string): string {
+  if (currentModel.includes('haiku')) return 'claude-sonnet-4-6'
+  if (currentModel.includes('sonnet')) return 'claude-opus-4-6'
+  return currentModel // already opus or unknown — keep as-is
 }
 
 const COLLAPSED_ROW_HEIGHT = 84 // ~72px ticker (3-row grid + controls) + 12px gap
@@ -437,7 +466,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         }
       }
 
-      return ingestPlan(brain, initialPrompt, onActivity)
+      return ingestPlan(brain, initialPrompt, onActivity, get)
     })
       .then((strategy) => {
         if (!strategy) return // brain creation returned early (orchestrator dismissed)
@@ -519,13 +548,14 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
     const orch = state.orchestrators[orchestratorId]
     if (!orch || orch.status !== 'error') return
 
-    // Reset errored phases to pending with fresh retry count
+    // Reset errored phases to pending with fresh retry count and escalated model
     // Null devCardId/reviewerCardId so new cards are spawned (old cards stay on canvas as history)
-    const resetPhases = orch.phases.map((p) =>
-      p.status === 'error'
-        ? { ...p, status: 'pending' as const, retryCount: 0, devCardId: null, reviewerCardId: null }
-        : p
-    )
+    const resetPhases = orch.phases.map((p) => {
+      if (p.status !== 'error') return p
+      const escalated = escalateModel(p.agentModel || orch.config.devModel)
+      const modelChanged = escalated !== (p.agentModel || orch.config.devModel)
+      return { ...p, status: 'pending' as const, retryCount: 0, devCardId: null, reviewerCardId: null, ...(modelChanged ? { agentModel: escalated } : {}) }
+    })
 
     // Also reset errored sub-plans for monolith mode
     const resetSubPlans = orch.subPlans.map((sp) =>
@@ -603,7 +633,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
           }))
         }
 
-        const recovery = await generateRecoveryStrategy(brain, prompt, onActivity)
+        const recovery = await generateRecoveryStrategy(brain, prompt, onActivity, get)
 
         // Calculate cost spent so far from completed phases
         const latestOrch = get().orchestrators[orchestratorId]
@@ -627,11 +657,15 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         }))
         scheduleWorkflowSave(get, orchestratorId)
       } catch (err) {
-        console.error('[orchestrator] Recovery analysis failed, falling back to quick retry:', err)
+        console.error('[orchestrator] Recovery analysis failed:', err)
+        const errMsg = err instanceof Error ? err.message : String(err)
+        // Reset brain in case session is poisoned (e.g., corrupt image in history)
+        const freshBrain = await resetBrain(get, orchestratorId).catch(() => undefined)
         set((s) => updateOrch(s, orchestratorId, {
           status: 'error',
+          ...(freshBrain ? { brainCardId: freshBrain.cardId } : {}),
           activityLog: [...(s.orchestrators[orchestratorId]?.activityLog || []),
-            logEntry('error', `Recovery analysis failed: ${err instanceof Error ? err.message : String(err)}. Use Quick Retry instead.`)],
+            logEntry('error', `Recovery analysis failed: ${errMsg}`)],
         }))
       }
     })()
@@ -886,6 +920,90 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         }),
         cards: markCardsCompleted(s.cards, getPhaseCardIds(phase)),
       }))
+      get()._advanceWorkflow(orchestratorId)
+    }
+  },
+
+  _onDevErrored: (orchestratorId, phaseId) => {
+    const state = get()
+    const orch = state.orchestrators[orchestratorId]
+    if (!orch) return
+
+    const phase = orch.phases.find((p) => p.id === phaseId)
+    if (!phase) return
+
+    const devCard = phase.devCardId ? state.cards[phase.devCardId] : null
+    const devCost = devCard?.costUsd || 0
+
+    // Repeated-crash detection: check if a previous attempt on this phase also crashed.
+    // If so, escalating the model won't help — it's likely an environment/data issue
+    // (corrupt file, bad API response, missing dependency). Stop throwing agents at it.
+    const previousCrashOnSamePhase = orch.activityLog.some(
+      (entry) => entry.phaseId === phaseId && entry.type === 'error' && (
+        entry.message.includes('crashed') || entry.message.includes('crashed/OOM') ||
+        entry.message.includes('failed immediately')
+      )
+    )
+
+    if (previousCrashOnSamePhase) {
+      set((s) => ({
+        ...updateOrch(s, orchestratorId, {
+          phases: updatePhase(orch, phaseId, {
+            status: 'error',
+            devCostUsd: (phase.devCostUsd || 0) + devCost,
+          }),
+          activityLog: [
+            ...orch.activityLog,
+            logEntry('error', `Dev agent for "${phase.title}" crashed again — repeated failure, likely environment/data issue (not model capability). Stopping retries.`, phaseId),
+          ],
+        }),
+        cards: markCardsCompleted(s.cards, getPhaseCardIds(phase)),
+      }))
+      scheduleWorkflowSave(get, orchestratorId)
+      get()._advanceWorkflow(orchestratorId)
+      return
+    }
+
+    // Escalate model on first crash: haiku → sonnet → opus
+    const escalatedModel = escalateModel(phase.agentModel || orch.config.devModel)
+    const modelChanged = escalatedModel !== (phase.agentModel || orch.config.devModel)
+    const escalationNote = modelChanged
+      ? ` — escalating to ${escalatedModel.split('-').filter((_, i) => i <= 1).join(' ')}`
+      : ''
+
+    // If retries remain, retry with escalated model and a fresh card
+    if (phase.retryCount < phase.maxRetries) {
+      set((s) => updateOrch(s, orchestratorId, {
+        phases: updatePhase(orch, phaseId, {
+          status: 'retrying',
+          devCostUsd: (phase.devCostUsd || 0) + devCost,
+          retryCount: phase.retryCount + 1,
+          devCardId: null,
+          ...(modelChanged ? { agentModel: escalatedModel } : {}),
+        }),
+        activityLog: [
+          ...orch.activityLog,
+          logEntry('error', `Dev agent crashed/OOM for "${phase.title}"${escalationNote} — retrying (${phase.retryCount + 1}/${phase.maxRetries})`, phaseId),
+        ],
+      }))
+      scheduleWorkflowSave(get, orchestratorId)
+      spawnDevForPhase(get, set, orchestratorId, phaseId, 'The previous dev agent crashed or ran out of context. Please complete the remaining work.')
+    } else {
+      // No retries left — mark phase as error and let workflow error handling decide
+      set((s) => ({
+        ...updateOrch(s, orchestratorId, {
+          phases: updatePhase(orch, phaseId, {
+            status: 'error',
+            devCostUsd: (phase.devCostUsd || 0) + devCost,
+          }),
+          activityLog: [
+            ...orch.activityLog,
+            logEntry('error', `Dev agent errored for "${phase.title}" — no retries remaining`, phaseId),
+          ],
+        }),
+        cards: markCardsCompleted(s.cards, getPhaseCardIds(phase)),
+      }))
+      scheduleWorkflowSave(get, orchestratorId)
       get()._advanceWorkflow(orchestratorId)
     }
   },
@@ -1145,8 +1263,10 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
             }))
           }).then((fixInstructions) => {
             retryDevForPhase(get, set, orchestratorId, phaseId, fixInstructions)
-          }).catch(() => {
-            // Brain failed — fall back to raw feedback
+          }).catch(async () => {
+            // Brain failed (possibly poisoned session) — reset brain and fall back to raw feedback
+            const freshBrain = await resetBrain(get, orchestratorId).catch(() => undefined)
+            if (freshBrain) set((s) => updateOrch(s, orchestratorId, { brainCardId: freshBrain.cardId }))
             retryDevForPhase(get, set, orchestratorId, phaseId, feedback)
           })
         } else {
@@ -1220,7 +1340,9 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
               }))
               scheduleWorkflowSave(get, orchestratorId)
             }
-          }).catch(() => {
+          }).catch(async () => {
+            const freshBrain = await resetBrain(get, orchestratorId).catch(() => undefined)
+            if (freshBrain) set((s) => updateOrch(s, orchestratorId, { brainCardId: freshBrain.cardId }))
             set((s) => updateOrch(s, orchestratorId, { status: 'paused' }))
             scheduleWorkflowSave(get, orchestratorId)
           })
@@ -1359,6 +1481,19 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       } else if (card.processId && (card.status === 'running' || card.status === 'spawning')) {
         window.api.stopClaude(card.processId)
       }
+    }
+
+    // ── Step 4b: Export cards to vault (before state deletion) ──
+    const project = state.projects[projectId]
+    if (project?.exportPath) {
+      // Fire-and-forget: snapshot card data now, export async
+      const cardsSnapshot = { ...state.cards }
+      const orchsSnapshot = { ...state.orchestrators }
+      const connsSnapshot = [...state.connections]
+      exportCardsForProject(
+        projectId, project.name, project.path, project.exportPath,
+        cardsSnapshot, cardIdsToRemove, orchsSnapshot, orchIdsToRemove, connsSnapshot,
+      ).catch((err) => console.warn('[export] Failed to export cards:', err))
     }
 
     // ── Step 5: Single batched state update ──
@@ -1546,6 +1681,8 @@ function spawnDevForPhase(
           // so register watchCard directly (prompt is already being processed)
           watchCard(cardId, () => {
             get()._onDevCompleted(orchestratorId, phaseId)
+          }, () => {
+            get()._onDevErrored(orchestratorId, phaseId)
           })
         },
       })
@@ -1561,6 +1698,8 @@ function spawnDevForPhase(
       get().sendCardMessage(cardId, devPrompt)
       watchCard(cardId, () => {
         get()._onDevCompleted(orchestratorId, phaseId)
+      }, () => {
+        get()._onDevErrored(orchestratorId, phaseId)
       })
     })
   }
@@ -1630,6 +1769,8 @@ function retryDevForPhase(
       get().sendCardMessage(devCardId, cliRetryPrompt)
       watchCard(devCardId, () => {
         get()._onDevCompleted(orchestratorId, phaseId)
+      }, () => {
+        get()._onDevErrored(orchestratorId, phaseId)
       })
     }).catch((err: Error) => {
       console.error('[Orchestrator] Failed to write CLI retry context:', err.message)
@@ -1640,6 +1781,8 @@ function retryDevForPhase(
     get().sendCardMessage(devCardId, retryMessage)
     watchCard(devCardId, () => {
       get()._onDevCompleted(orchestratorId, phaseId)
+    }, () => {
+      get()._onDevErrored(orchestratorId, phaseId)
     })
   }
 }
@@ -1734,6 +1877,9 @@ function spawnReviewerForPhase(
           // CLI cards start as 'idle' — skip watchCardReady, register watchCard directly
           watchCard(cardId, () => {
             get()._onReviewCompleted(orchestratorId, phaseId)
+          }, () => {
+            // Reviewer crashed — treat as pass-with-notes (graceful degradation)
+            get()._onReviewCompleted(orchestratorId, phaseId)
           })
         },
       })
@@ -1747,6 +1893,8 @@ function spawnReviewerForPhase(
     watchCardReady(cardId, () => {
       get().sendCardMessage(cardId, reviewPrompt)
       watchCard(cardId, () => {
+        get()._onReviewCompleted(orchestratorId, phaseId)
+      }, () => {
         get()._onReviewCompleted(orchestratorId, phaseId)
       })
     })
@@ -1817,6 +1965,8 @@ function retryReviewerForPhase(
       get().sendCardMessage(reviewerCardId, cliPrompt)
       watchCard(reviewerCardId, () => {
         get()._onReviewCompleted(orchestratorId, phaseId)
+      }, () => {
+        get()._onReviewCompleted(orchestratorId, phaseId)
       })
     }).catch((err: Error) => {
       console.error('[Orchestrator] Failed to write CLI re-review context:', err.message)
@@ -1825,6 +1975,8 @@ function retryReviewerForPhase(
   } else {
     get().sendCardMessage(reviewerCardId, reReviewMessage)
     watchCard(reviewerCardId, () => {
+      get()._onReviewCompleted(orchestratorId, phaseId)
+    }, () => {
       get()._onReviewCompleted(orchestratorId, phaseId)
     })
   }
@@ -2018,6 +2170,8 @@ function spawnSubAgentsForPhase(
             wireUpSubAgentCard(cardId)
             watchCard(cardId, () => {
               get()._onSubAgentCompleted(orchestratorId, phaseId, subAgent.id)
+            }, () => {
+              get()._onSubAgentCompleted(orchestratorId, phaseId, subAgent.id)
             })
           },
         })
@@ -2031,6 +2185,8 @@ function spawnSubAgentsForPhase(
       watchCardReady(cardId, () => {
         get().sendCardMessage(cardId, devPrompt)
         watchCard(cardId, () => {
+          get()._onSubAgentCompleted(orchestratorId, phaseId, subAgent.id)
+        }, () => {
           get()._onSubAgentCompleted(orchestratorId, phaseId, subAgent.id)
         })
       })

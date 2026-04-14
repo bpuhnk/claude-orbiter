@@ -400,6 +400,18 @@ export function extractLastAssistantText(messages: ConversationMessage[]): strin
   return null
 }
 
+/** Concatenate all assistant text blocks across all messages (for JSON block search). */
+export function extractAllAssistantText(messages: ConversationMessage[]): string {
+  const parts: string[] = []
+  for (const msg of messages) {
+    if (msg.role !== 'assistant') continue
+    for (const block of msg.content) {
+      if (block.type === 'text') parts.push((block as { text: string }).text)
+    }
+  }
+  return parts.join('\n\n')
+}
+
 function extractModifiedFiles(messages: ConversationMessage[]): string[] {
   const files = new Set<string>()
   for (const msg of messages) {

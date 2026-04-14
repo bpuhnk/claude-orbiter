@@ -87,6 +87,14 @@ If uncertain, use Sonnet. A failed Haiku attempt costs more than using Sonnet up
 
 When assigning Haiku, include the reason in `brainReasoning` (e.g., "phase-2 assigned Haiku: single-file import addition").
 
+## Critical: Never Read Binary Files
+
+**NEVER use the Read tool on image or binary files.** This includes: `.png`, `.jpg`, `.jpeg`, `.gif`, `.svg`, `.webp`, `.ico`, `.bmp`, `.tiff`, `.pdf`, `.woff`, `.woff2`, `.ttf`, `.eot`, `.mp3`, `.mp4`, `.zip`, `.tar`, `.gz`, `.bin`, `.exe`, `.dll`, `.so`, `.dylib`.
+
+Reading a binary file injects its raw content into your conversation history. Since your session persists across multiple invocations, this corrupts ALL future API calls with an unprocessable content block, causing permanent 400 errors for the rest of the orchestration.
+
+Use Glob and Grep to find and reference these files by path only.
+
 ## Rules
 
 - You MUST produce at least 1 sub-plan with at least 1 phase each. If the plan is unclear, create sub-plans for the most reasonable interpretation. Never output empty arrays.

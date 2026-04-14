@@ -36,7 +36,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
     const realConnections = state.connections.filter((c) => !tutorialIds.has(c.source) && !tutorialIds.has(c.target))
 
     const serializedCards: SerializedCard[] = realCards.map((card) => ({
-      id: card.id, sessionId: card.sessionId, parentCardId: card.parentCardId,
+      id: card.id, engineType: card.engineType, sessionId: card.sessionId, parentCardId: card.parentCardId,
       parentToolUseId: card.parentToolUseId, taskId: card.taskId,
       status: card.status, model: card.model, cwd: card.cwd, label: card.label,
       messages: card.messages, costUsd: card.costUsd, tokenUsage: card.tokenUsage,
@@ -44,7 +44,9 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       childCardIds: card.childCardIds, contextFiles: card.contextFiles,
       planMode: card.planMode, permissionMode: card.permissionMode,
       allowedTools: card.allowedTools.length > 0 ? card.allowedTools : undefined,
+      pinnedFiles: card.pinnedFiles.length > 0 ? card.pinnedFiles : undefined,
       position: card.position, size: card.size,
+      templateId: card.templateId || undefined,
       orchestratorId: card.orchestratorId || undefined,
       spawnCollapsed: card.spawnCollapsed || undefined,
     }))
@@ -53,6 +55,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       id: p.id, name: p.name, path: p.path,
       position: p.position, size: p.size,
       docked: p.docked || undefined, dockedChildOffsets: p.dockedChildOffsets || undefined,
+      exportPath: p.exportPath || undefined,
     }))
 
     const serializedTerminals: SerializedTerminal[] = await Promise.all(
@@ -208,6 +211,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
         id: sp.id, name: sp.name, path: sp.path, model: sp.model,
         position: sp.position, size: sp.size, docked: sp.docked,
         dockedChildOffsets: sp.dockedChildOffsets,
+        exportPath: sp.exportPath,
       }
     }
 
