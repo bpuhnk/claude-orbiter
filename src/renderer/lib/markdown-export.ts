@@ -412,6 +412,7 @@ function slugify(text: string, maxLen = 50): string {
     .replace(/\s+/g, '-')
     .toLowerCase()
     .slice(0, maxLen)
+    .replace(/-+$/, '')
 }
 
 function generateOrchestratorFolderName(orch: OrchestratorEntry): string {
@@ -447,7 +448,7 @@ function generateFileName(card: CardState, projectName: string, orchCtx?: CardOr
 
   // Standalone card — date + label, no cryptic ID suffix
   const date = new Date(card.startedAt).toISOString().split('T')[0]
-  const safeName = slugify(card.label || projectName)
+  const safeName = slugify(card.label || projectName || 'untitled')
   return `${date}-${safeName}.md`
 }
 

@@ -22,7 +22,9 @@ function buildConversationContext(messages: ConversationMessage[]): string {
   let totalLen = 0
   const MAX_LEN = 8000
 
-  for (const msg of messages) {
+  // Iterate newest-first so we keep the most recent context on truncation
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i]
     if (msg.role === 'system') continue
     const textBlocks = msg.content
       .filter((b): b is { type: 'text'; text: string } => b.type === 'text')
@@ -34,11 +36,10 @@ function buildConversationContext(messages: ConversationMessage[]): string {
     const entry = `**${prefix}:** ${text}`
 
     if (totalLen + entry.length > MAX_LEN) {
-      // Include a truncation notice and stop
-      parts.push('... (earlier messages truncated)')
+      parts.unshift('... (older messages truncated)')
       break
     }
-    parts.push(entry)
+    parts.unshift(entry)
     totalLen += entry.length
   }
 
@@ -763,8 +764,9 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
         sdkEventCleanups.set(cardId, cleanup)
         // Re-add planner permission rules if this was a planner card
         if (card.templateId === 'planner') {
-          const conn = state.connections.find((c) => c.target === cardId)
-          const project = conn ? state.projects[conn.source] : null
+          const freshState = get()
+          const conn = freshState.connections.find((c) => c.target === cardId)
+          const project = conn ? freshState.projects[conn.source] : null
           if (project) {
             window.api.sdkAddPermissionRule(engineId, {
               toolName: 'Write', pattern: `${project.path}/plans/**`,
