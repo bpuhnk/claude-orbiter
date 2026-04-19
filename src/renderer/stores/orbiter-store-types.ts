@@ -10,7 +10,6 @@ import type {
   ConversationMessage,
   SpawnConfig,
   BrowserState,
-  DevToolsState,
   EditorState,
   TerminalState,
   FocusModeTab,
@@ -40,6 +39,7 @@ export interface ProjectState {
   docked?: boolean
   dockedChildOffsets?: Record<string, { x: number; y: number }>
   exportPath?: string
+  collapsed?: boolean
 }
 
 export interface QuickCommandsState {
@@ -68,6 +68,7 @@ export interface DatabaseCardStoreEntry {
   error: string | null
   position?: { x: number; y: number }
   size?: { width: number; height: number }
+  collapsed?: boolean
 }
 
 export interface QueryTabEntry {
@@ -142,10 +143,10 @@ export interface CreateProjectConfig {
 export interface CardSlice {
   cards: Record<string, CardState>
   _pendingResume: PendingResume | null
-  _pendingCliTemplates: Array<{ template: AgentTemplate; projectId?: string; onCreated?: (cardId: string) => void; silent?: boolean }>
+  _pendingCliTemplates: Array<{ template: AgentTemplate; projectId?: string; onCreated?: (cardId: string) => void; silent?: boolean; position?: { x: number; y: number } }>
   createSdkChat: (projectId?: string) => void
-  spawnAgentCard: (template: AgentTemplate, projectId?: string, options?: { silent?: boolean }) => string
-  spawnCliFromTemplate: (template: AgentTemplate, projectId?: string, initialPrompt?: string, options?: { onCreated?: (cardId: string) => void; silent?: boolean }) => void
+  spawnAgentCard: (template: AgentTemplate, projectId?: string, options?: { silent?: boolean; position?: { x: number; y: number } }) => string
+  spawnCliFromTemplate: (template: AgentTemplate, projectId?: string, initialPrompt?: string, options?: { onCreated?: (cardId: string) => void; silent?: boolean; position?: { x: number; y: number } }) => void
   handleSdkEvent: (cardId: string, event: CardEvent) => void
   handleSpawned: (processId: string, config: SpawnConfig) => void
   handleEvent: (processId: string, event: CLIEvent) => void
@@ -157,6 +158,7 @@ export interface CardSlice {
   respondToCliPermission: (cardId: string, requestId: string, allow: boolean) => void
   dismissCard: (cardId: string) => void
   resetCard: (cardId: string) => void
+  pruneCardMessages: (cardId: string, summaryText: string) => void
   togglePlanMode: (cardId: string) => void
   setCardPermissionMode: (cardId: string, mode: PermissionMode) => void
   setCardAllowedTools: (cardId: string, tools: string[]) => void
@@ -207,12 +209,10 @@ export interface EditorSlice {
 
 export interface BrowserSlice {
   browsers: Record<string, BrowserState>
-  devtools: Record<string, DevToolsState>
   quickCommands: Record<string, QuickCommandsState>
   openBrowser: (url: string, parentProjectId: string, linkedTerminalId?: string, fileServerId?: string) => void
   updateBrowserUrl: (browserId: string, url: string) => void
   openDevTools: (browserCardId: string, browserWebContentsId: number) => void
-  dismissDevTools: (devtoolsId: string) => void
   dismissBrowser: (browserId: string) => void
   openQuickCommands: (parentProjectId?: string) => void
   dismissQuickCommands: (id: string) => void
@@ -276,6 +276,7 @@ export interface CanvasSlice {
   exitSettings: () => void
   updateNodePosition: (nodeId: string, position: { x: number; y: number }) => void
   updateNodeSize: (nodeId: string, size: { width: number; height: number }) => void
+  toggleCardCollapse: (nodeId: string) => void
   renameNode: (nodeId: string, label: string) => void
 }
 
@@ -350,6 +351,23 @@ export interface OrchestratorSlice {
   removeFromQueue: (projectId: string, entryId: string) => void
 }
 
+export interface AuditorSlice {
+  auditors: Record<string, import('../../shared/auditor-types').AuditorEntry>
+  createAuditor: (projectId: string, auditType: import('../../shared/auditor-types').AuditType) => string
+  updateAuditorConfig: (auditorId: string, patch: Partial<import('../../shared/auditor-types').AuditConfig>) => void
+  dismissAuditor: (id: string) => void
+  startEstimate: (auditorId: string) => void
+  skipEstimate: (auditorId: string) => void
+  startAudit: (auditorId: string) => void
+  triageFinding: (auditorId: string, findingId: string, triage: import('../../shared/auditor-types').FindingTriage) => void
+  bulkTriageFindings: (auditorId: string, findingIds: string[], triage: import('../../shared/auditor-types').FindingTriage) => void
+  generatePlan: (auditorId: string) => void
+  rejectPlan: (auditorId: string) => void
+  executeWithOrchestrator: (auditorId: string) => void
+  exportToVault: (auditorId: string) => Promise<void>
+  reAudit: (auditorId: string) => string
+}
+
 // ─── Composed Store Type ───
 
 export type OrbiterStore =
@@ -365,9 +383,10 @@ export type OrbiterStore =
   FocusModeSlice &
   SessionSlice &
   TutorialSlice &
-  OrchestratorSlice
+  OrchestratorSlice &
+  AuditorSlice
 
 // Re-export commonly used types for convenience
-export type { CardState, CardEvent, CLIEvent, ConversationMessage, SpawnConfig, BrowserState, DevToolsState, EditorState, TerminalState, FocusModeTab, PermissionMode } from '../../shared/types'
+export type { CardState, CardEvent, CLIEvent, ConversationMessage, SpawnConfig, BrowserState, EditorState, TerminalState, FocusModeTab, PermissionMode } from '../../shared/types'
 export type { DatabaseConfig, DatabaseConnectionStatus, QueryResult } from '../../shared/database-types'
 export type { AgentTemplate } from '../../shared/agent-template-types'

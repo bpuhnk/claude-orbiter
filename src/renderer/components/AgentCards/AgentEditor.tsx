@@ -185,7 +185,7 @@ export function AgentEditor({ initial, onSave, onClose }: AgentEditorProps) {
                 className="flex-1 rounded border border-border bg-surface-elevated px-2 py-1.5 text-xs text-theme-primary outline-none focus:border-accent"
               >
                 {MODEL_OPTIONS.map((m) => (
-                  <option key={m.value} value={m.value} className="bg-surface-card text-white">{m.label}</option>
+                  <option key={m.value} value={m.value} className="bg-neutral-800 text-neutral-100">{m.label}</option>
                 ))}
               </select>
               <select
@@ -194,7 +194,7 @@ export function AgentEditor({ initial, onSave, onClose }: AgentEditorProps) {
                 className="flex-1 rounded border border-border bg-surface-elevated px-2 py-1.5 text-xs text-theme-primary outline-none focus:border-accent"
               >
                 {PERMISSION_OPTIONS.map((p) => (
-                  <option key={p.value} value={p.value} className="bg-surface-card text-white">
+                  <option key={p.value} value={p.value} className="bg-neutral-800 text-neutral-100">
                     {p.label}
                   </option>
                 ))}
@@ -221,9 +221,9 @@ export function AgentEditor({ initial, onSave, onClose }: AgentEditorProps) {
                 className="text-[10px] text-accent bg-transparent border-none outline-none cursor-pointer"
                 defaultValue=""
               >
-                <option value="" className="bg-surface-card text-white">Load from template...</option>
+                <option value="" className="bg-neutral-800 text-neutral-100">Load from template...</option>
                 {builtInTemplates.map((t) => (
-                  <option key={t.id} value={t.id} className="bg-surface-card text-white">{t.name}</option>
+                  <option key={t.id} value={t.id} className="bg-neutral-800 text-neutral-100">{t.name}</option>
                 ))}
               </select>
             </div>

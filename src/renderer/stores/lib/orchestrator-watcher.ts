@@ -2,21 +2,40 @@
 // Simple callback registry. card-slice calls notifyCardIdle() when a card goes idle.
 // The orchestrator slice registers callbacks via watchCard() to detect when
 // spawned Dev/Reviewer agents complete their work.
+//
+// Callbacks are stored per-cardId as arrays to support multiple concurrent waiters
+// on the same card (e.g. a shared brain card being invoked by two parallel phases
+// whose reviews failed near-simultaneously). With a single-slot Map, the second
+// watchCard() call would silently overwrite the first and one promise would hang
+// forever.
 
-const idleCallbacks = new Map<string, () => void>()
-const errorCallbacks = new Map<string, () => void>()
-const readyCallbacks = new Map<string, () => void>()
-const orchCompleteCallbacks = new Map<string, () => void>()
+const idleCallbacks = new Map<string, Array<() => void>>()
+const errorCallbacks = new Map<string, Array<() => void>>()
+const readyCallbacks = new Map<string, Array<() => void>>()
+const orchCompleteCallbacks = new Map<string, Array<() => void>>()
+
+function push<T>(map: Map<string, T[]>, key: string, value: T): void {
+  const arr = map.get(key)
+  if (arr) arr.push(value)
+  else map.set(key, [value])
+}
+
+function drain(map: Map<string, Array<() => void>>, key: string): Array<() => void> {
+  const arr = map.get(key)
+  if (!arr) return []
+  map.delete(key)
+  return arr
+}
 
 /** Register a callback for when a card's turn completes (running → idle). */
 export function watchCard(cardId: string, onIdle: () => void, onError?: () => void): void {
-  idleCallbacks.set(cardId, onIdle)
-  if (onError) errorCallbacks.set(cardId, onError)
+  push(idleCallbacks, cardId, onIdle)
+  if (onError) push(errorCallbacks, cardId, onError)
 }
 
 /** Register a callback for when a card's engine is ready (spawning → idle). */
 export function watchCardReady(cardId: string, onReady: () => void): void {
-  readyCallbacks.set(cardId, onReady)
+  push(readyCallbacks, cardId, onReady)
 }
 
 /** Remove all watchers for a card. */
@@ -28,37 +47,29 @@ export function unwatchCard(cardId: string): void {
 
 /** Called by card-slice when a card transitions to idle after a turn completes. */
 export function notifyCardIdle(cardId: string): void {
-  const cb = idleCallbacks.get(cardId)
-  if (cb) {
-    idleCallbacks.delete(cardId)
-    cb()
-  }
+  const cbs = drain(idleCallbacks, cardId)
+  errorCallbacks.delete(cardId)
+  for (const cb of cbs) cb()
 }
 
 /** Called by card-slice when a card's turn completes with an error (non-zero exit). */
 export function notifyCardError(cardId: string): void {
-  const cb = errorCallbacks.get(cardId)
-  if (cb) {
-    errorCallbacks.delete(cardId)
-    idleCallbacks.delete(cardId)
-    cb()
-  }
+  const cbs = drain(errorCallbacks, cardId)
+  idleCallbacks.delete(cardId)
+  for (const cb of cbs) cb()
 }
 
 /** Called by card-slice when a card transitions from spawning to idle (engine ready). */
 export function notifyCardReady(cardId: string): void {
-  const cb = readyCallbacks.get(cardId)
-  if (cb) {
-    readyCallbacks.delete(cardId)
-    cb()
-  }
+  const cbs = drain(readyCallbacks, cardId)
+  for (const cb of cbs) cb()
 }
 
 // ─── Orchestrator Completion Watcher (for Monolith/Hierarchical mode) ───
 
 /** Register a callback for when a child orchestrator completes its workflow. */
 export function watchOrchestrator(orchId: string, onComplete: () => void): void {
-  orchCompleteCallbacks.set(orchId, onComplete)
+  push(orchCompleteCallbacks, orchId, onComplete)
 }
 
 /** Remove the completion watcher for an orchestrator. */
@@ -68,10 +79,6 @@ export function unwatchOrchestrator(orchId: string): void {
 
 /** Called by orchestrator-slice when a workflow reaches completed/error status. */
 export function notifyOrchestratorComplete(orchId: string): void {
-  const cb = orchCompleteCallbacks.get(orchId)
-  if (cb) {
-    orchCompleteCallbacks.delete(orchId)
-    cb()
-  }
+  const cbs = drain(orchCompleteCallbacks, orchId)
+  for (const cb of cbs) cb()
 }
-

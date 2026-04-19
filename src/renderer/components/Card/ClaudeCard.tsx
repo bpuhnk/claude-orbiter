@@ -27,7 +27,18 @@ export function ClaudeCard({ id }: NodeProps) {
   const inFocusMode = useOrbiterStore((s) =>
     s.focusModeProjectId !== null && s.focusModeBottomTabs.some((t) => t.cardId === id)
   )
-  const [expanded, setExpanded] = useState(card?.spawnCollapsed ?? false)
+  // `expanded` inverts meaning on dead cards: alive → expanded=true means ticker, dead → expanded=true means full.
+  // Seed so initial isCollapsed matches persisted card.collapsed (fallback: spawnCollapsed, else false).
+  const [expanded, setExpanded] = useState(() => {
+    const wantCollapsed = card?.collapsed ?? card?.spawnCollapsed ?? false
+    const deadAtMount = card ? terminalStatuses.has(card.status) : false
+    return deadAtMount ? !wantCollapsed : wantCollapsed
+  })
+  const toggleCardCollapseAction = useOrbiterStore((s) => s.toggleCardCollapse)
+  const toggleCollapsed = useCallback(() => {
+    setExpanded((e) => !e)
+    toggleCardCollapseAction(id)
+  }, [id, toggleCardCollapseAction])
   const onResizeEnd = useCallback((s: { width: number; height: number }) => useOrbiterStore.getState().updateNodeSize(id, s), [id])
   const toolCount = card?.allowedTools?.length || 0
   const defaultWidth = card?.engineType === 'sdk' && toolCount > 0
@@ -39,11 +50,12 @@ export function ClaudeCard({ id }: NodeProps) {
 
   // Keep card expanded when it transitions from alive → dead (e.g. user clicks Stop)
   // Reset expanded when card comes back alive (e.g. after error recovery)
+  // Cards with spawnCollapsed stay collapsed even on death (orchestrator/auditor spawned cards)
   useEffect(() => {
     if (!card) return
     const isDead = terminalStatuses.has(card.status)
     if (isDead && !wasDead.current) {
-      setExpanded(true)
+      setExpanded(!card.spawnCollapsed)
     } else if (!isDead && wasDead.current) {
       setExpanded(false)
     }
@@ -89,7 +101,7 @@ export function ClaudeCard({ id }: NodeProps) {
               card={card}
               isBrainMode={!!isBrainMode}
               orchStatus={linkedOrch?.status}
-              onToggleCollapse={() => setExpanded(!expanded)}
+              onToggleCollapse={toggleCollapsed}
               onDismiss={() => useOrbiterStore.getState().dismissCard(id)}
               onZoomToFit={() => useOrbiterStore.getState().zoomToNode(id)}
             />
@@ -99,7 +111,7 @@ export function ClaudeCard({ id }: NodeProps) {
             <CardHeader
               card={{ ...card, label: isConfiguringMode ? `${card.label} — Configure Orchestrator` : isBrainMode ? `${card.label} — Orchestrating` : isBrainError ? `${card.label} — Brain Error` : card.label }}
               collapsed={isCollapsed}
-              onToggleCollapse={() => setExpanded(!expanded)}
+              onToggleCollapse={toggleCollapsed}
               onDismiss={() => useOrbiterStore.getState().dismissCard(id)}
               onRename={(label) => useOrbiterStore.getState().renameNode(id, label)}
               onZoomToFit={() => useOrbiterStore.getState().zoomToNode(id)}

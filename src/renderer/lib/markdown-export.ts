@@ -4,6 +4,28 @@
 
 import type { CardState, ConversationMessage, MessageContent } from '../../shared/types'
 import type { OrchestratorEntry, PhaseDefinition } from '../../shared/orchestrator-types'
+import type { AuditFinding, AuditorEntry } from '../../shared/auditor-types'
+
+// ─── Workspace / Path Helpers ───
+
+export type WorkspaceBucket = 'plans' | 'audits' | 'agents'
+
+/** Slugified project folder name. Falls back to an id slice on empty/duplicate-after-slug. */
+export function getProjectFolderName(projectName: string, projectId: string): string {
+  const slug = slugify(projectName, 60)
+  if (slug) return slug
+  return `project-${projectId.slice(-6)}`
+}
+
+/** Vault → project base path: `{vault}/{project-slug}`. */
+export function getProjectBasePath(exportPath: string, projectName: string, projectId: string): string {
+  return `${exportPath}/${getProjectFolderName(projectName, projectId)}`
+}
+
+/** Derive the workspace bucket for an orchestrator. Audit-linked orchestrators → 'audits'. */
+export function classifyOrchestrator(orchId: string, auditOrchIds: Set<string>): WorkspaceBucket {
+  return auditOrchIds.has(orchId) ? 'audits' : 'plans'
+}
 
 // ─── Types ───
 
@@ -422,6 +444,104 @@ function generateOrchestratorFolderName(orch: OrchestratorEntry): string {
 }
 
 /**
+ * Stable folder name for an auditor run. Derived from auditor properties (not orchestrator)
+ * so that conversations persisted BEFORE the orchestrator exists can land in the same folder
+ * that the orchestrator will later be exported to.
+ */
+export function generateAuditorFolderName(auditor: AuditorEntry): string {
+  const date = new Date(auditor.createdAt).toISOString().split('T')[0]
+  const type = slugify(auditor.auditType, 24)
+  return `${date}-${type}-${auditor.id.slice(-4)}`
+}
+
+function generateFindingFileName(finding: AuditFinding): string {
+  const severity = finding.severity
+  const category = slugify(finding.category || 'general', 24)
+  const title = slugify(finding.title || 'finding', 50)
+  return `${severity}-${category}-${title}.md`
+}
+
+/**
+ * Write one markdown file per finding under `{auditFolder}/findings/`.
+ * Intended for enterprise triage: each finding is an addressable, linkable unit
+ * with severity/category metadata surfaced in frontmatter for Dataview queries.
+ */
+export async function exportFindingsForAuditor(
+  auditor: AuditorEntry,
+  auditFolder: string,        // {vault}/{project}/audits/{run}
+  projectName: string,
+  parentAuditorLink: string,   // e.g. "{run}/_auditor" — used for backlinks
+): Promise<{ exported: number; errors: string[] }> {
+  const errors: string[] = []
+  let exported = 0
+  if (!auditor.allFindings.length) return { exported, errors }
+
+  const dir = `${auditFolder}/findings`
+  const used = new Set<string>()
+
+  for (const finding of auditor.allFindings) {
+    let base = generateFindingFileName(finding).replace(/\.md$/, '')
+    let name = base
+    let n = 2
+    while (used.has(name)) { name = `${base}-${n}`; n++ }
+    used.add(name)
+
+    const fmLines: string[] = ['---']
+    fmLines.push(`source: orbiter`)
+    fmLines.push(`orbiter-project: ${quoteYaml(`[[${projectName}]]`)}`)
+    fmLines.push(`orbiter-parent: ${quoteYaml(`[[${parentAuditorLink}]]`)}`)
+    fmLines.push(`orbiter-node-type: finding`)
+    fmLines.push(`orbiter-finding-id: ${quoteYaml(finding.id)}`)
+    fmLines.push(`severity: ${finding.severity}`)
+    fmLines.push(`category: ${quoteYaml(finding.category)}`)
+    fmLines.push(`audit-type: ${auditor.auditType}`)
+    fmLines.push(`file: ${quoteYaml(finding.file)}`)
+    if (finding.line != null) fmLines.push(`line: ${finding.line}`)
+    if (finding.endLine != null) fmLines.push(`end-line: ${finding.endLine}`)
+    fmLines.push(`partition: ${quoteYaml(finding.partitionId)}`)
+    fmLines.push(`triage-status: ${finding.triageStatus}`)
+    if (finding.remediationCostEstimate) {
+      fmLines.push(`remediation-cost-min: ${finding.remediationCostEstimate.low}`)
+      fmLines.push(`remediation-cost-max: ${finding.remediationCostEstimate.high}`)
+    }
+    fmLines.push(`created: ${formatDate(auditor.createdAt)}`)
+    fmLines.push('---')
+    const fm = fmLines.join('\n')
+
+    const body: string[] = []
+    body.push(`# ${finding.title}`)
+    body.push('')
+    body.push('## Description')
+    body.push('')
+    body.push(finding.description || '_(no description)_')
+    body.push('')
+    body.push('## Location')
+    body.push('')
+    const loc = finding.line != null ? `\`${finding.file}:${finding.line}\`` : `\`${finding.file}\``
+    body.push(loc)
+    body.push('')
+    if (finding.recommendation) {
+      body.push('## Recommendation')
+      body.push('')
+      body.push(finding.recommendation)
+      body.push('')
+    }
+
+    const content = fm + '\n\n' + body.join('\n')
+    const filePath = `${dir}/${name}.md`
+    try {
+      const res = await window.api.writeFile(filePath, content)
+      if (res.success) exported++
+      else errors.push(`${filePath}: ${res.error}`)
+    } catch (err) {
+      errors.push(`${filePath}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  return { exported, errors }
+}
+
+/**
  * Generate a filename for an exported card.
  * Orchestrated cards get structured names based on role/phase.
  * Standalone cards get date + label.
@@ -544,7 +664,7 @@ function buildBody(
       lines.push('')
     }
   } else {
-    const filesTouched = extractFilesTouched(ctx.card.messages)
+    const filesTouched = ctx.card.filesTouched ?? extractFilesTouched(ctx.card.messages)
     if (filesTouched.length > 0) {
       lines.push('## Files Touched')
       lines.push('')
@@ -644,6 +764,53 @@ function extractErrors(messages: ConversationMessage[]): string[] {
 
 // ─── Orchestrator Body Builder ───
 
+function renderMessageTrace(messages: ConversationMessage[]): string[] {
+  const lines: string[] = []
+  if (!messages.length) return lines
+
+  lines.push('## Conversation Trace')
+  lines.push('')
+  lines.push('_Message-by-message transcript for audit purposes._')
+  lines.push('')
+
+  for (const msg of messages) {
+    const time = new Date(msg.timestamp).toISOString().split('T')[1].split('.')[0]
+    lines.push(`### \`${time}\` ${msg.role}`)
+    lines.push('')
+
+    for (const block of msg.content) {
+      if (block.type === 'text') {
+        const text = block.text.length > 4000 ? block.text.slice(0, 4000) + '\n...(truncated)' : block.text
+        lines.push(text)
+        lines.push('')
+      } else if (block.type === 'tool_use') {
+        const input = block.input as Record<string, unknown>
+        // Concise input preview — key args only
+        const preview = Object.entries(input)
+          .slice(0, 4)
+          .map(([k, v]) => {
+            const s = typeof v === 'string' ? v : JSON.stringify(v)
+            const clipped = s.length > 120 ? s.slice(0, 120) + '…' : s
+            return `${k}: ${clipped}`
+          })
+          .join(', ')
+        lines.push(`**Tool:** \`${block.name}\` — ${preview}`)
+        lines.push('')
+      } else if (block.type === 'tool_result') {
+        const content = typeof block.content === 'string' ? block.content : String(block.content ?? '')
+        const short = content.length > 1500 ? content.slice(0, 1500) + '\n...(truncated)' : content
+        lines.push(block.isError ? '**Tool Result (error):**' : '**Tool Result:**')
+        lines.push('```')
+        lines.push(short)
+        lines.push('```')
+        lines.push('')
+      }
+    }
+  }
+
+  return lines
+}
+
 function buildOrchestratorBody(
   ctx: ExportContext,
   orchestrator: OrchestratorEntry,
@@ -652,6 +819,15 @@ function buildOrchestratorBody(
 
   lines.push(`# ${orchestrator.label || 'Orchestrator Run'}`)
   lines.push('')
+
+  // Initial prompt — what kicked the run off
+  const initialPrompt = extractOriginalTask(ctx.card.messages)
+  if (initialPrompt && initialPrompt !== '(no task provided)') {
+    lines.push('## Initial Prompt')
+    lines.push('')
+    lines.push(initialPrompt)
+    lines.push('')
+  }
 
   // Plan
   if (orchestrator.rawPlan) {
@@ -698,6 +874,32 @@ function buildOrchestratorBody(
     lines.push('')
   }
 
+  // Message-by-message trace of the planner conversation — enables full audit
+  const trace = renderMessageTrace(ctx.card.messages)
+  if (trace.length > 0) {
+    lines.push(...trace)
+  }
+
+  // Consolidated run summary — last assistant output + phase outcomes
+  lines.push('## Run Summary')
+  lines.push('')
+  const finalAssistant = getLastAssistantText(ctx.card.messages)
+  if (finalAssistant) {
+    const capped = finalAssistant.length > 4000
+      ? finalAssistant.slice(0, 4000) + '\n...(truncated)'
+      : finalAssistant
+    lines.push(capped)
+    lines.push('')
+  }
+
+  if (orchestrator.phases.length > 0) {
+    const done = orchestrator.phases.filter((p) => p.status === 'done').length
+    const errored = orchestrator.phases.filter((p) => p.status === 'error').length
+    const skipped = orchestrator.phases.filter((p) => p.status === 'skipped').length
+    lines.push(`**Outcome:** ${done} done, ${errored} errored, ${skipped} skipped (of ${orchestrator.phases.length} phases).`)
+    lines.push('')
+  }
+
   // Cost rollup
   const totalDevCost = orchestrator.phases.reduce((sum, p) => sum + p.devCostUsd, 0)
   const totalReviewCost = orchestrator.phases.reduce((sum, p) => sum + p.reviewCostUsd, 0)
@@ -720,16 +922,9 @@ function buildOrchestratorBody(
 
 export async function exportCardToVault(ctx: ExportContext): Promise<{ success: boolean; filePath?: string; error?: string }> {
   try {
-    // Ensure export directory exists
-    const dirStat = await window.api.stat(ctx.exportPath)
-    if (!dirStat.exists) {
-      const dirResult = await window.api.createFolder(ctx.exportPath)
-      if (!dirResult.success) {
-        return { success: false, error: `Cannot create export directory: ${dirResult.error}` }
-      }
-    }
+    // Parent directory is created recursively by writeFile (fs:write-file handler) — no pre-check needed
 
-    const filesTouched = extractFilesTouched(ctx.card.messages)
+    const filesTouched = ctx.card.filesTouched ?? extractFilesTouched(ctx.card.messages)
     const history = deriveExecutionHistory(ctx.card.messages)
     const nodeType = detectNodeType(ctx.card, ctx.orchestrator)
 
@@ -829,6 +1024,138 @@ export async function exportCardToVault(ctx: ExportContext): Promise<{ success: 
   }
 }
 
+// ─── Conversation Serialization (for vault-gated prune persistence) ───
+
+export interface ConversationMeta {
+  role: string                   // e.g., 'scan', 'brain-analysis', 'phase-dev', 'phase-review', 'sub-agent'
+  label: string                  // human-readable scope (partition id, phase title, etc.)
+  model: string
+  costUsd: number
+  tokenUsage: { input: number; output: number; cacheRead: number; cacheWrite: number }
+  startedAt: number
+  completedAt?: number | null
+  status?: string                // 'completed' | 'error' | etc.
+  scope?: Record<string, string | number | string[]>  // caller-specific context (directories, auditType, phaseIndex, phaseTitle...)
+}
+
+/**
+ * Serialize a card's conversation into readable markdown for vault persistence.
+ * Intended to be called right before pruning — captures execution history, files touched,
+ * original task, and final assistant output so the ephemeral message buffer can be released.
+ */
+export function serializeConversation(messages: ConversationMessage[], meta: ConversationMeta): string {
+  const lines: string[] = []
+
+  // Frontmatter
+  lines.push('---')
+  lines.push(`source: orbiter`)
+  lines.push(`role: ${quoteYaml(meta.role)}`)
+  lines.push(`label: ${quoteYaml(meta.label)}`)
+  lines.push(`model: ${quoteYaml(meta.model)}`)
+  lines.push(`cost-actual: ${meta.costUsd}`)
+  lines.push(`input-tokens: ${meta.tokenUsage.input}`)
+  lines.push(`output-tokens: ${meta.tokenUsage.output}`)
+  lines.push(`cache-read-tokens: ${meta.tokenUsage.cacheRead}`)
+  lines.push(`cache-creation-tokens: ${meta.tokenUsage.cacheWrite}`)
+  lines.push(`started: ${formatDate(meta.startedAt)}`)
+  if (meta.completedAt) lines.push(`completed: ${formatDate(meta.completedAt)}`)
+  if (meta.status) lines.push(`status: ${meta.status}`)
+  if (meta.scope) {
+    for (const [k, v] of Object.entries(meta.scope)) {
+      if (Array.isArray(v)) {
+        lines.push(`${k}:`)
+        for (const item of v) lines.push(`  - ${quoteYaml(String(item))}`)
+      } else {
+        lines.push(`${k}: ${quoteYaml(String(v))}`)
+      }
+    }
+  }
+  lines.push('---')
+  lines.push('')
+
+  // Title
+  lines.push(`# ${meta.label || meta.role}`)
+  lines.push('')
+
+  // Original task
+  lines.push('## Task')
+  lines.push('')
+  lines.push(extractOriginalTask(messages))
+  lines.push('')
+
+  // Execution history
+  const history = deriveExecutionHistory(messages)
+  if (history.length > 0) {
+    lines.push('## Execution History')
+    lines.push('')
+    for (const entry of history) {
+      const time = new Date(entry.timestamp).toISOString().split('T')[1].split('.')[0]
+      const icon = historyIcon(entry.type)
+      lines.push(`- \`${time}\` ${icon} ${entry.summary}`)
+      if (entry.detail) {
+        const detail = entry.detail.length > 300 ? entry.detail.slice(0, 297) + '...' : entry.detail
+        lines.push(`  > ${detail.replace(/\n/g, '\n  > ')}`)
+      }
+    }
+    lines.push('')
+  }
+
+  // Files touched
+  const filesTouched = extractFilesTouched(messages)
+  if (filesTouched.length > 0) {
+    lines.push('## Files Touched')
+    lines.push('')
+    for (const f of filesTouched) lines.push(`- \`${f}\``)
+    lines.push('')
+  }
+
+  // Final assistant output
+  const lastAssistant = getLastAssistantText(messages)
+  if (lastAssistant) {
+    lines.push('## Result')
+    lines.push('')
+    if (lastAssistant.length > 4000) {
+      lines.push(lastAssistant.slice(0, 4000))
+      lines.push('\n...(truncated)')
+    } else {
+      lines.push(lastAssistant)
+    }
+    lines.push('')
+  }
+
+  // Errors (if any)
+  const errors = extractErrors(messages)
+  if (errors.length > 0) {
+    lines.push('## Errors')
+    lines.push('')
+    for (const err of errors) {
+      lines.push('```')
+      lines.push(err.length > 1000 ? err.slice(0, 1000) + '\n...(truncated)' : err)
+      lines.push('```')
+      lines.push('')
+    }
+  }
+
+  // Cost summary
+  lines.push('## Cost')
+  lines.push('')
+  lines.push(`| Metric | Value |`)
+  lines.push(`|--------|-------|`)
+  lines.push(`| Cost | $${meta.costUsd.toFixed(4)} |`)
+  lines.push(`| Input Tokens | ${meta.tokenUsage.input.toLocaleString()} |`)
+  lines.push(`| Output Tokens | ${meta.tokenUsage.output.toLocaleString()} |`)
+  lines.push(`| Cache Read | ${meta.tokenUsage.cacheRead.toLocaleString()} |`)
+  lines.push(`| Cache Write | ${meta.tokenUsage.cacheWrite.toLocaleString()} |`)
+  lines.push('')
+
+  return lines.join('\n')
+}
+
+/** Slugify a path/phrase for use in conversation filenames. Exported for auditor/orchestrator slice callers. */
+export function slugifyForConversation(text: string, maxLen = 60): string {
+  return slugify(text, maxLen)
+}
+
 // ─── Batch Export (for cleanup) ───
 
 export async function exportCardsForProject(
@@ -841,25 +1168,47 @@ export async function exportCardsForProject(
   orchestrators: Record<string, OrchestratorEntry>,
   orchIds: Set<string>,
   connections: { source: string; target: string }[],
+  auditors: Record<string, AuditorEntry> = {},
 ): Promise<{ exported: number; errors: string[] }> {
   const errors: string[] = []
   let exported = 0
 
+  // Project base: {vault}/{project-slug}
+  const projectBase = getProjectBasePath(exportPath, projectName, projectId)
+
   // Build lookup: cardId → orchestrator context (role, phase, etc.)
   const orchLookup = buildCardOrchLookup(orchestrators)
 
-  // Build orchestrator folder names (deduplicate same-day same-label collisions)
-  const orchFolders = new Map<string, string>()   // orchId → folder name
+  // Which orchestrator IDs are audit-linked? Used to route to plans/ vs audits/
+  const auditOrchIds = new Set<string>()
+  const auditorByOrchId = new Map<string, AuditorEntry>()
+  for (const a of Object.values(auditors)) {
+    if (a.orchestratorId) {
+      auditOrchIds.add(a.orchestratorId)
+      auditorByOrchId.set(a.orchestratorId, a)
+    }
+  }
+
+  // Build orchestrator folder paths (relative to projectBase). Structure:
+  //   {projectBase}/plans/{date-slug}       for orchestrator runs
+  //   {projectBase}/audits/{auditor-slug}   for audit-linked orchestrators (shared with conversation persistence)
+  const orchFolders = new Map<string, string>()   // orchId → "plans/{date-slug}" or "audits/{auditor-slug}"
   const usedFolders = new Set<string>()
   for (const orchId of orchIds) {
     const orch = orchestrators[orchId]
     if (!orch) continue
-    let folder = generateOrchestratorFolderName(orch)
-    if (usedFolders.has(folder)) {
-      folder = `${folder}-${orchId.slice(-4)}`
+    const bucket = classifyOrchestrator(orchId, auditOrchIds)
+    const linkedAuditor = auditorByOrchId.get(orchId)
+    let leaf = linkedAuditor
+      ? generateAuditorFolderName(linkedAuditor)
+      : generateOrchestratorFolderName(orch)
+    let rel = `${bucket}/${leaf}`
+    if (usedFolders.has(rel)) {
+      leaf = `${leaf}-${orchId.slice(-4)}`
+      rel = `${bucket}/${leaf}`
     }
-    usedFolders.add(folder)
-    orchFolders.set(orchId, folder)
+    usedFolders.add(rel)
+    orchFolders.set(orchId, rel)
   }
 
   // Track exported filenames for parent/sibling wiki-links: cardId → "folder/basename" (no .md)
@@ -911,7 +1260,7 @@ export async function exportCardsForProject(
     if (!plannerCard) continue
 
     const orchFolder = orchFolders.get(orchId)!
-    const orchExportPath = `${exportPath}/${orchFolder}`
+    const orchExportPath = `${projectBase}/${orchFolder}`
 
     const result = await exportCardToVault({
       card: plannerCard,
@@ -951,11 +1300,15 @@ export async function exportCardsForProject(
     // Look up orchestrator context
     const orchCtx = orchLookup.get(cardId)
 
-    // Determine export path: orchestrated cards go in orch subfolder
-    let cardExportPath = exportPath
+    // Determine export path:
+    //   orchestrated → {projectBase}/{plans|audits}/{runFolder}
+    //   standalone   → {projectBase}/agents
+    let cardExportPath: string
     if (orchCtx) {
       const orchFolder = orchFolders.get(orchCtx.orch.id)
-      if (orchFolder) cardExportPath = `${exportPath}/${orchFolder}`
+      cardExportPath = orchFolder ? `${projectBase}/${orchFolder}` : `${projectBase}/agents`
+    } else {
+      cardExportPath = `${projectBase}/agents`
     }
 
     // Determine parent link
@@ -1004,8 +1357,21 @@ export async function exportCardsForProject(
     }
   }
 
-  // Generate schema doc if this is the first export
-  await ensureSchemaDoc(exportPath)
+  // Emit per-finding files for any audit-linked orchestrator in this batch
+  for (const orchId of orchIds) {
+    const auditor = auditorByOrchId.get(orchId)
+    if (!auditor) continue
+    const orchFolder = orchFolders.get(orchId)
+    if (!orchFolder) continue
+    const auditFolder = `${projectBase}/${orchFolder}`
+    const parentLink = `${orchFolder}/_orchestrator`
+    const res = await exportFindingsForAuditor(auditor, auditFolder, projectName, parentLink)
+    exported += res.exported
+    errors.push(...res.errors)
+  }
+
+  // Generate schema doc (per-project) if this is the first export
+  await ensureSchemaDoc(projectBase)
 
   return { exported, errors }
 }
@@ -1090,8 +1456,8 @@ SORT created DESC
 \`\`\`
 `
 
-async function ensureSchemaDoc(exportPath: string): Promise<void> {
-  const schemaPath = `${exportPath}/orbiter-schema.md`
+async function ensureSchemaDoc(projectBasePath: string): Promise<void> {
+  const schemaPath = `${projectBasePath}/orbiter-schema.md`
   const stat = await window.api.stat(schemaPath)
   if (!stat.exists) {
     await window.api.writeFile(schemaPath, SCHEMA_DOC_CONTENT)
@@ -1101,8 +1467,8 @@ async function ensureSchemaDoc(exportPath: string): Promise<void> {
 // ─── Manage Exports ───
 
 export async function listExportedFiles(exportPath: string): Promise<{ name: string; path: string; created: string; status: string; model: string; cost: number }[]> {
-  // Scan recursively (depth 3) to pick up files inside orchestrator subfolders
-  const tree = await window.api.listDirectory(exportPath, 3, false)
+  // Scan recursively (depth 6) to cover {project}/{workspace}/{run}/findings/{file}
+  const tree = await window.api.listDirectory(exportPath, 6, false)
 
   // Flatten the tree into a list of file entries
   function flatten(entries: typeof tree): typeof tree {
@@ -1177,15 +1543,21 @@ export async function deleteExportedFiles(filePaths: string[]): Promise<{ delete
     }
   }
 
-  // Clean up empty orchestrator subfolders after file deletion
+  // Clean up empty folders up the chain: file → findings/conversations → run → workspace
+  // Stops at the first non-empty ancestor. Capped at 4 levels so we never touch the project root.
   const parentDirs = new Set(filePaths.map((p) => p.substring(0, p.lastIndexOf('/'))))
-  for (const dir of parentDirs) {
-    try {
-      const entries = await window.api.listDirectory(dir, 1, false)
-      if (entries.length === 0) {
+  for (const startDir of parentDirs) {
+    let dir = startDir
+    for (let i = 0; i < 4; i++) {
+      try {
+        const entries = await window.api.listDirectory(dir, 1, false)
+        if (entries.length > 0) break
         await window.api.deleteEntry(dir, false)
-      }
-    } catch { /* directory may already be gone */ }
+      } catch { break }
+      const parent = dir.substring(0, dir.lastIndexOf('/'))
+      if (!parent || parent === dir) break
+      dir = parent
+    }
   }
 
   return { deleted, errors }

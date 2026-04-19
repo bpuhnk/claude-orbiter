@@ -155,9 +155,9 @@ function ConnectionForm({
           }}
           className={selectClass}
         >
-          <option value="postgresql">PostgreSQL</option>
-          <option value="mysql">MySQL</option>
-          <option value="sqlite">SQLite</option>
+          <option value="postgresql" className="bg-neutral-800 text-neutral-100">PostgreSQL</option>
+          <option value="mysql" className="bg-neutral-800 text-neutral-100">MySQL</option>
+          <option value="sqlite" className="bg-neutral-800 text-neutral-100">SQLite</option>
         </select>
       </div>
 
@@ -247,10 +247,10 @@ function ConnectionForm({
       {!isSQLite && <div>
         <label className={labelClass}>SSL</label>
         <select value={ssl} onChange={(e) => setSsl(e.target.value as DatabaseConfig['ssl'])} className={selectClass}>
-          <option value="disable">Disable</option>
-          <option value="prefer">Prefer</option>
-          <option value="require">Require</option>
-          <option value="verify-full">Verify Full</option>
+          <option value="disable" className="bg-neutral-800 text-neutral-100">Disable</option>
+          <option value="prefer" className="bg-neutral-800 text-neutral-100">Prefer</option>
+          <option value="require" className="bg-neutral-800 text-neutral-100">Require</option>
+          <option value="verify-full" className="bg-neutral-800 text-neutral-100">Verify Full</option>
         </select>
       </div>}
 
@@ -258,9 +258,9 @@ function ConnectionForm({
       <div>
         <label className={labelClass}>Permission Level</label>
         <select value={permissionLevel} onChange={(e) => setPermissionLevel(e.target.value as DatabasePermissionLevel)} className={selectClass}>
-          <option value="read-only">Read Only</option>
-          <option value="read-write">Read / Write</option>
-          <option value="admin">Admin (DDL)</option>
+          <option value="read-only" className="bg-neutral-800 text-neutral-100">Read Only</option>
+          <option value="read-write" className="bg-neutral-800 text-neutral-100">Read / Write</option>
+          <option value="admin" className="bg-neutral-800 text-neutral-100">Admin (DDL)</option>
         </select>
       </div>
 
@@ -347,7 +347,8 @@ export function DatabaseCard({ id }: NodeProps) {
   const groupCtx = useGroupContext()
   const inGroup = !!groupCtx
 
-  const [collapsed, setCollapsed] = useState(false)
+  const collapsed = dbCard?.collapsed ?? false
+  const toggleCollapse = useOrbiterStore((s) => s.toggleCardCollapse)
 
   // Local state
   const [isConnecting, setIsConnecting] = useState(false)
@@ -518,7 +519,7 @@ export function DatabaseCard({ id }: NodeProps) {
         )}
         <FontScaleControl nodeId={id} />
         <button
-          onClick={() => setCollapsed(!collapsed)}
+          onClick={() => toggleCollapse(id)}
           className="rounded p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
           title={collapsed ? 'Expand' : 'Collapse'}
           aria-label={collapsed ? 'Expand' : 'Collapse'}

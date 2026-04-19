@@ -1,12 +1,11 @@
 // ─── Browser Slice ───
-// Browsers, DevTools, and Quick Commands.
+// Browsers and Quick Commands. DevTools open as native detached Electron windows.
 
 import type { StateCreator } from 'zustand'
-import type { OrbiterStore, BrowserSlice, BrowserState, DevToolsState, QuickCommandsState } from '../orbiter-store-types'
+import type { OrbiterStore, BrowserSlice, BrowserState, QuickCommandsState } from '../orbiter-store-types'
 import { registerCardType } from '../card-registry'
 import { incrementCardCounter, getZonePosition, NODE_GAP } from '../lib/position'
 import { BrowserCard } from '../../components/Card/BrowserCard'
-import { DevToolsCard } from '../../components/Card/DevToolsCard'
 import { QuickCommandsCard } from '../../components/Card/QuickCommandsCard'
 
 registerCardType({
@@ -18,16 +17,6 @@ registerCardType({
   exists: (state, id) => !!state.browsers[id],
   canHide: true,
   storeKey: 'browsers',
-})
-
-registerCardType({
-  typeId: 'devToolsCard',
-  component: DevToolsCard,
-  dragHandle: '.drag-handle__devtools',
-  defaultWidth: 700, defaultHeight: 500,
-  defaultPosition: { x: 800, y: 100 },
-  exists: (state, id) => !!state.devtools[id],
-  storeKey: 'devtools',
 })
 
 registerCardType({
@@ -44,7 +33,6 @@ registerCardType({
 
 export const createBrowserSlice: StateCreator<OrbiterStore, [], [], BrowserSlice> = (set, get) => ({
   browsers: {},
-  devtools: {},
   quickCommands: {},
 
   openBrowser: (url, parentProjectId, linkedTerminalId, fileServerId) => {
@@ -93,42 +81,8 @@ export const createBrowserSlice: StateCreator<OrbiterStore, [], [], BrowserSlice
     })
   },
 
-  openDevTools: (browserCardId, browserWebContentsId) => {
-    const state = get()
-    const browser = state.browsers[browserCardId]
-    if (!browser) return
-
-    const existing = Object.values(state.devtools).find((d) => d.browserCardId === browserCardId)
-    if (existing) return
-
-    const id = `devtools-${incrementCardCounter()}`
-    const position = browser.position
-      ? { x: browser.position.x + (browser.size?.width || 640) - 380, y: browser.position.y - 60 }
-      : { x: 800, y: 100 }
-
-    const dt: DevToolsState = {
-      id, browserCardId, browserWebContentsId,
-      label: `DevTools: ${browser.label}`, position,
-    }
-
-    set((s) => ({
-      devtools: { ...s.devtools, [id]: dt },
-      connections: [...s.connections, { source: browserCardId, target: id, toolUseId: `devtools-${id}` }],
-    }))
-  },
-
-  dismissDevTools: (devtoolsId) => {
-    const dt = get().devtools[devtoolsId]
-    if (dt) {
-      window.api.devtoolsDetach(dt.browserWebContentsId).catch(() => {})
-    }
-    set((s) => {
-      const { [devtoolsId]: _, ...rest } = s.devtools
-      return {
-        devtools: rest,
-        connections: s.connections.filter((c) => c.source !== devtoolsId && c.target !== devtoolsId),
-      }
-    })
+  openDevTools: (_browserCardId, browserWebContentsId) => {
+    window.api.devtoolsOpen(browserWebContentsId).catch(() => {})
   },
 
   dismissBrowser: (browserId) => {
@@ -138,13 +92,6 @@ export const createBrowserSlice: StateCreator<OrbiterStore, [], [], BrowserSlice
 
     if (browser.fileServerId) {
       window.api.stopFileServer(browser.fileServerId).catch(() => {})
-    }
-
-    const linkedDevtools = Object.values(state.devtools)
-      .filter((d) => d.browserCardId === browserId)
-      .map((d) => d.id)
-    for (const dtId of linkedDevtools) {
-      get().dismissDevTools(dtId)
     }
 
     set((s) => {

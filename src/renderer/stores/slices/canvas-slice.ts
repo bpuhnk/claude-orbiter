@@ -3,7 +3,7 @@
 
 import type { StateCreator } from 'zustand'
 import type { OrbiterStore, CanvasSlice } from '../orbiter-store-types'
-import { updateEntityField } from '../card-registry'
+import { updateEntityField, findNodeCollection } from '../card-registry'
 import { getThemeByName } from '../../lib/theme-engine'
 import { applyTheme } from '../../lib/theme-engine'
 import { applyMonacoTheme } from '../../lib/monaco-setup'
@@ -69,6 +69,16 @@ export const createCanvasSlice: StateCreator<OrbiterStore, [], [], CanvasSlice> 
 
   updateNodeSize: (nodeId, size) => {
     set((state) => updateEntityField(state as any, nodeId, 'size', size) as any || state)
+  },
+
+  toggleCardCollapse: (nodeId) => {
+    set((state) => {
+      const collection = findNodeCollection(state as any, nodeId)
+      if (!collection) return state
+      const entity = (state as any)[collection][nodeId]
+      if (!entity) return state
+      return updateEntityField(state as any, nodeId, 'collapsed', !entity.collapsed) as any || state
+    })
   },
 
   renameNode: (nodeId, label) => {

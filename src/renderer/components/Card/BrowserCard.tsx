@@ -28,7 +28,8 @@ function ChevronIcon({ collapsed, className }: { collapsed: boolean; className?:
 
 export function BrowserCard({ id }: NodeProps) {
   const browser = useOrbiterStore((s) => s.browsers[id])
-  const [collapsed, setCollapsed] = useState(false)
+  const collapsed = browser?.collapsed ?? false
+  const toggleCollapse = useOrbiterStore((s) => s.toggleCardCollapse)
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState('')
   const [urlInput, setUrlInput] = useState('')
@@ -321,7 +322,7 @@ export function BrowserCard({ id }: NodeProps) {
           </button>
           {/* Collapse */}
           <button
-            onClick={() => setCollapsed(!collapsed)}
+            onClick={() => toggleCollapse(id)}
             className="rounded p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             title={collapsed ? 'Expand' : 'Collapse'}
             aria-label={collapsed ? 'Expand' : 'Collapse'}

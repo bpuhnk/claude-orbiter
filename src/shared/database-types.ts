@@ -122,6 +122,7 @@ export interface DatabaseCardState {
   expandedNodes: Set<string>    // track expanded tree nodes
   position?: { x: number; y: number }
   size?: { width: number; height: number }
+  collapsed?: boolean
 }
 
 export interface QueryTab {
@@ -168,6 +169,7 @@ export interface SerializedDatabaseCard {
   config: DatabaseConfig      // password stripped if persistCredentials is false
   position?: { x: number; y: number }
   size?: { width: number; height: number }
+  collapsed?: boolean
 }
 
 export interface SerializedQueryCard {

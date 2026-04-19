@@ -16,6 +16,41 @@ function getUserSettingsPath(): string {
   return join(app.getPath('home'), '.claude', 'settings.json')
 }
 
+// Claude CLI stores user-scope MCP servers in ~/.claude.json (top-level
+// `mcpServers`), NOT in ~/.claude/settings.json. We must read/write there
+// or the CLI engine will keep loading servers Orbiter thinks were removed.
+function getUserClaudeJsonPath(): string {
+  return join(app.getPath('home'), '.claude.json')
+}
+
+function readUserClaudeJson(): Record<string, unknown> {
+  const p = getUserClaudeJsonPath()
+  try {
+    if (existsSync(p)) return JSON.parse(readFileSync(p, 'utf-8'))
+  } catch (err) {
+    console.error(`[ClaudeSettings] Failed to read ${p}:`, err)
+  }
+  return {}
+}
+
+function writeUserClaudeJson(data: Record<string, unknown>): void {
+  const p = getUserClaudeJsonPath()
+  try {
+    writeFileSync(p, JSON.stringify(data, null, 2) + '\n', 'utf-8')
+  } catch (err) {
+    console.error(`[ClaudeSettings] Failed to write ${p}:`, err)
+  }
+}
+
+function readUserMcpServersFromClaudeJson(): Record<string, McpServerConfig> {
+  const cj = readUserClaudeJson()
+  const servers = cj.mcpServers
+  if (servers && typeof servers === 'object' && !Array.isArray(servers)) {
+    return servers as Record<string, McpServerConfig>
+  }
+  return {}
+}
+
 function getProjectSettingsPath(projectPath: string): string {
   return join(projectPath, '.claude', 'settings.json')
 }
@@ -166,18 +201,29 @@ export class ClaudeSettingsManager {
   // ─── Read ───
 
   readScope(projectPath: string, scope: SettingsScope): ClaudeSettings {
-    return readJsonFile(getSettingsPath(projectPath, scope))
+    const settings = readJsonFile(getSettingsPath(projectPath, scope))
+    if (scope === 'user') {
+      // Surface user-scope MCP servers stored in ~/.claude.json alongside
+      // anything that may also be in ~/.claude/settings.json. CLI-registered
+      // servers live in ~/.claude.json; settings.json wins on name collision
+      // since that's what Orbiter has been writing historically.
+      const cliServers = readUserMcpServersFromClaudeJson()
+      if (Object.keys(cliServers).length) {
+        settings.mcpServers = { ...cliServers, ...(settings.mcpServers || {}) }
+      }
+    }
+    return settings
   }
 
   readMerged(projectPath: string): ClaudeSettings {
-    const user = readJsonFile(getUserSettingsPath())
+    const user = this.readScope('', 'user')
     const project = projectPath ? readJsonFile(getProjectSettingsPath(projectPath)) : {}
     const local = projectPath ? readJsonFile(getLocalSettingsPath(projectPath)) : {}
     return mergeSettings(user, project, local)
   }
 
   readAll(projectPath: string): { merged: ClaudeSettings; user: ClaudeSettings; project: ClaudeSettings; local: ClaudeSettings } {
-    const user = readJsonFile(getUserSettingsPath())
+    const user = this.readScope('', 'user')
     const project = projectPath ? readJsonFile(getProjectSettingsPath(projectPath)) : {}
     const local = projectPath ? readJsonFile(getLocalSettingsPath(projectPath)) : {}
     return {
@@ -264,6 +310,10 @@ export class ClaudeSettingsManager {
   // ─── MCP CRUD ───
 
   addMcpServer(projectPath: string, scope: SettingsScope, name: string, config: McpServerConfig): void {
+    if (scope === 'user') {
+      this.writeUserMcp(name, config)
+      return
+    }
     const filePath = getSettingsPath(projectPath, scope)
     const current = readJsonFile(filePath)
     if (!current.mcpServers) current.mcpServers = {}
@@ -273,6 +323,18 @@ export class ClaudeSettingsManager {
   }
 
   removeMcpServer(projectPath: string, scope: SettingsScope, name: string): void {
+    if (scope === 'user') {
+      this.deleteUserMcp(name)
+      // Also strip from ~/.claude/settings.json if a stale duplicate lives there.
+      const sp = getUserSettingsPath()
+      const s = readJsonFile(sp)
+      if (s.mcpServers?.[name]) {
+        delete s.mcpServers[name]
+        if (Object.keys(s.mcpServers).length === 0) delete s.mcpServers
+        writeJsonFile(sp, s)
+      }
+      return
+    }
     const filePath = getSettingsPath(projectPath, scope)
     const current = readJsonFile(filePath)
     if (current.mcpServers?.[name]) {
@@ -283,11 +345,37 @@ export class ClaudeSettingsManager {
   }
 
   updateMcpServer(projectPath: string, scope: SettingsScope, name: string, config: McpServerConfig): void {
+    if (scope === 'user') {
+      this.writeUserMcp(name, config)
+      return
+    }
     const filePath = getSettingsPath(projectPath, scope)
     const current = readJsonFile(filePath)
     if (!current.mcpServers) current.mcpServers = {}
     current.mcpServers[name] = config
     writeJsonFile(filePath, current)
+  }
+
+  private writeUserMcp(name: string, config: McpServerConfig): void {
+    const cj = readUserClaudeJson()
+    const servers = (cj.mcpServers && typeof cj.mcpServers === 'object' && !Array.isArray(cj.mcpServers))
+      ? cj.mcpServers as Record<string, McpServerConfig>
+      : {}
+    servers[name] = config
+    cj.mcpServers = servers
+    writeUserClaudeJson(cj)
+  }
+
+  private deleteUserMcp(name: string): void {
+    const cj = readUserClaudeJson()
+    const servers = cj.mcpServers
+    if (servers && typeof servers === 'object' && !Array.isArray(servers) && name in (servers as Record<string, unknown>)) {
+      delete (servers as Record<string, unknown>)[name]
+      if (Object.keys(servers as Record<string, unknown>).length === 0) {
+        delete cj.mcpServers
+      }
+      writeUserClaudeJson(cj)
+    }
   }
 
   // ─── Disable All Hooks ───

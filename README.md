@@ -105,6 +105,7 @@ The Orchestrator's prompts are driven by composable skill files — markdown doc
 - **Brain session recovery** — If the brain's CLI session becomes poisoned (e.g., corrupt image in conversation history), `resetBrain()` destroys the old session and creates a fresh brain instance
 - **Brain tool restriction** — Brain uses `--tools Read,Glob,Grep` (not `--allowedTools`) to prevent permission deadlocks on non-interactive cards
 - **Error visibility** — Red error banner on OrchestratorCard displays the last error prominently, not buried in collapsed activity logs
+- **Concurrent-safe brain invocation** — `orchestrator-watcher` supports multiple waiters per card, and `brain-factory` serializes `invoke()` calls per-brain so parallel phases failing review simultaneously can't deadlock on a shared brain card
 
 *Known limitations (to revisit):*
 - Poison pill detection relies on activity log string matching (`'crashed'`, `'crashed/OOM'`) — if message wording changes, the guard silently stops working. Planned fix: add structured `isCrash` field to log entries.

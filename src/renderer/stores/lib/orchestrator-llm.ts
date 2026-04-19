@@ -1,8 +1,6 @@
 // ─── Orchestrator Brain ───
-// Engine-agnostic brain abstraction for the orchestrator.
-// The brain is a visible ClaudeCard on canvas (SDK or CLI), connected to the orchestrator with an edge.
+// Orchestrator-specific brain functions. Generic brain infrastructure lives in brain-factory.ts.
 
-import type { AgentTemplate } from '../../../shared/agent-template-types'
 import type {
   ExecutionStrategy,
   OrchestratorConfig,
@@ -11,18 +9,15 @@ import type {
   RecoveryStrategy,
 } from '../../../shared/orchestrator-types'
 import type { OrbiterStore } from '../orbiter-store-types'
-import { watchCard, watchCardReady } from './orchestrator-watcher'
 import { extractLastAssistantText, extractAllAssistantText } from './workflow-engine'
 
-// ─── Interface ───
+// Re-export Brain as OrchestratorBrain for backward compatibility
+export type { Brain as OrchestratorBrain } from './brain-factory'
+import { createBrain as createGenericBrain, type Brain } from './brain-factory'
 
-export interface OrchestratorBrain {
-  cardId: string
-  invoke(prompt: string, onProgress?: (description: string) => void): Promise<string>
-  destroy(): Promise<void>
-}
+type OrchestratorBrain = Brain
 
-// ─── Brain Factory ───
+// ─── Orchestrator Brain Factory ───
 
 export async function createBrain(
   get: () => OrbiterStore,
@@ -30,213 +25,18 @@ export async function createBrain(
   orchId: string,
   projectId: string | undefined,
   initialPrompt?: string,
-): Promise<OrchestratorBrain> {
-  // Load system prompt from skill file
-  const systemSkill = await window.api.loadSkill('orchestrator-system')
-  const systemPrompt = systemSkill?.body || ''
-
-  const brainTools = ['Read', 'Glob', 'Grep']
-  const brainTemplate: AgentTemplate = {
-    id: `orch-brain-${orchId}`,
-    name: 'Brain: Orchestrator',
-    icon: '\u{1F9E0}',
+  position?: { x: number; y: number },
+): Promise<Brain> {
+  return createGenericBrain(get, {
     model: config.model,
-    systemPrompt,
-    tools: brainTools,
-    permissionMode: 'default',
-    isBuiltIn: false,
-    category: 'Analysis',
-    description: 'Orchestrator brain — coordinates multi-agent workflow',
-    maxTurns: 50,
-    // Restrict CLI to only these tools so it never prompts for Bash/Write/Edit
-    // (the brain is non-interactive — permission prompts would hang forever)
-    extraArgs: ['--tools', brainTools.join(',')],
-  }
-
-  if (config.engineType === 'cli') {
-    return createCliBrain(get, brainTemplate, projectId, initialPrompt)
-  }
-  return createSdkBrain(get, brainTemplate, projectId)
+    engineType: config.engineType,
+    skillName: 'orchestrator-system',
+    tools: ['Read', 'Glob', 'Grep'],
+    brainLabel: 'Brain: Orchestrator',
+    brainDescription: 'Orchestrator brain — coordinates multi-agent workflow',
+    position,
+  }, orchId, projectId, initialPrompt)
 }
-
-// ─── SDK Brain ───
-
-async function createSdkBrain(
-  get: () => OrbiterStore,
-  template: AgentTemplate,
-  projectId: string | undefined,
-): Promise<OrchestratorBrain> {
-  const cardId = get().spawnAgentCard(template, projectId, { silent: true })
-
-  let ready = false
-
-  return {
-    cardId,
-    async invoke(prompt: string, onProgress?: (description: string) => void): Promise<string> {
-      if (!ready) {
-        const card = get().cards[cardId]
-        if (card && (card.status === 'idle' || card.status === 'error')) {
-          ready = true
-        } else {
-          await new Promise<void>((resolve) => watchCardReady(cardId, () => { ready = true; resolve() }))
-        }
-      }
-      return new Promise<string>((resolve) => {
-        let lastDesc = ''
-
-        // Poll for activity changes to report progress
-        const progressInterval = onProgress ? setInterval(() => {
-          const card = get().cards[cardId]
-          if (!card) return
-          const desc = extractProgressDescription(card, get)
-          if (desc && desc !== lastDesc) {
-            lastDesc = desc
-            onProgress(desc)
-          }
-        }, 1000) : null
-
-        watchCard(cardId, () => {
-          if (progressInterval) clearInterval(progressInterval)
-          const card = get().cards[cardId]
-          resolve(extractLastAssistantText(card?.messages || []) || '')
-        }, () => {
-          if (progressInterval) clearInterval(progressInterval)
-          const card = get().cards[cardId]
-          const text = extractLastAssistantText(card?.messages || [])
-          reject(new Error(text || 'Brain agent errored'))
-        })
-        get().sendCardMessage(cardId, prompt)
-      })
-    },
-    async destroy(): Promise<void> {
-      get().dismissCard(cardId)
-    },
-  }
-}
-
-// ─── CLI Brain ───
-
-function createCliBrain(
-  get: () => OrbiterStore,
-  template: AgentTemplate,
-  projectId: string | undefined,
-  initialPrompt?: string,
-): Promise<OrchestratorBrain> {
-  // If initialPrompt provided, CLI starts working on first turn — don't re-send
-  let firstTurnHandled = !!initialPrompt
-
-  return new Promise<OrchestratorBrain>((resolve) => {
-    get().spawnCliFromTemplate(template, projectId, initialPrompt, { silent: true, onCreated: (cardId) => {
-      resolve({
-        cardId,
-        async invoke(prompt: string, onProgress?: (description: string) => void): Promise<string> {
-          return new Promise<string>((resolveInvoke, rejectInvoke) => {
-            let lastDesc = ''
-
-            const progressInterval = onProgress ? setInterval(() => {
-              const card = get().cards[cardId]
-              if (!card) return
-              const desc = extractProgressDescription(card, get)
-              if (desc && desc !== lastDesc) {
-                lastDesc = desc
-                onProgress(desc)
-              }
-            }, 1000) : null
-
-            watchCard(cardId, () => {
-              if (progressInterval) clearInterval(progressInterval)
-              const card = get().cards[cardId]
-              resolveInvoke(extractLastAssistantText(card?.messages || []) || '')
-            }, () => {
-              if (progressInterval) clearInterval(progressInterval)
-              const card = get().cards[cardId]
-              const text = extractLastAssistantText(card?.messages || [])
-              rejectInvoke(new Error(text || 'Brain agent errored'))
-            })
-
-            if (firstTurnHandled) {
-              // CLI already running with initialPrompt — just watch for completion
-              firstTurnHandled = false
-            } else {
-              get().sendCardMessage(cardId, prompt)
-            }
-          })
-        },
-        async destroy(): Promise<void> {
-          get().dismissCard(cardId)
-        },
-      })
-    }})
-  })
-}
-
-// ─── Progress Extraction ───
-
-function extractProgressDescription(
-  card: import('../../../shared/types').CardState,
-  getStore?: () => OrbiterStore,
-): string | null {
-  // If the brain has active child cards (sub-agents), read progress from them
-  if (getStore && card.childCardIds && card.childCardIds.length > 0) {
-    const store = getStore()
-    for (let i = card.childCardIds.length - 1; i >= 0; i--) {
-      const child = store.cards[card.childCardIds[i]]
-      if (child && child.status === 'running') {
-        const childDesc = describeCardActivity(child)
-        if (childDesc) return childDesc
-      }
-    }
-  }
-
-  return describeCardActivity(card)
-}
-
-function describeCardActivity(card: { currentToolUse?: { name: string; input?: Record<string, unknown> } | null; messages: import('../../../shared/types').ConversationMessage[]; streamingText?: string }): string | null {
-  // Check current tool use first (most immediate)
-  if (card.currentToolUse) {
-    const tool = card.currentToolUse
-    const input = tool.input || {}
-    if (tool.name === 'Read') return `Reading ${shortenPath(input.file_path as string) || 'file'}...`
-    if (tool.name === 'Glob') return `Searching for ${(input.pattern as string) || 'files'}...`
-    if (tool.name === 'Grep') return `Searching for "${(input.pattern as string) || '...'}"...`
-    if (tool.name === 'Bash') return `Running command...`
-    if (tool.name === 'Agent') return `Sub-agent exploring...`
-    return `Using ${tool.name}...`
-  }
-
-  // Check last assistant message for tool_use blocks
-  for (let i = card.messages.length - 1; i >= 0; i--) {
-    const msg = card.messages[i]
-    if (msg.role === 'assistant') {
-      for (let j = msg.content.length - 1; j >= 0; j--) {
-        const block = msg.content[j]
-        if (block.type === 'tool_use') {
-          const input = (block.input || {}) as Record<string, unknown>
-          if (block.name === 'Read') return `Read ${shortenPath(input.file_path as string) || 'file'}`
-          if (block.name === 'Glob') return `Found files matching ${input.pattern || '...'}`
-          if (block.name === 'Grep') return `Searched for "${input.pattern || '...'}"`
-          if (block.name === 'Agent') return `Sub-agent completed`
-          return `Used ${block.name}`
-        }
-        if (block.type === 'text' && (block as { text: string }).text) {
-          const text = (block as { text: string }).text
-          return text.length > 80 ? text.slice(0, 80) + '...' : text
-        }
-      }
-      break
-    }
-  }
-
-  return null
-}
-
-function shortenPath(path: string | undefined): string | undefined {
-  if (!path) return undefined
-  const parts = path.split('/')
-  return parts.length > 2 ? parts.slice(-2).join('/') : path
-}
-
-// Note: Brain card positioning + edge creation happens in orchestrator-slice (needs set())
 
 // ─── Decision Point Functions ───
 

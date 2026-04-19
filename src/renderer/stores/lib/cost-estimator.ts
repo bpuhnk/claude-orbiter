@@ -19,7 +19,7 @@ const MODEL_PRICING: Record<string, { input: number; output: number }> = {
   'claude-haiku-4-5-20251001': { input: 0.80, output: 4 },
 }
 
-function getPrice(model: string): { input: number; output: number } {
+export function getPrice(model: string): { input: number; output: number } {
   // Match by prefix if exact key not found
   if (MODEL_PRICING[model]) return MODEL_PRICING[model]
   if (model.includes('opus')) return MODEL_PRICING['claude-opus-4-6']
@@ -28,7 +28,7 @@ function getPrice(model: string): { input: number; output: number } {
   return MODEL_PRICING['claude-sonnet-4-6'] // default
 }
 
-function tokenCost(model: string, inputTokens: number, outputTokens: number): number {
+export function tokenCost(model: string, inputTokens: number, outputTokens: number): number {
   const price = getPrice(model)
   return (inputTokens * price.input + outputTokens * price.output) / 1_000_000
 }
@@ -57,14 +57,14 @@ const COST_HIGH_MULTIPLIER = 1.3
 // Extra overhead per retry attempt (context duplication, fix instructions)
 const RETRY_OVERHEAD_RATIO = 0.15
 
-function costRange(baseCost: number, maxRetries = 2): CostRange {
+export function costRange(baseCost: number, maxRetries = 2): CostRange {
   return {
     low: baseCost * COST_LOW_MULTIPLIER,
     high: baseCost * COST_HIGH_MULTIPLIER + baseCost * RETRY_OVERHEAD_RATIO * maxRetries,
   }
 }
 
-function sumCostRanges(...ranges: CostRange[]): CostRange {
+export function sumCostRanges(...ranges: CostRange[]): CostRange {
   return ranges.reduce((acc, r) => ({ low: acc.low + r.low, high: acc.high + r.high }), { low: 0, high: 0 })
 }
 
@@ -235,9 +235,58 @@ export function estimateRecoveryCost(
   return estimatePhaseCost(recoveryPhases, agentManifest)
 }
 
-function shortModel(model: string): string {
+export function shortModel(model: string): string {
   if (model.includes('opus')) return 'Opus'
   if (model.includes('sonnet')) return 'Sonnet'
   if (model.includes('haiku')) return 'Haiku'
   return model
+}
+
+// ─── Audit Cost Estimation ───
+
+// Heuristic: ~3 tokens per line of code, ~4k tokens of findings JSON per partition
+const TOKENS_PER_LINE = 3
+const FINDINGS_OUTPUT_PER_PARTITION = 4000
+
+export function estimateAuditCost(config: {
+  scanModel: string
+  partitionCount: number
+  totalLines: number
+}): { totalCostRange: CostRange; breakdown: CostBreakdownEntry[] } {
+  const { scanModel, partitionCount, totalLines } = config
+  const totalInputTokens = totalLines * TOKENS_PER_LINE
+  const totalOutputTokens = partitionCount * FINDINGS_OUTPUT_PER_PARTITION
+  const baseCost = tokenCost(scanModel, totalInputTokens, totalOutputTokens)
+
+  const breakdown: CostBreakdownEntry[] = [{
+    label: `Scan agents (${partitionCount}x ${shortModel(scanModel)})`,
+    model: scanModel,
+    estimatedInputTokens: totalInputTokens,
+    estimatedOutputTokens: totalOutputTokens,
+    costRange: { low: baseCost * 0.7, high: baseCost * 1.3 },
+  }]
+
+  return {
+    totalCostRange: { low: baseCost * 0.7, high: baseCost * 1.3 },
+    breakdown,
+  }
+}
+
+// Per-finding remediation cost: severity-based heuristic token estimate
+const REMEDIATION_TOKENS: Record<string, { low: number; high: number }> = {
+  critical: { low: 10000, high: 30000 },
+  high:     { low: 5000,  high: 15000 },
+  medium:   { low: 3000,  high: 8000 },
+  low:      { low: 1000,  high: 3000 },
+  info:     { low: 500,   high: 1500 },
+}
+
+export function estimateFindingRemediationCost(severity: string, model: string): CostRange {
+  const tokens = REMEDIATION_TOKENS[severity] || REMEDIATION_TOKENS.medium
+  const price = getPrice(model)
+  const inputRatio = 0.6
+  return {
+    low: tokenCost(model, tokens.low * inputRatio, tokens.low * (1 - inputRatio)),
+    high: tokenCost(model, tokens.high * inputRatio, tokens.high * (1 - inputRatio)),
+  }
 }

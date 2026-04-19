@@ -79,7 +79,7 @@ export function HookEditor({ editing, onClose, onSaved }: {
           {HOOK_EVENT_CATEGORIES.map((cat) => (
             <optgroup key={cat.label} label={cat.label}>
               {cat.events.map((ev) => (
-                <option key={ev} value={ev}>{ev}</option>
+                <option key={ev} value={ev} className="bg-neutral-800 text-neutral-100">{ev}</option>
               ))}
             </optgroup>
           ))}

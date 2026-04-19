@@ -101,6 +101,7 @@ interface CardTickerProps {
 
 export function CardTicker({ card, isBrainMode, orchStatus, onToggleCollapse, onDismiss, onZoomToFit }: CardTickerProps) {
   const totalTokens = card.tokenUsage.input + card.tokenUsage.output + card.tokenUsage.cacheRead
+  const lastInput = card.tokenUsage.lastInput
   const maxTokens = MODEL_CONTEXT_WINDOWS[card.model] || DEFAULT_CONTEXT_WINDOW
   const borderColor = STATUS_BORDER_COLORS[card.status] || 'border-l-border'
 
@@ -199,7 +200,7 @@ export function CardTicker({ card, isBrainMode, orchStatus, onToggleCollapse, on
       {/* Stats — row 3, col 2 */}
       <div className="flex items-center gap-[0.375em] px-[0.375em] pb-[0.375em] min-w-0">
         <span className="text-[0.5625em] text-theme-faint">
-          ${card.costUsd.toFixed(2)} {'\u00b7'} {formatTokenCount(totalTokens)} tok {'\u00b7'} {formatTokenCount(totalTokens)}/{formatTokenCount(maxTokens)}
+          ${card.costUsd.toFixed(2)} {'\u00b7'} {formatTokenCount(totalTokens)} tok {'\u00b7'} {formatTokenCount(lastInput)}/{formatTokenCount(maxTokens)}
         </span>
       </div>
     </div>

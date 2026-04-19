@@ -52,7 +52,7 @@ export function OpenProjectDialog({ onClose }: Props) {
             className="w-full rounded-md border border-border bg-border-subtle px-3 py-2 text-sm text-theme-secondary outline-none focus:border-accent"
           >
             {CLAUDE_MODELS.map((m) => (
-              <option key={m.value} value={m.value} className="bg-surface-card text-white">
+              <option key={m.value} value={m.value} className="bg-neutral-800 text-neutral-100">
                 {m.label}
               </option>
             ))}
@@ -67,7 +67,7 @@ export function OpenProjectDialog({ onClose }: Props) {
             className="w-full rounded-md border border-border bg-border-subtle px-3 py-2 text-sm text-theme-secondary outline-none focus:border-accent"
           >
             {PERMISSION_MODES.map((m) => (
-              <option key={m.value} value={m.value} className="bg-surface-card text-white">
+              <option key={m.value} value={m.value} className="bg-neutral-800 text-neutral-100">
                 {m.label}
               </option>
             ))}

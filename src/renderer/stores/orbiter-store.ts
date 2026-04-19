@@ -17,6 +17,7 @@ import { createSessionSlice } from './slices/session-slice'
 import { createTutorialSlice } from './slices/tutorial-slice'
 import { createGroupSlice } from './slices/group-slice'
 import { createOrchestratorSlice } from './slices/orchestrator-slice'
+import { createAuditorSlice } from './slices/auditor-slice'
 import { setStoreRef } from './lib/streaming-buffer'
 import { setStoreRefForIpc } from './lib/ipc-init'
 import { setCardSliceStoreRef } from './slices/card-slice'
@@ -45,6 +46,7 @@ export const useOrbiterStore = create<OrbiterStore>()((...a) => ({
   ...createSessionSlice(...a),
   ...createTutorialSlice(...a),
   ...createOrchestratorSlice(...a),
+  ...createAuditorSlice(...a),
 }))
 
 // Wire up deferred store references for modules that can't import us at the top level

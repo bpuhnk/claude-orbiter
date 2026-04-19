@@ -161,7 +161,8 @@ export function processEventForCard(
                 input: card.tokenUsage.input + (usage?.input_tokens || 0),
                 output: card.tokenUsage.output + (usage?.output_tokens || 0),
                 cacheRead: card.tokenUsage.cacheRead + (usage?.cache_read_input_tokens || 0),
-                cacheWrite: card.tokenUsage.cacheWrite + (usage?.cache_creation_input_tokens || 0)
+                cacheWrite: card.tokenUsage.cacheWrite + (usage?.cache_creation_input_tokens || 0),
+                lastInput: usage?.input_tokens || card.tokenUsage.lastInput
               }
             }
           }

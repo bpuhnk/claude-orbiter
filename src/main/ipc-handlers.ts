@@ -101,6 +101,17 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     manager!.respondToPermission(processId, requestId, allow)
   })
 
+  // ─── CLI Detection ───
+
+  ipcMain.handle('cli:is-available', async () => {
+    try {
+      await execFileAsync('which', ['claude'])
+      return true
+    } catch {
+      return false
+    }
+  })
+
   ipcMain.handle('dialog:select-directory', async () => {
     const result = await dialog.showOpenDialog(window, {
       properties: ['openDirectory'],
@@ -786,30 +797,14 @@ export function registerIpcHandlers(window: BrowserWindow): void {
 
   // ─── DevTools ───
 
-  ipcMain.handle('devtools:attach', async (_event, browserWebContentsId: number, devtoolsWebContentsId: number) => {
+  ipcMain.handle('devtools:open', async (_event, browserWebContentsId: number) => {
     try {
-      const browserWc = webContents.fromId(browserWebContentsId)
-      const devtoolsWc = webContents.fromId(devtoolsWebContentsId)
-      if (!browserWc || !devtoolsWc) {
-        return { success: false, error: 'WebContents not found' }
-      }
-      browserWc.setDevToolsWebContents(devtoolsWc)
-      browserWc.openDevTools({ mode: 'detach' })
+      const wc = webContents.fromId(browserWebContentsId)
+      if (!wc) return { success: false, error: 'WebContents not found' }
+      wc.openDevTools({ mode: 'detach' })
       return { success: true }
     } catch (err: unknown) {
       return { success: false, error: (err as Error).message }
-    }
-  })
-
-  ipcMain.handle('devtools:detach', async (_event, browserWebContentsId: number) => {
-    try {
-      const browserWc = webContents.fromId(browserWebContentsId)
-      if (browserWc?.isDevToolsOpened()) {
-        browserWc.closeDevTools()
-      }
-      return { success: true }
-    } catch {
-      return { success: false }
     }
   })
 

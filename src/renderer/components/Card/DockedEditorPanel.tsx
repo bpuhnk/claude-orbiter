@@ -104,11 +104,16 @@ function VerticalSeparator({ editorId, side }: { editorId: string; side: 'left' 
     document.addEventListener('mouseup', handleMouseUp)
   }, [editorId, side])
 
+  // 10px hit area centered over a 2px visible line so it's easy to grab
   return (
     <div
-      className="nodrag w-1 flex-shrink-0 bg-border-subtle hover:bg-accent/50 transition cursor-col-resize"
+      className="nodrag group relative flex-shrink-0"
+      style={{ width: 10, cursor: 'col-resize' }}
       onMouseDown={handleMouseDown}
-    />
+      title="Drag to resize"
+    >
+      <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-[2px] bg-border-subtle group-hover:bg-accent/70 group-active:bg-accent transition" />
+    </div>
   )
 }
 

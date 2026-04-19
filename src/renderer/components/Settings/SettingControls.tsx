@@ -74,7 +74,7 @@ export function SettingSelect<T extends string>({ value, onChange, options }: {
       className="w-[280px] rounded border border-border bg-surface-elevated px-2.5 py-1.5 text-xs text-theme-primary outline-none focus:border-accent appearance-none cursor-pointer"
     >
       {options.map((opt) => (
-        <option key={opt.value} value={opt.value}>{opt.label}</option>
+        <option key={opt.value} value={opt.value} className="bg-neutral-800 text-neutral-100">{opt.label}</option>
       ))}
     </select>
   )

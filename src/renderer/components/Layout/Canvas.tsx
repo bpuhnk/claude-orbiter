@@ -240,7 +240,6 @@ function CanvasInner() {
   const quickCommands = useOrbiterStore((s) => s.quickCommands)
   const editors = useOrbiterStore((s) => s.editors)
   const browsers = useOrbiterStore((s) => s.browsers)
-  const devtools = useOrbiterStore((s) => s.devtools)
   const databases = useOrbiterStore((s) => s.databases)
   // Only re-render when queryCard/tableCard entries are added or removed, not on content changes
   const queryCardEntries = useOrbiterStore((s) => s.queryCards, (a, b) => Object.keys(a).join() === Object.keys(b).join())
@@ -252,6 +251,7 @@ function CanvasInner() {
   const setCanvasFilter = useOrbiterStore((s) => s.setCanvasFilter)
   const groups = useOrbiterStore((s) => s.groups)
   const orchestrators = useOrbiterStore((s) => s.orchestrators)
+  const auditors = useOrbiterStore((s) => s.auditors)
   const pipelineConnections = usePipelineStore((s) => s.connections)
   const reactFlow = useReactFlow()
 
@@ -357,7 +357,7 @@ function CanvasInner() {
     return filtered
   }, [orchestrators])
 
-  const buildStoreState = () => ({ cards: visibleCards, projects, terminals, quickCommands, editors, browsers, devtools, databases, queryCards: queryCardEntries, tableCards: tableCardEntries, groups, orchestrators: visibleOrchestrators })
+  const buildStoreState = () => ({ cards: visibleCards, projects, terminals, quickCommands, editors, browsers, databases, queryCards: queryCardEntries, tableCards: tableCardEntries, groups, orchestrators: visibleOrchestrators, auditors })
   const [nodes, setNodes] = useState<Node[]>(() => buildNodesFromRegistry(buildStoreState(), dockedChildIds, groupedCardIds))
   const knownIds = useRef<Set<string>>(new Set())
 
@@ -382,7 +382,7 @@ function CanvasInner() {
       knownIds.current = newIds
       return merged
     })
-  }, [cards, projects, terminals, quickCommands, editors, browsers, devtools, databases, queryCardEntries, tableCardEntries, groups, orchestrators, dockedChildIds, groupedCardIds, filterMatchIds])
+  }, [cards, projects, terminals, quickCommands, editors, browsers, databases, queryCardEntries, tableCardEntries, groups, orchestrators, auditors, dockedChildIds, groupedCardIds, filterMatchIds])
 
   // Focus on a node when focusNodeId changes
   useEffect(() => {
@@ -740,6 +740,41 @@ function CanvasInner() {
     setPendingHandoff({ sourceId: connection.source, targetId: connection.target })
   }, [])
 
+  // Ctrl+Wheel zooms toward cursor, even over cards with nowheel (capture-phase overrides them)
+  const canvasWrapperRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = canvasWrapperRef.current
+    if (!el) return
+
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return
+      e.preventDefault()
+      e.stopPropagation()
+
+      const rect = el.getBoundingClientRect()
+      const px = e.clientX - rect.left
+      const py = e.clientY - rect.top
+
+      const { x, y, zoom } = reactFlow.getViewport()
+      const direction = e.deltaY < 0 ? 1 : -1
+      const factor = 1 + direction * 0.12
+      const newZoom = Math.min(2, Math.max(0.2, zoom * factor))
+      if (newZoom === zoom) return
+
+      // Keep the flow point under the cursor pinned as zoom changes
+      const flowX = (px - x) / zoom
+      const flowY = (py - y) / zoom
+      reactFlow.setViewport({
+        x: px - flowX * newZoom,
+        y: py - flowY * newZoom,
+        zoom: newZoom,
+      })
+    }
+
+    el.addEventListener('wheel', onWheel, { capture: true, passive: false })
+    return () => el.removeEventListener('wheel', onWheel, { capture: true } as EventListenerOptions)
+  }, [reactFlow])
+
   // Keyboard shortcuts for canvas zoom (using keys that don't conflict with Electron)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -766,7 +801,7 @@ function CanvasInner() {
     : null
 
   return (
-    <>
+    <div ref={canvasWrapperRef} className="absolute inset-0">
       {filterLabel && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 rounded-full border border-border bg-surface-card/90 backdrop-blur px-4 py-1.5 shadow-lg">
           <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3 text-accent" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -901,16 +936,14 @@ function CanvasInner() {
         />
       )
     })()}
-    </>
+    </div>
   )
 }
 
 export function Canvas() {
   return (
-    <div className="absolute inset-0">
-      <ReactFlowProvider>
-        <CanvasInner />
-      </ReactFlowProvider>
-    </div>
+    <ReactFlowProvider>
+      <CanvasInner />
+    </ReactFlowProvider>
   )
 }

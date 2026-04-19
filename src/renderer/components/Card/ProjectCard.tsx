@@ -8,6 +8,7 @@ import { FontScaleControl, useNodeScale } from './FontScaleControl'
 import { CardHandles } from './CardHandles'
 import { ResizeGrip } from './ResizeGrip'
 import { DockedEditorPanel } from './DockedEditorPanel'
+import { AUDIT_TYPE_META, type AuditType } from '../../../shared/auditor-types'
 import { useGroupContext } from './GroupContext'
 import {
   FileTree,
@@ -302,11 +303,25 @@ export function ProjectCard({ id }: NodeProps) {
   const project = useOrbiterStore((s) => s.projects[id])
   const [tree, setTree] = useState<FileTreeEntry[]>([])
   const [loading, setLoading] = useState(true)
-  const [collapsed, setCollapsed] = useState(false)
+  const collapsed = project?.collapsed ?? false
+  const toggleCollapse = useOrbiterStore((s) => s.toggleCardCollapse)
   const [search, setSearch] = useState('')
   const [showHidden, setShowHidden] = useState(false)
   const onResizeEnd = useCallback((s: { width: number; height: number }) => useOrbiterStore.getState().updateNodeSize(id, s), [id])
-  const { size, onResizeStart } = useResizable({ defaultWidth: 400, defaultHeight: 380, initialSize: project?.size, onResizeEnd })
+  // Editor-docked project needs more room for the combined file-tree + editor panel
+  const hasDockedEditor = useOrbiterStore((s) => {
+    const inGroup = s.groups && Object.values(s.groups).some((g) => g.tabs.some((t) => t.cardId === id))
+    if (inGroup) return false
+    return Object.values(s.editors).some((e) => e.dockedTo?.targetId === id)
+  })
+  const { size, onResizeStart } = useResizable({
+    defaultWidth: 400,
+    defaultHeight: 380,
+    maxWidth: hasDockedEditor ? 1800 : 900,
+    maxHeight: hasDockedEditor ? 1400 : 900,
+    initialSize: project?.size,
+    onResizeEnd,
+  })
   const cardRootRef = useRef<HTMLDivElement>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [creating, setCreating] = useState<{ parentPath: string; type: 'file' | 'folder' } | null>(null)
@@ -634,7 +649,7 @@ export function ProjectCard({ id }: NodeProps) {
           </button>
           {/* Collapse */}
           <button
-            onClick={() => setCollapsed(!collapsed)}
+            onClick={() => toggleCollapse(id)}
             className="p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border rounded transition"
             title={collapsed ? 'Expand' : 'Collapse'}
             aria-label={collapsed ? 'Expand card' : 'Collapse card'}
@@ -658,15 +673,6 @@ export function ProjectCard({ id }: NodeProps) {
 
       {/* ─── Action Toolbar (always visible) ─── */}
       <div data-tour="project-toolbar" className="nodrag flex items-center gap-[0.25em] px-[0.5em] py-[0.375em] border-b border-border-subtle overflow-visible relative z-10">
-        <button
-          onClick={() => useOrbiterStore.getState().openQuickCommands(id)}
-          className="flex items-center gap-[0.25em] px-[0.5em] py-[0.25em] text-[0.625em] text-theme-muted hover:text-theme-secondary hover:bg-border-subtle rounded transition flex-shrink-0"
-          aria-label="Quick Commands"
-        >
-          <span>&#9881;</span>
-          <span>Commands</span>
-        </button>
-
         <HeaderDropdown
           title="Spawn"
           icon={
@@ -691,6 +697,30 @@ export function ProjectCard({ id }: NodeProps) {
           </svg>
           <span>Database</span>
         </button>
+
+        <HeaderDropdown
+          title="Audit"
+          icon={
+            <span className="flex items-center gap-[0.25em]">
+              <span>{'\u{1F50D}'}</span>
+              <span>Audit</span>
+            </span>
+          }
+        >
+          {(close) => (
+            <>
+              <DropdownLabel label="Audit Type" />
+              {(Object.entries(AUDIT_TYPE_META) as [AuditType, typeof AUDIT_TYPE_META[AuditType]][]).map(([type, meta]) => (
+                <DropdownItem
+                  key={type}
+                  onClick={() => { close(); useOrbiterStore.getState().createAuditor(id, type) }}
+                  label={meta.label}
+                  icon={<span className="text-[10px]">{meta.icon}</span>}
+                />
+              ))}
+            </>
+          )}
+        </HeaderDropdown>
 
         <HeaderDropdown
           title="File actions"

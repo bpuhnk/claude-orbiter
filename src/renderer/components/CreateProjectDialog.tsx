@@ -200,7 +200,7 @@ export function CreateProjectDialog({ onClose }: Props) {
             className="w-full rounded-lg border border-border bg-border-subtle px-3 py-2 text-sm text-theme-primary outline-none focus:border-accent"
           >
             {CLAUDE_MODELS.map((m) => (
-              <option key={m.value} value={m.value} className="bg-surface-card text-theme-primary">{m.label}</option>
+              <option key={m.value} value={m.value} className="bg-neutral-800 text-neutral-100">{m.label}</option>
             ))}
           </select>
         </div>
@@ -214,7 +214,7 @@ export function CreateProjectDialog({ onClose }: Props) {
             className="w-full rounded-lg border border-border bg-border-subtle px-3 py-2 text-sm text-theme-primary outline-none focus:border-accent"
           >
             {PERMISSION_MODES.map((m) => (
-              <option key={m.value} value={m.value} className="bg-surface-card text-theme-primary">{m.label} — {m.description}</option>
+              <option key={m.value} value={m.value} className="bg-neutral-800 text-neutral-100">{m.label} — {m.description}</option>
             ))}
           </select>
         </div>
@@ -228,9 +228,9 @@ export function CreateProjectDialog({ onClose }: Props) {
               onChange={(e) => setClaudeTemplateId(e.target.value)}
               className="w-full rounded-lg border border-border bg-border-subtle px-3 py-2 text-sm text-theme-primary outline-none focus:border-accent"
             >
-              <option value="" className="bg-surface-card text-theme-primary">None — no CLAUDE.md</option>
+              <option value="" className="bg-neutral-800 text-neutral-100">None — no CLAUDE.md</option>
               {(claudeDefaults.claudeTemplates || []).map((t) => (
-                <option key={t.id} value={t.id} className="bg-surface-card text-theme-primary">{t.name}</option>
+                <option key={t.id} value={t.id} className="bg-neutral-800 text-neutral-100">{t.name}</option>
               ))}
             </select>
             <p className="mt-1 text-[10px] text-theme-faint">Injects a CLAUDE.md file into the new project</p>

@@ -49,9 +49,11 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       templateId: card.templateId || undefined,
       orchestratorId: card.orchestratorId || undefined,
       spawnCollapsed: card.spawnCollapsed || undefined,
+      collapsed: card.collapsed || undefined,
       dockedChildIds: card.dockedChildIds.length > 0 ? card.dockedChildIds : undefined,
       activeDockedChildId: card.activeDockedChildId || undefined,
       dockedPanelWidth: card.dockedPanelWidth !== 400 ? card.dockedPanelWidth : undefined,
+      filesTouched: card.filesTouched && card.filesTouched.length > 0 ? card.filesTouched : undefined,
     }))
 
     const serializedProjects: SerializedProject[] = realProjects.map((p) => ({
@@ -59,6 +61,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       position: p.position, size: p.size,
       docked: p.docked || undefined, dockedChildOffsets: p.dockedChildOffsets || undefined,
       exportPath: p.exportPath || undefined,
+      collapsed: p.collapsed || undefined,
     }))
 
     const serializedTerminals: SerializedTerminal[] = await Promise.all(
@@ -70,6 +73,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
         return {
           id: t.id, cwd: t.cwd, shell: t.shell, model: t.model, label: t.label,
           parentProjectId: t.parentProjectId, position: t.position, size: t.size, scrollback,
+          collapsed: t.collapsed || undefined,
         }
       })
     )
@@ -88,6 +92,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       tabs: e.tabs.map((t) => ({ filePath: t.filePath, fileName: t.fileName })),
       activeTabIndex: e.activeTabIndex, position: e.position, size: e.size,
       dockedTo: e.dockedTo,
+      collapsed: e.collapsed || undefined,
     }))
 
     let serializedPipelineConnections: SerializedPipelineConnection[] = []
@@ -103,6 +108,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
     const serializedBrowsers = realBrowsers.map((b) => ({
       id: b.id, url: b.url, label: b.label, parentProjectId: b.parentProjectId,
       linkedTerminalId: b.linkedTerminalId, position: b.position, size: b.size,
+      collapsed: b.collapsed || undefined,
     }))
 
     const data: SessionData = {
@@ -112,12 +118,11 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       editors: serializedEditors,
       browsers: [],
       connections: serializedConnections.filter((c) =>
-        !c.source.startsWith('browser-') && !c.target.startsWith('browser-') &&
-        !c.source.startsWith('devtools-') && !c.target.startsWith('devtools-')
+        !c.source.startsWith('browser-') && !c.target.startsWith('browser-')
       ),
       databases: Object.values(state.databases)
         .filter((db) => db.config?.persistSession)
-        .map((db) => ({ id: db.id, config: db.config!, position: db.position, size: db.size })),
+        .map((db) => ({ id: db.id, config: db.config!, position: db.position, size: db.size, collapsed: db.collapsed || undefined })),
       queryCards: Object.values(state.databases)
         .filter((db) => db.config?.persistSession)
         .flatMap((db) => Object.values(state.queryCards)
@@ -185,6 +190,22 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       planQueueCards: Object.keys(state.planQueueCards).length > 0
         ? Object.values(state.planQueueCards).map((c) => ({ id: c.id, projectId: c.projectId }))
         : undefined,
+      auditors: Object.keys(state.auditors).length > 0
+        ? Object.values(state.auditors).map((a) => ({
+            id: a.id, label: a.label, projectId: a.projectId, auditType: a.auditType,
+            // Normalize transient statuses on save
+            status: (a.status === 'auditing' || a.status === 'estimating' || a.status === 'planning')
+              ? 'configuring' as const : a.status,
+            config: a.config, partitions: [], allFindings: a.allFindings,
+            activityLog: a.activityLog, costEstimate: a.costEstimate,
+            plan: a.plan, orchestratorId: a.orchestratorId,
+            brainCardId: null, brainCostUsd: a.brainCostUsd,
+            previousAuditId: a.previousAuditId,
+            position: a.position, size: a.size,
+            createdAt: a.createdAt, completedAt: a.completedAt,
+            errorMessage: a.errorMessage,
+          }))
+        : undefined,
       pipelineConnections: serializedPipelineConnections.length > 0 ? serializedPipelineConnections : undefined,
       globalFontScale: state.globalFontScale !== 1 ? state.globalFontScale : undefined,
       fontScales: Object.keys(state.fontScales).length > 0 ? state.fontScales : undefined,
@@ -218,9 +239,11 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
         streamingText: '', currentToolUse: null, planMode: sc.planMode ?? false,
         permissionMode: sc.permissionMode ?? 'default', allowedTools: sc.allowedTools ?? [],
         pinnedFiles: sc.pinnedFiles ?? [], status: restoredStatus,
+        tokenUsage: { ...sc.tokenUsage, lastInput: sc.tokenUsage.lastInput ?? 0 },
         dockedChildIds: sc.dockedChildIds ?? [],
         activeDockedChildId: sc.activeDockedChildId ?? null,
         dockedPanelWidth: sc.dockedPanelWidth ?? 400,
+        filesTouched: sc.filesTouched,
       }
     }
 
@@ -233,6 +256,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
         position: sp.position, size: sp.size, docked: sp.docked,
         dockedChildOffsets: sp.dockedChildOffsets,
         exportPath: sp.exportPath,
+        collapsed: sp.collapsed,
       }
     }
 
@@ -245,6 +269,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
         id: st.id, ptyId: '', cwd: st.cwd, shell: st.shell, model: st.model,
         label: st.label, parentProjectId: st.parentProjectId, status: 'running',
         position: st.position, size: st.size, scrollback: st.scrollback, createdAt: Date.now(),
+        collapsed: st.collapsed,
       }
       terminalSpawnPromises.push({
         id: st.id,
@@ -279,6 +304,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
         }),
         activeTabIndex: se.activeTabIndex, position: se.position, size: se.size,
         dockedTo: se.dockedTo,
+        collapsed: se.collapsed,
       }
     }
 
@@ -289,6 +315,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       browsers[sb.id] = {
         id: sb.id, url: sb.url, label: sb.label, parentProjectId: sb.parentProjectId,
         linkedTerminalId: sb.linkedTerminalId, position: sb.position, size: sb.size,
+        collapsed: sb.collapsed,
       }
     }
 
@@ -304,6 +331,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
           id: sdb.id, config: sdb.config, status: 'disconnected',
           connectionId: null, serverVersion: null, latencyMs: null, error: null,
           position: sdb.position, size: sdb.size,
+          collapsed: sdb.collapsed,
         }
       }
     }
@@ -419,6 +447,18 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       }
     }
 
+    // Restore auditors
+    const restoredAuditors: Record<string, import('../../../shared/auditor-types').AuditorEntry> = {}
+    if ((data as any).auditors) {
+      for (const sa of (data as any).auditors) {
+        sa.partitions = sa.partitions ?? []
+        sa.allFindings = sa.allFindings ?? []
+        sa.activityLog = sa.activityLog ?? []
+        sa.errorMessage = sa.errorMessage ?? null
+        restoredAuditors[sa.id] = sa
+      }
+    }
+
     set({
       cards, projects, terminals, quickCommands, editors, browsers,
       databases: restoredDatabases, queryCards: restoredQueryCards,
@@ -427,6 +467,7 @@ export const createSessionSlice: StateCreator<OrbiterStore, [], [], SessionSlice
       orchestrators: restoredOrchestrators,
       planQueues: restoredPlanQueues,
       planQueueCards: restoredPlanQueueCards,
+      auditors: restoredAuditors,
       connections: data.connections, selectedCardId: null,
       sessionName: data.name || 'default',
       globalFontScale: data.globalFontScale ?? 1,

@@ -49,9 +49,12 @@ export function GroupCard({ id }: NodeProps) {
   )
 
   const initialSize = group?.size
+  const hasDockedEditor = !!(dockedLeft || dockedRight)
   const { size, onResizeStart } = useResizable({
     defaultWidth: 480, defaultHeight: 500,
     minWidth: 360, minHeight: 300,
+    maxWidth: hasDockedEditor ? 1800 : 900,
+    maxHeight: hasDockedEditor ? 1400 : 900,
     initialSize,
     onResizeEnd: (s) => useOrbiterStore.getState().updateNodeSize(id, s),
   })

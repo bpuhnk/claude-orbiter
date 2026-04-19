@@ -13,7 +13,7 @@ import type {
 } from '../../../shared/orchestrator-types'
 import { DEFAULT_ORCHESTRATOR_CONFIG } from '../../../shared/orchestrator-types'
 import { registerCardType } from '../card-registry'
-import { getRightmostEdge, NODE_GAP, incrementCardCounter } from '../lib/position'
+import { getRightmostEdge, NODE_GAP, incrementCardCounter, getProjectSiblingBottom } from '../lib/position'
 import {
   parsePlanToPhases,
   getReadyPhases,
@@ -31,7 +31,7 @@ import {
   extractFiles,
 } from '../lib/workflow-engine'
 import { watchCard, watchCardReady, unwatchCard, watchOrchestrator, unwatchOrchestrator, notifyOrchestratorComplete } from '../lib/orchestrator-watcher'
-import { exportCardsForProject } from '../../lib/markdown-export'
+import { exportCardsForProject, serializeConversation, slugifyForConversation } from '../../lib/markdown-export'
 import {
   createBrain,
   buildIngestPlanPrompt,
@@ -44,6 +44,7 @@ import {
   type OrchestratorBrain,
 } from '../lib/orchestrator-llm'
 import { estimateCost, estimateMonolithCost, estimateRecoveryCost, estimateTime } from '../lib/cost-estimator'
+import { logEntry as genericLogEntry } from '../lib/activity-log'
 import { sdkEventCleanups } from '../lib/event-processor'
 import { OrchestratorCard } from '../../components/Card/OrchestratorCard'
 import { PlanQueueCard } from '../../components/Card/PlanQueueCard'
@@ -77,7 +78,8 @@ async function resetBrain(get: () => OrbiterStore, orchestratorId: string): Prom
   destroyBrain(orchestratorId)
 
   // Create a fresh brain — no initialPrompt since we're mid-workflow
-  const brain = await createBrain(get, orch.config, orchestratorId, orch.projectId ?? undefined)
+  const brainPos = orch.position ? { x: orch.position.x + 460, y: orch.position.y } : undefined
+  const brain = await createBrain(get, orch.config, orchestratorId, orch.projectId ?? undefined, undefined, brainPos)
   brainInstances.set(orchestratorId, brain)
 
   return brain
@@ -123,14 +125,7 @@ function logEntry(
   phaseId: string | null = null,
   details?: string,
 ): ActivityLogEntry {
-  return {
-    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    timestamp: Date.now(),
-    type,
-    phaseId,
-    message,
-    details,
-  }
+  return genericLogEntry(type, message, phaseId, details) as ActivityLogEntry
 }
 
 /** Archive workflow files on completion (best-effort, non-blocking). */
@@ -184,6 +179,245 @@ function getPhaseCardIds(phase: PhaseDefinition): (string | null | undefined)[] 
   ]
 }
 
+// ─── Vault-gated conversation persistence + pruning ───
+
+type CardRole = 'dev' | 'review' | 'sub-agent' | 'planner' | 'brain'
+
+/** Write a conversation file to the vault. Silent no-op on error — must never block pruning. */
+async function persistConversationToVault(
+  exportPath: string,
+  orchestratorId: string,
+  filename: string,
+  markdown: string,
+): Promise<void> {
+  try {
+    const dir = `${exportPath}/conversations/${orchestratorId}`
+    const res = await window.api.createFolder(dir)
+    if (!res.success) {
+      console.warn('[orchestrator] conversation vault folder failed:', res.error)
+      return
+    }
+    const write = await window.api.writeFile(`${dir}/${filename}`, markdown)
+    if (!write.success) console.warn('[orchestrator] conversation vault write failed:', write.error)
+  } catch (err) {
+    console.warn('[orchestrator] conversation vault export threw:', err)
+  }
+}
+
+function clampFilename(name: string, maxLen = 120): string {
+  if (name.length <= maxLen) return name
+  return name.slice(0, maxLen - 3) + '.md'
+}
+
+/** Build the conversation filename for a phase card. */
+function phaseConversationFilename(
+  phase: PhaseDefinition,
+  role: CardRole,
+  opts?: { retryCount?: number; subAgentIndex?: number; errored?: boolean },
+): string {
+  const titleSlug = slugifyForConversation(phase.title, 50) || 'phase'
+  let base = `phase-${phase.index}-${role}`
+  if (role === 'sub-agent' && opts?.subAgentIndex != null) base = `phase-${phase.index}-subagent-${opts.subAgentIndex}`
+  base += `--${titleSlug}`
+  if (opts?.retryCount && opts.retryCount > 0) base += `--retry${opts.retryCount}`
+  if (opts?.errored) base += `--error`
+  return clampFilename(`${base}.md`)
+}
+
+/**
+ * Persist (vault-gated) + prune a single card. Safe to call when the card may not exist.
+ * `exportPath` being undefined skips persistence but still prunes.
+ */
+function persistAndPruneCard(
+  get: () => OrbiterStore,
+  cardId: string | null | undefined,
+  exportPath: string | undefined,
+  orchestratorId: string,
+  filename: string,
+  meta: {
+    role: string
+    label: string
+    status?: string
+    scope?: Record<string, string | number | string[]>
+  },
+  summaryText: string,
+): void {
+  if (!cardId) return
+  const card = get().cards[cardId]
+  if (!card) return
+  if (exportPath) {
+    const markdown = serializeConversation(card.messages, {
+      role: meta.role,
+      label: meta.label,
+      model: card.model,
+      costUsd: card.costUsd,
+      tokenUsage: card.tokenUsage,
+      startedAt: card.startedAt,
+      completedAt: card.completedAt,
+      status: meta.status,
+      scope: meta.scope,
+    })
+    void persistConversationToVault(exportPath, orchestratorId, filename, markdown)
+    const parentBase = filename.replace(/\.md$/, '')
+    persistChildConversations(get, exportPath, orchestratorId, cardId, parentBase, meta.scope)
+  }
+  get().pruneCardMessages(cardId, summaryText)
+}
+
+/**
+ * Persist conversations for all descendant sub-agent cards (Task/Agent-tool spawned children).
+ * Walks childCardIds recursively. Each child gets `{parentBase}--child{N}-{labelSlug}.md`.
+ */
+function persistChildConversations(
+  get: () => OrbiterStore,
+  exportPath: string,
+  orchestratorId: string,
+  parentCardId: string,
+  parentFilenameBase: string,
+  scopeBase?: Record<string, string | number | string[]>,
+): void {
+  const parent = get().cards[parentCardId]
+  if (!parent || !parent.childCardIds?.length) return
+  parent.childCardIds.forEach((childId, idx) => {
+    const child = get().cards[childId]
+    if (!child) return
+    const labelSlug = slugifyForConversation(child.label || 'sub-agent', 40) || 'sub-agent'
+    const filenameBase = `${parentFilenameBase}--child${idx + 1}-${labelSlug}`
+    const filename = clampFilename(`${filenameBase}.md`)
+    const markdown = serializeConversation(child.messages, {
+      role: 'sub-agent',
+      label: child.label || `Sub-agent ${idx + 1}`,
+      model: child.model,
+      costUsd: child.costUsd,
+      tokenUsage: child.tokenUsage,
+      startedAt: child.startedAt,
+      completedAt: child.completedAt,
+      status: child.status === 'error' ? 'error' : 'completed',
+      scope: { ...(scopeBase || {}), parentCardId, subAgentIndex: idx + 1, parentToolUseId: child.parentToolUseId || '' },
+    })
+    void persistConversationToVault(exportPath, orchestratorId, filename, markdown)
+    persistChildConversations(get, exportPath, orchestratorId, childId, filenameBase, scopeBase)
+  })
+}
+
+/** Persist + prune all cards belonging to a phase (dev, reviewer, sub-agents). */
+function persistAndPrunePhaseCards(
+  get: () => OrbiterStore,
+  orch: OrchestratorEntry,
+  phase: PhaseDefinition,
+  status: 'completed' | 'error' | 'skipped',
+): void {
+  const project = orch.projectId ? get().projects[orch.projectId] : null
+  const exportPath = project?.exportPath
+  const orchestratorId = orch.id
+  const scopeBase = {
+    orchestratorId,
+    phaseIndex: phase.index,
+    phaseTitle: phase.title,
+    files: phase.files,
+  }
+
+  // Dev card (non-fan-out)
+  if (phase.devCardId) {
+    persistAndPruneCard(
+      get,
+      phase.devCardId,
+      exportPath,
+      orchestratorId,
+      phaseConversationFilename(phase, 'dev', { retryCount: phase.retryCount, errored: status === 'error' }),
+      {
+        role: 'phase-dev',
+        label: `Phase ${phase.index} dev — ${phase.title}`,
+        status,
+        scope: scopeBase,
+      },
+      `Phase ${phase.index} dev (${status}) — ${phase.title}.`,
+    )
+  }
+
+  // Reviewer card
+  if (phase.reviewerCardId) {
+    persistAndPruneCard(
+      get,
+      phase.reviewerCardId,
+      exportPath,
+      orchestratorId,
+      phaseConversationFilename(phase, 'review', { retryCount: phase.retryCount, errored: status === 'error' }),
+      {
+        role: 'phase-review',
+        label: `Phase ${phase.index} review — ${phase.title}`,
+        status,
+        scope: scopeBase,
+      },
+      `Phase ${phase.index} review (${status}) — ${phase.title}.`,
+    )
+  }
+
+  // Sub-agents
+  for (let i = 0; i < phase.subAgents.length; i++) {
+    const sa = phase.subAgents[i]
+    if (!sa.devCardId) continue
+    persistAndPruneCard(
+      get,
+      sa.devCardId,
+      exportPath,
+      orchestratorId,
+      phaseConversationFilename(phase, 'sub-agent', { subAgentIndex: i + 1, errored: status === 'error' }),
+      {
+        role: 'sub-agent',
+        label: `Phase ${phase.index} sub-agent ${i + 1} — ${phase.title}`,
+        status,
+        scope: { ...scopeBase, subAgentIndex: i + 1, subAgentFiles: sa.files || [] },
+      },
+      `Phase ${phase.index} sub-agent ${i + 1} (${status}) — ${phase.title}.`,
+    )
+  }
+}
+
+/** Persist + prune the orchestrator-level planner and brain cards (at workflow completion/error). */
+function persistAndPruneOrchestratorCards(
+  get: () => OrbiterStore,
+  orch: OrchestratorEntry,
+  status: 'completed' | 'error',
+): void {
+  const project = orch.projectId ? get().projects[orch.projectId] : null
+  const exportPath = project?.exportPath
+  const orchestratorId = orch.id
+
+  if (orch.plannerCardId) {
+    persistAndPruneCard(
+      get,
+      orch.plannerCardId,
+      exportPath,
+      orchestratorId,
+      'planner.md',
+      {
+        role: 'planner',
+        label: `Planner — ${orch.label}`,
+        status,
+        scope: { orchestratorId, workflowId: orch.workflowId, phaseCount: orch.phases.length },
+      },
+      `Planner ${status}: ${orch.phases.length} phase(s).`,
+    )
+  }
+  if (orch.brainCardId) {
+    persistAndPruneCard(
+      get,
+      orch.brainCardId,
+      exportPath,
+      orchestratorId,
+      'brain-planning.md',
+      {
+        role: 'brain-planning',
+        label: `Brain — ${orch.label}`,
+        status,
+        scope: { orchestratorId, workflowId: orch.workflowId, phaseCount: orch.phases.length },
+      },
+      `Brain ${status} for workflow ${orch.workflowId}.`,
+    )
+  }
+}
+
 /** Escalate model tier on crash: haiku → sonnet → opus. Returns same model if already at top. */
 function escalateModel(currentModel: string): string {
   if (currentModel.includes('haiku')) return 'claude-sonnet-4-6'
@@ -233,9 +467,8 @@ function getSpawnPosition(
     }
   }
 
-  // Fallback: fixed formula based on phase index
-  const y = orchY + phaseIndex * COLLAPSED_ROW_HEIGHT
-  return { x: baseX + reviewerOffset, y }
+  // Fallback: start at orchestrator's Y (no existing cards to stack below)
+  return { x: baseX + reviewerOffset, y: orchY }
 }
 
 // ─── Slice ───
@@ -261,22 +494,29 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
     const id = `orchestrator-${incrementCardCounter()}`
     const state = get()
 
-    let position: { x: number; y: number }
-    if (plannerCardId) {
-      const plannerCard = state.cards[plannerCardId]
-      position = plannerCard?.position
-        ? { x: plannerCard.position.x + 460, y: plannerCard.position.y }
-        : { x: 200, y: 100 }
-    } else {
-      const edge = getRightmostEdge(state)
-      position = edge ? { x: edge.x + NODE_GAP, y: edge.y } : { x: 100, y: 100 }
-    }
-
     const resolvedProjectId = projectId
       || (plannerCardId ? state.cards[plannerCardId]?.parentCardId : null)
       || null
     const project = resolvedProjectId ? state.projects[resolvedProjectId] : null
     const plannerCard = plannerCardId ? state.cards[plannerCardId] : null
+
+    let position: { x: number; y: number }
+    if (plannerCardId) {
+      position = plannerCard?.position
+        ? { x: plannerCard.position.x + 460, y: plannerCard.position.y }
+        : { x: 200, y: 100 }
+    } else if (resolvedProjectId && project?.position) {
+      // Stack below existing siblings connected to this project
+      const maxBottom = getProjectSiblingBottom(state, resolvedProjectId)
+      if (maxBottom > 0) {
+        position = { x: project.position.x + 440, y: maxBottom + NODE_GAP }
+      } else {
+        position = { x: project.position.x + 440, y: project.position.y }
+      }
+    } else {
+      const edge = getRightmostEdge(state)
+      position = edge ? { x: edge.x + NODE_GAP, y: edge.y } : { x: 100, y: 100 }
+    }
     const inheritedEngineType = plannerCard?.engineType === 'cli' ? 'cli' as const : 'sdk' as const
 
     const entry: OrchestratorEntry = {
@@ -504,7 +744,9 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
     })()
 
     setupPromise.then(async (initialPrompt) => {
-      const brain = await createBrain(get, orch.config, orchestratorId, orch.projectId ?? undefined, initialPrompt)
+      const currentOrch = get().orchestrators[orchestratorId]
+      const brainPos = currentOrch?.position ? { x: currentOrch.position.x + 460, y: currentOrch.position.y } : undefined
+      const brain = await createBrain(get, orch.config, orchestratorId, orch.projectId ?? undefined, initialPrompt, brainPos)
       brainInstances.set(orchestratorId, brain)
 
       // Store brainCardId (card is hidden from canvas but still exists for engine communication)
@@ -659,7 +901,8 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         // Destroy old brain if exists
         destroyBrain(orchestratorId)
 
-        const brain = await createBrain(get, orch.config, orchestratorId, projectId ?? undefined)
+        const recoveryBrainPos = orch.position ? { x: orch.position.x + 460, y: orch.position.y } : undefined
+        const brain = await createBrain(get, orch.config, orchestratorId, projectId ?? undefined, undefined, recoveryBrainPos)
         brainInstances.set(orchestratorId, brain)
 
         // Position brain card next to orchestrator
@@ -879,6 +1122,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
             }),
             cards: markCardsCompleted(s.cards, [freshOrch.plannerCardId, freshOrch.brainCardId]),
           }))
+          persistAndPruneOrchestratorCards(get, freshOrch, 'completed')
           destroyBrain(orchestratorId)
           scheduleWorkflowSave(get, orchestratorId)
           notifyOrchestratorComplete(orchestratorId)
@@ -896,6 +1140,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
             }),
             cards: markCardsCompleted(s.cards, [freshOrch.plannerCardId, freshOrch.brainCardId]),
           }))
+          persistAndPruneOrchestratorCards(get, freshOrch, 'completed')
           destroyBrain(orchestratorId)
           scheduleWorkflowSave(get, orchestratorId)
           notifyOrchestratorComplete(orchestratorId)
@@ -911,6 +1156,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
           }),
           cards: markCardsCompleted(s.cards, [orch.plannerCardId, orch.brainCardId]),
         }))
+        persistAndPruneOrchestratorCards(get, orch, 'completed')
         scheduleWorkflowSave(get, orchestratorId)
         notifyOrchestratorComplete(orchestratorId)
         archiveOnComplete(get, orchestratorId)
@@ -928,6 +1174,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         }),
         cards: markCardsCompleted(s.cards, [orch.plannerCardId, orch.brainCardId]),
       }))
+      persistAndPruneOrchestratorCards(get, orch, 'error')
       scheduleWorkflowSave(get, orchestratorId)
       return
     }
@@ -976,6 +1223,9 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         }),
         cards: markCardsCompleted(s.cards, getPhaseCardIds(phase)),
       }))
+      const doneOrch = get().orchestrators[orchestratorId]
+      const donePhase = doneOrch?.phases.find((p) => p.id === phaseId)
+      if (doneOrch && donePhase) persistAndPrunePhaseCards(get, doneOrch, donePhase, 'completed')
       get()._advanceWorkflow(orchestratorId)
     }
   },
@@ -1015,6 +1265,9 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         }),
         cards: markCardsCompleted(s.cards, getPhaseCardIds(phase)),
       }))
+      const errOrch = get().orchestrators[orchestratorId]
+      const errPhase = errOrch?.phases.find((p) => p.id === phaseId)
+      if (errOrch && errPhase) persistAndPrunePhaseCards(get, errOrch, errPhase, 'error')
       scheduleWorkflowSave(get, orchestratorId)
       get()._advanceWorkflow(orchestratorId)
       return
@@ -1029,6 +1282,22 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
 
     // If retries remain, retry with escalated model and a fresh card
     if (phase.retryCount < phase.maxRetries) {
+      // Prune the crashed dev card before we orphan it by nulling devCardId
+      const project = orch.projectId ? state.projects[orch.projectId] : null
+      persistAndPruneCard(
+        get,
+        phase.devCardId,
+        project?.exportPath,
+        orchestratorId,
+        phaseConversationFilename(phase, 'dev', { retryCount: phase.retryCount, errored: true }),
+        {
+          role: 'phase-dev',
+          label: `Phase ${phase.index} dev (crashed) — ${phase.title}`,
+          status: 'error',
+          scope: { orchestratorId, phaseIndex: phase.index, phaseTitle: phase.title, files: phase.files },
+        },
+        `Phase ${phase.index} dev crashed — ${phase.title}. Retrying.`,
+      )
       set((s) => updateOrch(s, orchestratorId, {
         phases: updatePhase(orch, phaseId, {
           status: 'retrying',
@@ -1059,6 +1328,9 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         }),
         cards: markCardsCompleted(s.cards, getPhaseCardIds(phase)),
       }))
+      const errOrch2 = get().orchestrators[orchestratorId]
+      const errPhase2 = errOrch2?.phases.find((p) => p.id === phaseId)
+      if (errOrch2 && errPhase2) persistAndPrunePhaseCards(get, errOrch2, errPhase2, 'error')
       scheduleWorkflowSave(get, orchestratorId)
       get()._advanceWorkflow(orchestratorId)
     }
@@ -1118,6 +1390,9 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
           }),
           cards: markCardsCompleted(s.cards, getPhaseCardIds(phase)),
         }))
+        const doneOrch = get().orchestrators[orchestratorId]
+        const donePhase = doneOrch?.phases.find((p) => p.id === phaseId)
+        if (doneOrch && donePhase) persistAndPrunePhaseCards(get, doneOrch, donePhase, 'completed')
         get()._advanceWorkflow(orchestratorId)
       }
     }
@@ -1138,6 +1413,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         }),
         cards: markCardsCompleted(s.cards, [orch.plannerCardId, orch.brainCardId]),
       }))
+      persistAndPruneOrchestratorCards(get, orch, 'completed')
       destroyBrain(orchestratorId)
       scheduleWorkflowSave(get, orchestratorId)
       notifyOrchestratorComplete(orchestratorId)
@@ -1156,6 +1432,7 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
         }),
         cards: markCardsCompleted(s.cards, [orch.plannerCardId, orch.brainCardId]),
       }))
+      persistAndPruneOrchestratorCards(get, orch, 'error')
       scheduleWorkflowSave(get, orchestratorId)
       return
     }
@@ -1241,6 +1518,9 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
           cards: markCardsCompleted(s.cards, getPhaseCardIds(phase)),
         }
       })
+      const passOrch = get().orchestrators[orchestratorId]
+      const passPhase = passOrch?.phases.find((p) => p.id === phaseId)
+      if (passOrch && passPhase) persistAndPrunePhaseCards(get, passOrch, passPhase, 'completed')
       scheduleWorkflowSave(get, orchestratorId)
       get()._advanceWorkflow(orchestratorId)
     } else {
@@ -1287,6 +1567,25 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
             ],
           })
         })
+        // Mark old Haiku dev card completed + persist+prune before spawning escalated Sonnet card
+        if (phase.devCardId && state.cards[phase.devCardId]) {
+          set((s) => ({ cards: markCardsCompleted(s.cards, [phase.devCardId]) }))
+          const haikuProject = orch.projectId ? state.projects[orch.projectId] : null
+          persistAndPruneCard(
+            get,
+            phase.devCardId,
+            haikuProject?.exportPath,
+            orchestratorId,
+            phaseConversationFilename(phase, 'dev', { retryCount: phase.retryCount, errored: true }),
+            {
+              role: 'phase-dev',
+              label: `Phase ${phase.index} dev (haiku→sonnet escalation) — ${phase.title}`,
+              status: 'error',
+              scope: { orchestratorId, phaseIndex: phase.index, phaseTitle: phase.title, files: phase.files },
+            },
+            `Phase ${phase.index} dev failed review — escalating Haiku→Sonnet.`,
+          )
+        }
         spawnDevForPhase(get, set, orchestratorId, phaseId, feedback)
         return
       }
@@ -1349,6 +1648,9 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
             cards: markCardsCompleted(s.cards, getPhaseCardIds(phase)),
           }
         })
+        const maxRetryOrch = get().orchestrators[orchestratorId]
+        const maxRetryPhase = maxRetryOrch?.phases.find((p) => p.id === phaseId)
+        if (maxRetryOrch && maxRetryPhase) persistAndPrunePhaseCards(get, maxRetryOrch, maxRetryPhase, 'error')
 
         // Use brain for escalation decision, fall back to pause
         const brain = getBrain(get, orchestratorId)
@@ -1386,6 +1688,8 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
                 }),
                 cards: markCardsCompleted(s.cards, getPhaseCardIds(phase)),
               }))
+              const abortOrch = get().orchestrators[orchestratorId]
+              if (abortOrch) persistAndPruneOrchestratorCards(get, abortOrch, 'error')
               scheduleWorkflowSave(get, orchestratorId)
             } else {
               set((s) => updateOrch(s, orchestratorId, {
@@ -1546,10 +1850,12 @@ export const createOrchestratorSlice: StateCreator<OrbiterStore, [], [], Orchest
       // Fire-and-forget: snapshot card data now, export async
       const cardsSnapshot = { ...state.cards }
       const orchsSnapshot = { ...state.orchestrators }
+      const auditorsSnapshot = { ...state.auditors }
       const connsSnapshot = [...state.connections]
       exportCardsForProject(
         projectId, project.name, project.path, project.exportPath,
         cardsSnapshot, cardIdsToRemove, orchsSnapshot, orchIdsToRemove, connsSnapshot,
+        auditorsSnapshot,
       ).catch((err) => console.warn('[export] Failed to export cards:', err))
     }
 
@@ -1997,7 +2303,10 @@ function retryDevForPhase(
 
   const devCard = state.cards[phase.devCardId]
   if (!devCard || devCard.status !== 'idle') {
-    // Card dismissed or in unexpected state — fall back to spawning new
+    // Card dismissed or in unexpected state — mark old card completed and spawn new
+    if (devCard) {
+      set((s) => ({ cards: markCardsCompleted(s.cards, [phase.devCardId]) }))
+    }
     spawnDevForPhase(get, set, orchestratorId, phaseId, retryFeedback)
     return
   }
@@ -2191,6 +2500,10 @@ function retryReviewerForPhase(
 
   const reviewerCard = state.cards[phase.reviewerCardId]
   if (!reviewerCard || reviewerCard.status !== 'idle') {
+    // Mark old reviewer completed to prevent overlap, then spawn fresh
+    if (reviewerCard) {
+      set((s) => ({ cards: markCardsCompleted(s.cards, [phase.reviewerCardId]) }))
+    }
     spawnReviewerForPhase(get, set, orchestratorId, phaseId)
     return
   }

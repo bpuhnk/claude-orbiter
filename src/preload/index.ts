@@ -19,6 +19,10 @@ const api: OrbiterAPI = {
     ipcRenderer.send('claude:permission-response', processId, requestId, allow)
   },
 
+  isCliAvailable: () => {
+    return ipcRenderer.invoke('cli:is-available') as Promise<boolean>
+  },
+
   selectDirectory: () => {
     return ipcRenderer.invoke('dialog:select-directory')
   },
@@ -236,11 +240,8 @@ const api: OrbiterAPI = {
   },
 
   // DevTools
-  devtoolsAttach: (browserWebContentsId: number, devtoolsWebContentsId: number) => {
-    return ipcRenderer.invoke('devtools:attach', browserWebContentsId, devtoolsWebContentsId)
-  },
-  devtoolsDetach: (browserWebContentsId: number) => {
-    return ipcRenderer.invoke('devtools:detach', browserWebContentsId)
+  devtoolsOpen: (browserWebContentsId: number) => {
+    return ipcRenderer.invoke('devtools:open', browserWebContentsId)
   },
 
   // Agent Templates + Prompts

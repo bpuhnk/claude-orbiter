@@ -19,7 +19,7 @@ function makeCard(overrides: Partial<CardState> = {}): CardState {
     messages: [],
     streamingText: '',
     costUsd: 0,
-    tokenUsage: { inputTokens: 0, outputTokens: 0 },
+    tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, lastInput: 0 },
     startedAt: Date.now(),
     completedAt: Date.now(),
     childCardIds: [],

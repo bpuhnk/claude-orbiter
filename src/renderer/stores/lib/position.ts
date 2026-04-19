@@ -52,6 +52,58 @@ export function getRightmostEdge(state: {
   return maxRight === -Infinity ? null : { x: maxRight, y: bestY }
 }
 
+/**
+ * Find the lowest y-extent of all sibling nodes connected to a project.
+ * Checks cards (via getSubtreeBottom), orchestrators, and auditors.
+ * Returns 0 if no positioned siblings exist.
+ */
+export function getProjectSiblingBottom(
+  state: {
+    cards: Record<string, { position?: { x: number; y: number }; size?: { width: number; height: number }; childCardIds: string[] }>
+    connections: Array<{ source: string; target: string }>
+    orchestrators: Record<string, { plannerCardId: string | null; position?: { x: number; y: number }; size?: { width: number; height: number }; phases: Array<{ devCardId: string | null; reviewerCardId: string | null; subAgents?: Array<{ devCardId: string | null }> }> }>
+    auditors: Record<string, { position?: { x: number; y: number }; size?: { width: number; height: number } }>
+  },
+  projectId: string,
+): number {
+  let maxBottom = 0
+
+  // Check card subtrees connected to the project
+  const siblingCardIds = Object.keys(state.cards)
+    .filter((id) => state.connections.some((conn) => conn.source === projectId && conn.target === id))
+  for (const id of siblingCardIds) {
+    const bottom = getSubtreeBottom(state, id, 400)
+    if (bottom > maxBottom) maxBottom = bottom
+  }
+
+  // Check orchestrators and auditors connected to the project
+  for (const conn of state.connections) {
+    if (conn.source !== projectId) continue
+    const orch = state.orchestrators[conn.target]
+    if (orch?.position) {
+      const bottom = orch.position.y + (orch.size?.height ?? 500)
+      if (bottom > maxBottom) maxBottom = bottom
+      // Also check orchestrator's phase cards
+      for (const phase of orch.phases) {
+        for (const devId of [phase.devCardId, phase.reviewerCardId]) {
+          if (!devId) continue
+          const devCard = state.cards[devId]
+          if (!devCard?.position) continue
+          const devBottom = devCard.position.y + (devCard.size?.height ?? 400)
+          if (devBottom > maxBottom) maxBottom = devBottom
+        }
+      }
+    }
+    const aud = state.auditors[conn.target]
+    if (aud?.position) {
+      const bottom = aud.position.y + (aud.size?.height ?? 200)
+      if (bottom > maxBottom) maxBottom = bottom
+    }
+  }
+
+  return maxBottom
+}
+
 // ─── Zone-Based Positioning ───
 
 export interface ZoneConfig {

@@ -35,7 +35,9 @@ export function TerminalCard({ id }: NodeProps) {
   const inFocusMode = useOrbiterStore((s) =>
     s.focusModeProjectId !== null && s.focusModeBottomTabs.some((t) => t.cardId === id)
   )
-  const [collapsed, setCollapsed] = useState(false)
+  const collapsed = terminal?.collapsed ?? false
+  const toggleCollapse = useOrbiterStore((s) => s.toggleCardCollapse)
+  const setCollapsed = () => toggleCollapse(id)
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
@@ -123,7 +125,7 @@ export function TerminalCard({ id }: NodeProps) {
             </svg>
           </button>
           <button
-            onClick={() => setCollapsed(!collapsed)}
+            onClick={() => setCollapsed()}
             className="rounded p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             title={collapsed ? 'Expand' : 'Collapse'}
             aria-label={collapsed ? 'Expand' : 'Collapse'}

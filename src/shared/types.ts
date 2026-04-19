@@ -248,6 +248,7 @@ export interface CardState {
     output: number
     cacheRead: number
     cacheWrite: number
+    lastInput: number   // most recent turn's input_tokens (context gauge)
   }
   startedAt: number
   completedAt: number | null
@@ -262,9 +263,11 @@ export interface CardState {
   isTutorial?: boolean
   orchestratorId?: string | null   // Links planner card to its orchestrator (for brain mode rendering)
   spawnCollapsed?: boolean          // Cards spawned by orchestrator default to collapsed
+  collapsed?: boolean               // User-persisted collapse state (survives session restore)
   dockedChildIds: string[]          // Tool sub-agent card IDs docked as side-tabs
   activeDockedChildId: string | null // Which docked tab is expanded (null = all collapsed)
   dockedPanelWidth: number          // Expanded panel width (default 400, clamped 250-700)
+  filesTouched?: string[]           // Snapshotted at prune time; survives message pruning for downstream exports
 }
 
 export interface ConversationMessage {
@@ -328,6 +331,7 @@ export interface TerminalState {
   scrollback?: string     // captured output for session restore replay
   createdAt: number
   isTutorial?: boolean
+  collapsed?: boolean
 }
 
 // ─── Editor ───
@@ -357,6 +361,7 @@ export interface EditorState {
   size?: { width: number; height: number }
   isTutorial?: boolean
   dockedTo?: EditorDockState
+  collapsed?: boolean
 }
 
 export interface SerializedEditor {
@@ -367,6 +372,7 @@ export interface SerializedEditor {
   position?: { x: number; y: number }
   size?: { width: number; height: number }
   dockedTo?: EditorDockState
+  collapsed?: boolean
 }
 
 // ─── Browser ───
@@ -381,6 +387,7 @@ export interface BrowserState {
   position?: { x: number; y: number }
   size?: { width: number; height: number }
   isTutorial?: boolean
+  collapsed?: boolean
 }
 
 export interface SerializedBrowser {
@@ -392,17 +399,7 @@ export interface SerializedBrowser {
   fileServerId?: string
   position?: { x: number; y: number }
   size?: { width: number; height: number }
-}
-
-// ─── DevTools ───
-
-export interface DevToolsState {
-  id: string
-  browserCardId: string
-  browserWebContentsId: number
-  label: string
-  position?: { x: number; y: number }
-  size?: { width: number; height: number }
+  collapsed?: boolean
 }
 
 export interface SubAgentInfo {
@@ -419,6 +416,7 @@ export interface OrbiterAPI {
   sendMessage: (processId: string, message: string, extraArgs?: string[]) => void
   stopClaude: (processId: string) => void
   respondToCliPermission: (processId: string, requestId: string, allow: boolean) => void
+  isCliAvailable: () => Promise<boolean>
   selectDirectory: () => Promise<string | null>
   selectFile: (filters?: { name: string; extensions: string[] }[]) => Promise<string | null>
   listDirectory: (dirPath: string, depth?: number, showHidden?: boolean) => Promise<FileTreeEntry[]>
@@ -477,8 +475,7 @@ export interface OrbiterAPI {
     onRequest: (callback: () => void) => () => void
   }
   // DevTools
-  devtoolsAttach: (browserWebContentsId: number, devtoolsWebContentsId: number) => Promise<{ success: boolean; error?: string }>
-  devtoolsDetach: (browserWebContentsId: number) => Promise<{ success: boolean }>
+  devtoolsOpen: (browserWebContentsId: number) => Promise<{ success: boolean; error?: string }>
 
   // Agent Templates + Prompts
   loadAgentTemplates: () => Promise<import('./agent-template-types').AgentTemplate[]>
@@ -659,6 +656,7 @@ export interface SerializedCard {
     output: number
     cacheRead: number
     cacheWrite: number
+    lastInput: number
   }
   startedAt: number
   completedAt: number | null
@@ -672,10 +670,12 @@ export interface SerializedCard {
   allowedTools?: string[]
   orchestratorId?: string
   spawnCollapsed?: boolean
+  collapsed?: boolean
   templateId?: string
   dockedChildIds?: string[]
   activeDockedChildId?: string
   dockedPanelWidth?: number
+  filesTouched?: string[]
 }
 
 export interface SerializedProject {
@@ -688,6 +688,7 @@ export interface SerializedProject {
   docked?: boolean
   dockedChildOffsets?: Record<string, { x: number; y: number }>
   exportPath?: string
+  collapsed?: boolean
 }
 
 export interface SerializedTerminal {
@@ -700,6 +701,7 @@ export interface SerializedTerminal {
   position?: { x: number; y: number }
   size?: { width: number; height: number }
   scrollback?: string
+  collapsed?: boolean
 }
 
 export interface SerializedConnection {

@@ -255,7 +255,8 @@ export function EditorCard({ id }: NodeProps) {
   const inFocusMode = useOrbiterStore((s) =>
     s.focusModeProjectId !== null && s.focusModeTabs.some((t) => t.cardId === id)
   )
-  const [collapsed, setCollapsed] = useState(false)
+  const collapsed = editor?.collapsed ?? false
+  const toggleCollapse = useOrbiterStore((s) => s.toggleCardCollapse)
   const [tabContextMenu, setTabContextMenu] = useState<{ x: number; y: number; tabIndex: number; tab: EditorTab } | null>(null)
   const onResizeEnd = useCallback((s: { width: number; height: number }) => useOrbiterStore.getState().updateNodeSize(id, s), [id])
   const { size, onResizeStart } = useResizable({ defaultWidth: 600, defaultHeight: 450, minWidth: 300, minHeight: 200, initialSize: editor?.size, onResizeEnd })
@@ -330,7 +331,7 @@ export function EditorCard({ id }: NodeProps) {
             </svg>
           </button>
           <button
-            onClick={() => setCollapsed(!collapsed)}
+            onClick={() => toggleCollapse(id)}
             className="rounded p-[0.25em] text-theme-muted hover:text-theme-tertiary hover:bg-border transition"
             title={collapsed ? 'Expand' : 'Collapse'}
             aria-label={collapsed ? 'Expand' : 'Collapse'}

@@ -10,7 +10,7 @@ import { processEventForCard, findCardByProcessId, findCardByToolUseId, sdkEvent
 import { announceToScreenReader } from '../lib/ipc-init'
 import type { CLIAssistantEvent } from '../../../shared/types'
 import { ClaudeCard } from '../../components/Card/ClaudeCard'
-import { exportCardToVault } from '../../lib/markdown-export'
+import { exportCardToVault, extractFilesTouched, getProjectBasePath } from '../../lib/markdown-export'
 
 /**
  * Build a concise text summary of prior conversation messages for session restoration.
@@ -99,7 +99,7 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       status: 'spawning', model: project?.model || 'claude-sonnet-4-6',
       cwd: project?.path || '~', label: 'Chat',
       messages: [], streamingText: '', currentToolUse: null, costUsd: 0,
-      tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, lastInput: 0 },
       startedAt: Date.now(), completedAt: null, childCardIds: [],
       contextFiles: [], pinnedFiles: [], planMode: false,
       permissionMode: 'default', allowedTools: [], position,
@@ -140,21 +140,23 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
     const cardId = `agent-${incrementCardCounter()}`
     const state = get()
     const project = projectId ? state.projects[projectId] : null
-    const position = project?.position
-      ? (() => {
-          const siblingCards = Object.values(state.cards)
-            .filter((c) => state.connections.some((conn) => conn.source === projectId && conn.target === c.id))
-          let maxBottom = 0
-          for (const sib of siblingCards) {
-            const bottom = getSubtreeBottom(state, sib.id, 400)
-            if (bottom > maxBottom) maxBottom = bottom
-          }
-          if (siblingCards.length > 0 && maxBottom > 0) {
-            return { x: project.position!.x + 440, y: maxBottom + NODE_GAP }
-          }
-          return { x: project.position!.x + 440, y: project.position!.y }
-        })()
-      : (() => { const edge = getRightmostEdge(state); return { x: edge ? edge.x + NODE_GAP : 100, y: edge ? edge.y : 100 } })()
+    const position = options?.position
+      ? options.position
+      : project?.position
+        ? (() => {
+            const siblingCards = Object.values(state.cards)
+              .filter((c) => state.connections.some((conn) => conn.source === projectId && conn.target === c.id))
+            let maxBottom = 0
+            for (const sib of siblingCards) {
+              const bottom = getSubtreeBottom(state, sib.id, 400)
+              if (bottom > maxBottom) maxBottom = bottom
+            }
+            if (siblingCards.length > 0 && maxBottom > 0) {
+              return { x: project.position!.x + 440, y: maxBottom + NODE_GAP }
+            }
+            return { x: project.position!.x + 440, y: project.position!.y }
+          })()
+        : (() => { const edge = getRightmostEdge(state); return { x: edge ? edge.x + NODE_GAP : 100, y: edge ? edge.y : 100 } })()
 
     const defaultModel = project?.model || template.model
 
@@ -165,7 +167,7 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       cwd: project?.path || '~', label: template.name, icon: template.icon,
       templateId: template.id,
       messages: [], streamingText: '', currentToolUse: null, costUsd: 0,
-      tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, lastInput: 0 },
       startedAt: Date.now(), completedAt: null, childCardIds: [],
       contextFiles: [], pinnedFiles: [],
       planMode: template.planMode || false,
@@ -237,7 +239,7 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
     const project = projectId ? state.projects[projectId] : null
 
     set((s) => ({
-      _pendingCliTemplates: [...s._pendingCliTemplates, { template, projectId, onCreated: options?.onCreated, silent: options?.silent }],
+      _pendingCliTemplates: [...s._pendingCliTemplates, { template, projectId, onCreated: options?.onCreated, silent: options?.silent, position: options?.position }],
     }))
 
     const config: SpawnConfig = {
@@ -294,6 +296,7 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
               cards: { ...s.cards, [cardId]: { ...c, tokenUsage: {
                 input: event.usage!.inputTokens, output: event.usage!.outputTokens,
                 cacheRead: event.usage!.cacheReadTokens || 0, cacheWrite: event.usage!.cacheWriteTokens || 0,
+                lastInput: event.usage!.inputTokens,
               } } }
             }
           })
@@ -407,7 +410,7 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
           status: 'running', model: model || parentCard.model, cwd: parentCard.cwd,
           label: label || 'Sub-agent', icon: icon || '🤖', templateId,
           messages: [], streamingText: '', currentToolUse: null, costUsd: 0,
-          tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, lastInput: 0 },
           startedAt: Date.now(), completedAt: null, childCardIds: [], contextFiles: [], pinnedFiles: [],
           planMode: false, permissionMode: parentCard.permissionMode,
           allowedTools: tools || parentCard.allowedTools || [],
@@ -474,7 +477,9 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
     const parentProjectId = pendingTemplate?.projectId || config.parentCardId || null
 
     let position: { x: number; y: number }
-    if (parentProject?.position) {
+    if (pendingTemplate?.position) {
+      position = pendingTemplate.position
+    } else if (parentProject?.position) {
       const siblingCards = Object.values(state.cards)
         .filter((c) => state.connections.some((conn) => conn.source === parentProjectId && conn.target === c.id))
       let maxBottom = 0
@@ -503,7 +508,7 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       status: 'idle', model: config.model || 'default', cwd: config.cwd,
       label, icon, templateId,
       messages: [], streamingText: '', currentToolUse: null, costUsd: 0,
-      tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, lastInput: 0 },
       startedAt: Date.now(), completedAt: null, childCardIds: [],
       contextFiles: [], pinnedFiles: [],
       planMode: pendingTemplate?.template.planMode || false,
@@ -664,7 +669,7 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
       status: 'running', model: parentCard.model, cwd: parentCard.cwd,
       label: info.description || `Sub-agent ${cardCounter}`,
       messages: [], streamingText: '', currentToolUse: null, costUsd: 0,
-      tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, lastInput: 0 },
       startedAt: Date.now(), completedAt: null, childCardIds: [],
       contextFiles: [], pinnedFiles: [], planMode: false,
       permissionMode: parentCard.permissionMode,
@@ -974,12 +979,14 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
         currentId = conn.source
       }
       if (projectForExport?.exportPath) {
+        // Standalone card → lands in {vault}/{project-slug}/agents/
+        const agentsDir = `${getProjectBasePath(projectForExport.exportPath, projectForExport.name, projectForExport.id)}/agents`
         exportCardToVault({
           card: { ...card },
           projectId: projectForExport.id,
           projectName: projectForExport.name,
           projectPath: projectForExport.path,
-          exportPath: projectForExport.exportPath,
+          exportPath: agentsDir,
           parentCardId: card.parentCardId || null,
           depth,
         }).catch((err) => console.warn('[export] Failed to export card:', err))
@@ -1037,9 +1044,41 @@ export const createCardSlice: StateCreator<OrbiterStore, [], [], CardSlice> = (s
         cards: { ...state.cards, [cardId]: { ...c,
           messages: [], streamingText: '', currentToolUse: null, sessionId: null, processId: '',
           status: 'idle' as const, costUsd: 0,
-          tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          completedAt: null, startedAt: Date.now(),
+          tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, lastInput: 0 },
+          completedAt: null, startedAt: Date.now(), filesTouched: undefined,
         } }
+      }
+    })
+  },
+
+  /**
+   * Replace the card's message buffer with a single synthetic assistant summary.
+   * Snapshots filesTouched so downstream exports still show which files the card touched.
+   * Preserves cost/token/childCardIds/status. Used to free memory from completed agents
+   * whose full conversation was either persisted to vault or deemed unneeded.
+   */
+  pruneCardMessages: (cardId, summaryText) => {
+    set((state) => {
+      const c = state.cards[cardId]
+      if (!c) return state
+      const snapshottedFiles = c.filesTouched ?? extractFilesTouched(c.messages)
+      const summaryMessage: ConversationMessage = {
+        id: `prune-summary-${cardId}-${Date.now()}`,
+        role: 'assistant',
+        content: [{ type: 'text', text: summaryText }],
+        timestamp: Date.now(),
+      }
+      return {
+        cards: {
+          ...state.cards,
+          [cardId]: {
+            ...c,
+            messages: [summaryMessage],
+            streamingText: '',
+            currentToolUse: null,
+            filesTouched: snapshottedFiles.length > 0 ? snapshottedFiles : c.filesTouched,
+          },
+        },
       }
     })
   },

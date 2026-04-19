@@ -71,7 +71,7 @@ export function PermissionRuleEditor({ onClose }: { onClose: () => void }) {
               className="w-full rounded border border-border bg-surface-elevated px-2.5 py-1.5 text-xs text-theme-primary outline-none focus:border-accent"
             >
               {TOOL_OPTIONS.map((t) => (
-                <option key={t} value={t}>{t}</option>
+                <option key={t} value={t} className="bg-neutral-800 text-neutral-100">{t}</option>
               ))}
             </select>
           </div>
