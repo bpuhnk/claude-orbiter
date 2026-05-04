@@ -40,10 +40,13 @@ export class TerminalManager {
       shell = 'claude'
       args = config.model ? ['--model', config.model] : []
     } else {
-      // Priority: explicit config > settings override > $SHELL > /bin/bash
+      // Priority: explicit config > settings override > $SHELL > platform default
       const settings = getSettings()
-      shell = config.shell || settings.terminal.shell || process.env.SHELL || '/bin/bash'
-      args = ['--login']
+      const isWin = process.platform === 'win32'
+      shell = config.shell || settings.terminal.shell || process.env.SHELL ||
+        (isWin ? (process.env.ComSpec || 'cmd.exe') : '/bin/bash')
+      // --login is a POSIX-shell convention; cmd.exe / PowerShell don't accept it
+      args = isWin ? [] : ['--login']
     }
 
     console.log(`[Terminal] Attempting to spawn: shell=${shell}, cwd=${config.cwd}`)

@@ -309,7 +309,7 @@ export interface SpawnConfig {
 
 export interface TerminalSpawnConfig {
   cwd: string
-  shell?: string          // default: $SHELL or /bin/bash. 'claude' for Claude Terminal mode
+  shell?: string          // default: $SHELL or platform default (cmd.exe on win32, /bin/bash elsewhere). 'claude' for Claude Terminal mode
   model?: string          // for claude shell: model to use (e.g. 'claude-sonnet-4-6')
   parentProjectId?: string
   label?: string          // 'Terminal' or 'Claude Terminal'
